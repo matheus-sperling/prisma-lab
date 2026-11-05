@@ -1,0 +1,10 @@
+.vercel
+.env*
+!.env.example
+node_modules/
+.nuxt/
+.output/
+.local/
+coverage/
+*.log
+*.tsbuildinfo
