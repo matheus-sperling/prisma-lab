@@ -1,10 +1,12 @@
 import { and, eq, gt, isNull } from 'drizzle-orm'
-import { createError, type H3Event } from 'h3'
+import { createError } from 'h3'
 import { getDb } from '../db'
 import { invites } from '../db/schema'
 import { hashToken } from './password'
 
-export async function requireLabUser(event: H3Event) {
+type SessionEvent = Parameters<typeof getUserSession>[0]
+
+export async function requireLabUser(event: SessionEvent) {
   const session = await getUserSession(event)
   const user = session.user
   if (!user) throw createError({ statusCode: 401, statusMessage: 'Entre para acessar o laboratório.' })
@@ -17,7 +19,7 @@ export async function requireLabUser(event: H3Event) {
   }
   return user
 }
-export async function requireAdmin(event: H3Event) {
+export async function requireAdmin(event: SessionEvent) {
   const user = await requireLabUser(event)
   if (user.role !== 'admin') throw createError({ statusCode: 403, statusMessage: 'Este controle é exclusivo do administrador.' })
   return user

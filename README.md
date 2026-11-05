@@ -16,6 +16,20 @@ npm run dev
 
 `setup:local` gera os segredos de sessão/agendamento e a senha inicial do administrador em `.local/acesso-admin.txt`. Esse arquivo, `.env.local` e a vinculação `.vercel/` são ignorados pelo Git. Execute o setup após puxar as variáveis se elas ainda não incluírem o acesso do administrador.
 
+## Nome e foto do Google
+
+Em **Configurações → Seu perfil → Conectar Google**, o administrador pode importar o nome e a foto da sua Conta do Google. O perfil é salvo no Neon e carregado nos próximos acessos com usuário e senha. O botão **Atualizar com Google** importa alterações posteriores; **Desconectar perfil** remove os dados importados.
+
+Para ativar a conexão:
+
+1. No [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure a tela de consentimento e crie um cliente OAuth do tipo **Aplicativo da Web**. Se o aplicativo estiver em teste, adicione sua conta como usuário de teste.
+2. Cadastre o URI de redirecionamento `http://127.0.0.1:3000/api/auth/google` para desenvolvimento e `https://SEU-DOMINIO/api/auth/google` para produção. O protocolo, domínio, porta e caminho devem coincidir exatamente.
+3. Configure `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` e `NUXT_OAUTH_GOOGLE_REDIRECT_URL` em `.env.local` e, para produção, nas variáveis de ambiente da Vercel. O Client Secret fica somente no servidor.
+4. Execute `npm run db:migrate` para criar a tabela de perfis e reinicie o servidor ou faça um novo deploy.
+5. Entre como administrador e clique em **Conectar Google** em Configurações.
+
+A integração solicita apenas `openid`, `email` e `profile`. Não salva tokens de acesso do Google. A conexão exige uma sessão administrativa válida e não cria uma nova forma de entrar no laboratório. Se a conta não tiver foto ou a imagem não carregar, o avatar exibe a inicial do nome.
+
 ## Validação
 
 ```powershell

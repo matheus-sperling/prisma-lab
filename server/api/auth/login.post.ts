@@ -4,6 +4,7 @@ import { sql, eq } from 'drizzle-orm'
 import { getDb } from '../../db'
 import { loginAttempts } from '../../db/schema'
 import { hashToken, verifyAdminPassword } from '../../utils/password'
+import { withSavedProfile } from '../../utils/profile'
 export default defineEventHandler(async event => {
   const body = z.object({ login: z.string().max(100), password: z.string().min(1).max(200) }).parse(await readBody(event))
   const key = hashToken(getRequestIP(event, { xForwardedFor: true }) ?? 'unknown')
@@ -11,6 +12,7 @@ export default defineEventHandler(async event => {
   if (Number(result.rows[0]?.attempts) > 10) throw createError({ statusCode: 429, statusMessage: 'Muitas tentativas. Tente novamente em 15 minutos.' })
   if (body.login !== process.env.ADMIN_LOGIN || !await verifyAdminPassword(body.password)) throw createError({ statusCode: 401, statusMessage: 'Login ou senha inválidos.' })
   await getDb().delete(loginAttempts).where(eq(loginAttempts.key, key))
-  await setUserSession(event, { user: { id: `admin:${hashToken(process.env.ADMIN_PASSWORD_HASH!).slice(0, 16)}`, name: body.login, role: 'admin' }, loggedInAt: new Date().toISOString() }, { maxAge: 86400 })
+  const user = await withSavedProfile({ id: `admin:${hashToken(process.env.ADMIN_PASSWORD_HASH!).slice(0, 16)}`, name: body.login, role: 'admin' })
+  await replaceUserSession(event, { user, loggedInAt: new Date().toISOString() }, { maxAge: 86400 })
   return { ok: true }
 })

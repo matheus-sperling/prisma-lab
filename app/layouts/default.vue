@@ -30,7 +30,7 @@ async function logout() { await clear(); state.value = null; await navigateTo('/
       <div class="sidebar-bottom">
         <div class="environment-card"><div class="flex items-center gap-2"><span class="status-dot positive" /><strong>Ambiente de pesquisa</strong></div><p>Binance Spot Demo</p><span>Operações com saldo virtual</span></div>
         <NuxtLink v-if="user?.role === 'admin'" to="/configuracoes" class="settings-link" :class="{ selected: route.path === '/configuracoes' }"><UIcon name="i-lucide-settings-2" />Configurações</NuxtLink>
-        <div class="user-row"><span class="user-avatar">{{ user?.name.slice(0, 1).toUpperCase() }}</span><div><strong>{{ user?.name }}</strong><small>{{ user?.role === 'admin' ? 'Administrador' : 'Avaliador · leitura' }}</small></div><button class="icon-button ml-auto" aria-label="Sair" @click="logout"><UIcon name="i-lucide-log-out" /></button></div>
+        <div class="user-row"><UserAvatar :name="user?.name" :avatar-url="user?.avatarUrl" /><div class="user-details"><strong :title="user?.name">{{ user?.name }}</strong><small>{{ user?.role === 'admin' ? 'Administrador' : 'Avaliador · leitura' }}</small><NuxtLink v-if="user?.role === 'admin' && !user.googleConnected" to="/configuracoes#perfil" class="user-profile-link">Conectar Google</NuxtLink></div><button class="icon-button ml-auto shrink-0" aria-label="Sair" @click="logout"><UIcon name="i-lucide-log-out" /></button></div>
       </div>
     </aside>
     <div class="main-shell">
@@ -40,3 +40,9 @@ async function logout() { await clear(); state.value = null; await navigateTo('/
     </div>
   </div>
 </template>
+
+<style scoped>
+.user-details { flex: 1; min-width: 0; }
+.user-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-profile-link { display: inline-block; margin-top: 6px; color: var(--accent); font-size: 0.75rem; }
+</style>
