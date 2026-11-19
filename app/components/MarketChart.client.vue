@@ -10,7 +10,7 @@ const market = useMarket(), element = ref<HTMLDivElement>()
 let chart: ECharts | undefined, observer: ResizeObserver | undefined, updateTimer: ReturnType<typeof setTimeout> | undefined
 let zoom = { start: 55, end: 100 }
 function render() {
-  if (!chart) return
+  if (!chart || !market.candles.value.length) return
   const candles = market.candles.value, times = candles.map(c => String(c.openTime)), closes = candles.map(c => c.close)
   const priceGridBottom = props.showRsi ? '40%' : '25%'
   const categories = (showLabels: boolean) => ({ type: 'category' as const, data: times, boundaryGap: true, axisLine: { lineStyle: { color: '#293140' } }, axisTick: { show: false }, axisLabel: { show: showLabels, color: '#738199', fontSize: 12, hideOverlap: true, formatter: (value: string) => dateTime(Number(value), market.interval.value === '1d') }, splitLine: { show: false }, min: 'dataMin', max: 'dataMax' })

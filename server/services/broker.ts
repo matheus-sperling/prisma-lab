@@ -5,7 +5,7 @@ import { getDb } from '../db'
 import { auditLog, experiments, fills, orders, positions, settings } from '../db/schema'
 import { accountFill, clientOrderId, floorStep } from '../../shared/engine/execution'
 import { PORTFOLIO_SYMBOLS } from '../../shared/data/portfolio'
-import { hashToken } from '../utils/password'
+import { hashToken } from '../utils/secrets'
 import { BinanceError, demoAccount, exchangeSymbols, orderTrades, postOrder, queryOrder, type ExchangeSymbol } from './binance'
 
 export const PENDING_STATUSES = ['CREATED', 'SENDING', 'NEW', 'PARTIALLY_FILLED', 'UNKNOWN', 'PENDING_NEW']

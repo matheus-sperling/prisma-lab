@@ -2,19 +2,27 @@ import { and, eq, gt, isNull } from 'drizzle-orm'
 import { createError } from 'h3'
 import { getDb } from '../db'
 import { invites } from '../db/schema'
-import { hashToken } from './password'
 
 type SessionEvent = Parameters<typeof getUserSession>[0]
 
+export const ADMIN_PROFILE_ID = 'admin:google'
+
+export function activeInvite(now: Date) {
+  return and(isNull(invites.revokedAt), gt(invites.expiresAt, now))
+}
+
 export async function requireLabUser(event: SessionEvent) {
-  const session = await getUserSession(event)
-  const user = session.user
-  if (!user) throw createError({ statusCode: 401, statusMessage: 'Entre para acessar o laboratório.' })
+  const { user, secure } = await getUserSession(event)
+  if (!user || !secure?.googleSubject) throw createError({ statusCode: 401, statusMessage: 'Entre com o Google para acessar o laboratório.' })
   if (user.role === 'admin') {
-    const expected = `admin:${hashToken(process.env.ADMIN_PASSWORD_HASH ?? '').slice(0, 16)}`
-    if (user.id !== expected) throw createError({ statusCode: 401, statusMessage: 'Sua sessão expirou.' })
+    if (user.id !== ADMIN_PROFILE_ID) throw createError({ statusCode: 401, statusMessage: 'Sua sessão expirou.' })
   } else {
-    const [invite] = await getDb().select({ id: invites.id }).from(invites).where(and(eq(invites.id, user.id), isNull(invites.revokedAt), gt(invites.expiresAt, new Date()))).limit(1)
+    const [invite] = await getDb().select({ id: invites.id }).from(invites).where(and(
+      eq(invites.id, user.id),
+      eq(invites.googleSubject, secure.googleSubject),
+      eq(invites.role, user.role),
+      activeInvite(new Date()),
+    )).limit(1)
     if (!invite) throw createError({ statusCode: 401, statusMessage: 'O convite expirou ou foi revogado.' })
   }
   return user

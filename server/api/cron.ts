@@ -1,6 +1,6 @@
 import { waitUntil } from '@vercel/functions'
 import { createError, defineEventHandler, getHeader, setResponseStatus } from 'h3'
-import { equalSecret } from '../utils/password'
+import { equalSecret } from '../utils/secrets'
 import { runWorker } from '../services/worker'
 export default defineEventHandler(event => {
   if (!equalSecret(getHeader(event, 'authorization') ?? '', `Bearer ${process.env.CRON_SECRET ?? ''}`) || !process.env.CRON_SECRET) throw createError({ statusCode: 401, statusMessage: 'Agendador não autorizado.' })

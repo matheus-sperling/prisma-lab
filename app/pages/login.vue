@@ -1,8 +1,34 @@
 <script setup lang="ts">
 definePageMeta({ layout: false })
-const login = ref('matheus'), password = ref(''), busy = ref(false), error = ref('')
-const { fetch, loggedIn } = useUserSession()
-if (loggedIn.value) await navigateTo('/')
-async function submit() { busy.value = true; error.value = ''; try { await $fetch('/api/auth/login', { method: 'POST', body: { login: login.value, password: password.value } }); await fetch(); await navigateTo('/') } catch (cause) { error.value = apiError(cause) } finally { busy.value = false } }
+
+const route = useRoute()
+const { loggedIn } = useUserSession()
+if (loggedIn.value && !route.query.google) await navigateTo('/')
+
+const messages: Record<string, string> = {
+  cancelled: 'Entrada cancelada. Você pode tentar novamente.',
+  denied: 'Esta Conta do Google ainda não tem acesso ao laboratório.',
+  invite: 'Este convite não pôde ser ativado. Confira a conta indicada ou, se já o ativou, entre com a mesma conta.',
+  expired: 'Sua sessão expirou. Entre com o Google para continuar.',
+  unavailable: 'O acesso com Google ainda precisa ser configurado neste ambiente.',
+  error: 'Não foi possível entrar com o Google. Tente novamente.',
+}
+const feedback = computed(() => typeof route.query.google === 'string' ? messages[route.query.google] : undefined)
 </script>
-<template><div class="auth-page"><section class="auth-art"><NuxtLink class="brand" to="/login"><span class="brand-mark"><UIcon name="i-lucide-triangle" /></span><span>prisma<span class="brand-light">lab</span><small>CRYPTO RESEARCH</small></span></NuxtLink><div class="auth-story"><div class="eyebrow">DADOS. HIPÓTESES. EVIDÊNCIAS.</div><h1>Transforme indicadores<br>em <span>experimentos.</span></h1><p>Um laboratório para explorar estratégias, acompanhar o mercado e medir cada decisão.</p><div class="auth-visual" aria-hidden="true"><span v-for="(height, i) in [28,44,32,55,40,64,49,77,62,89,73,101,83,115,96,108,88,118]" :key="i" class="auth-candle" :style="{ height: `${height * .55}px`, marginBottom: `${i * 2.3}px` }" /></div><div class="flex gap-3"><span class="tag">40 CRIPTOMOEDAS</span><span class="tag">BINANCE SPOT DEMO</span></div></div><div class="auth-art-foot">PROJETO DE PESQUISA · TCC 2026 · AMERICA/CUIABA</div></section><section class="auth-form-wrap"><form class="auth-form" @submit.prevent="submit"><div class="eyebrow">SEU WORKSPACE DE PESQUISA</div><h2>Bem-vindo ao laboratório.</h2><p>Entre para acompanhar seus experimentos e operar com saldo virtual na Binance Demo.</p><div v-if="error" role="alert" class="notice error-notice">{{ error }}</div><div class="form-group"><label for="login">Usuário</label><input id="login" v-model="login" name="username" autocomplete="username" required /></div><div class="form-group"><label for="password">Senha</label><input id="password" v-model="password" type="password" name="password" autocomplete="current-password" placeholder="Sua senha de acesso" required /></div><UButton type="submit" block :loading="busy" trailing-icon="i-lucide-arrow-right" size="lg" class="mt-7">Entrar no laboratório</UButton><p class="helper mt-6 text-center">Avaliadores entram pelo link individual de convite.<br>Credenciais de acesso e chaves Binance são independentes.</p><div class="flex items-center justify-center gap-2 mt-12 text-sm text-slate-500"><UIcon name="i-lucide-lock-keyhole" />Ambiente privado · Operações exclusivamente Demo</div></form></section></div></template>
+
+<template>
+  <div class="auth-page">
+    <section class="auth-art" aria-hidden="true">
+      <div class="brand"><span class="brand-mark"><UIcon name="i-lucide-triangle" /></span><span>prisma<span class="brand-light">lab</span><small>CRYPTO RESEARCH</small></span></div>
+      <div class="auth-visual"><span v-for="(height, i) in [28,44,32,55,40,64,49,77,62,89,73,101,83,115,96,108,88,118]" :key="i" class="auth-candle" :style="{ height: `${height * .55}px`, marginBottom: `${i * 2.3}px` }" /></div>
+    </section>
+    <main class="auth-form-wrap">
+      <section class="auth-form">
+        <h1>Entre no Prisma Lab</h1>
+        <p>Use a Conta do Google autorizada para acessar o laboratório.</p>
+        <div v-if="feedback" role="alert" class="notice error-notice">{{ feedback }}</div>
+        <GoogleSignInButton to="/api/auth/google" />
+      </section>
+    </main>
+  </div>
+</template>

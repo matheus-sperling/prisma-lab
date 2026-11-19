@@ -1,4 +1,7 @@
 import type { BacktestOptions, BacktestResult, StrategyDefinition } from './lab'
+export type InviteRole = 'advisor' | 'viewer'
+export type LabRole = 'admin' | InviteRole
+export interface LabInvite { id: string; name: string; email: string | null; role: InviteRole; expiresAt: string; redeemedAt: string | null; revokedAt: string | null }
 export interface StrategyRow { id: string; name: string; description: string; currentVersion: number; versionId: string; definition: StrategyDefinition; createdAt: string }
 export interface Experiment { id: string; name: string; strategyVersionId: string; budget: string; status: string; reason: string | null; manualInterventions: number; createdAt: string; lastProcessedAt: string | null; closedAt: string | null }
 export interface ExperimentRow { experiment: Experiment; definition: StrategyDefinition; strategyId: string }
@@ -7,5 +10,5 @@ export interface Order { id: string; experimentId: string; symbol: string; side:
 export interface FillRow { fill: { id: string; orderId: string; symbol: string; side: 'BUY' | 'SELL'; time: number; price: string; quantity: string; quote: string; commission: string; commissionAsset: string; pnl: string | null }; experimentId: string; reason: string }
 export interface Signal { id: string; experimentId: string; symbol: string; candleTime: number; decision: string; reason: string; values: Record<string, number | null>; createdAt: string }
 export interface BacktestSummary { id: string; definition: StrategyDefinition; options: BacktestOptions; status: string; progress: number; error: string | null; createdAt: string; completedAt: string | null; metrics: { returnPct: number; netPnl: number; maxDrawdownPct: number; winRate: number | null; closedTrades: number; benchmarkReturnPct: number } | null }
-export interface LabState { experiments: ExperimentRow[]; positions: Position[]; orders: Order[]; fills: FillRow[]; signals: Signal[]; settings: { tradingEnabled: boolean; lastWorkerAt: string | null; lastWorkerError: string | null; credentialsReady: boolean; environmentAllowsTrading: boolean }; backtests: BacktestSummary[]; strategies: StrategyRow[]; logs: { id: string; kind: string; level: string; message: string; createdAt: string }[]; user: { id: string; name: string; role: 'admin' | 'viewer' }; updatedAt: number }
+export interface LabState { experiments: ExperimentRow[]; positions: Position[]; orders: Order[]; fills: FillRow[]; signals: Signal[]; settings: { tradingEnabled: boolean; lastWorkerAt: string | null; lastWorkerError: string | null; credentialsReady: boolean; environmentAllowsTrading: boolean }; backtests: BacktestSummary[]; strategies: StrategyRow[]; logs: { id: string; kind: string; level: string; message: string; createdAt: string }[]; user: { id: string; name: string; role: LabRole }; updatedAt: number }
 export interface BacktestDetail extends BacktestSummary { result: BacktestResult | null; totalTrades?: number }

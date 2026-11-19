@@ -16,12 +16,15 @@ export default defineNuxtConfig({
     },
   },
   colorMode: { preference: 'dark', fallback: 'dark' },
+  runtimeConfig: { session: { name: 'prisma-lab-session' } },
   nitro: {
     vercel: { functions: { maxDuration: 300 } },
     externals: { inline: ['decimal.js'] },
   },
   routeRules: {
     '/api/**': { headers: { 'Cache-Control': 'private, no-store' } },
+    '/convite': { headers: { 'Referrer-Policy': 'no-referrer' } },
+    '/api/auth/google': { headers: { 'Referrer-Policy': 'no-referrer' } },
     '/**': { headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY' } },
   },
   typescript: { strict: true },

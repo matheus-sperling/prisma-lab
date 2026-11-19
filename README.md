@@ -9,26 +9,24 @@ Requer Node.js 24 e um banco PostgreSQL Neon. As credenciais são fornecidas por
 ```powershell
 npm ci
 npm run setup:local
-# Preencha DATABASE_URL em .env.local ou execute vercel env pull .env.local
+# Configure DATABASE_URL e o acesso Google em .env.local
 npm run db:migrate
 npm run dev
 ```
 
-`setup:local` gera os segredos de sessão/agendamento e a senha inicial do administrador em `.local/acesso-admin.txt`. Esse arquivo, `.env.local` e a vinculação `.vercel/` são ignorados pelo Git. Execute o setup após puxar as variáveis se elas ainda não incluírem o acesso do administrador.
+`setup:local` gera os segredos de sessão e agendamento em `.env.local`. As credenciais e a vinculação `.vercel/` ficam fora do Git.
 
-## Nome e foto do Google
+## Acesso com Google
 
-Em **Configurações → Seu perfil → Conectar Google**, o administrador pode importar o nome e a foto da sua Conta do Google. O perfil é salvo no Neon e carregado nos próximos acessos com usuário e senha. O botão **Atualizar com Google** importa alterações posteriores; **Desconectar perfil** remove os dados importados.
-
-Para ativar a conexão:
-
-1. No [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure a tela de consentimento e crie um cliente OAuth do tipo **Aplicativo da Web**. Se o aplicativo estiver em teste, adicione sua conta como usuário de teste.
+1. No [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure a tela de consentimento e crie um cliente OAuth do tipo **Aplicativo da Web**. Se o aplicativo estiver em teste, adicione as contas autorizadas como usuários de teste.
 2. Cadastre o URI de redirecionamento `http://127.0.0.1:3000/api/auth/google` para desenvolvimento e `https://SEU-DOMINIO/api/auth/google` para produção. O protocolo, domínio, porta e caminho devem coincidir exatamente.
 3. Configure `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` e `NUXT_OAUTH_GOOGLE_REDIRECT_URL` em `.env.local` e, para produção, nas variáveis de ambiente da Vercel. O Client Secret fica somente no servidor.
-4. Execute `npm run db:migrate` para criar a tabela de perfis e reinicie o servidor ou faça um novo deploy.
-5. Entre como administrador e clique em **Conectar Google** em Configurações.
+4. Em um ambiente novo, defina `ADMIN_GOOGLE_EMAIL` com o e-mail Gmail ou Google Workspace do administrador. Em um ambiente com perfil já conectado, o primeiro acesso aproveita o vínculo existente usando o `ADMIN_PASSWORD_HASH` configurado. Após essa entrada, o vínculo fica salvo pelo identificador da Conta do Google.
+5. Execute `npm run db:migrate` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
 
-A integração solicita apenas `openid`, `email` e `profile`. Não salva tokens de acesso do Google. A conexão exige uma sessão administrativa válida e não cria uma nova forma de entrar no laboratório. Se a conta não tiver foto ou a imagem não carregar, o avatar exibe a inicial do nome.
+A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
+
+Em **Configurações → Orientadores e avaliadores**, preencha o nome, o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso de leitura pelo link e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
 
 ## Validação
 
@@ -36,19 +34,19 @@ A integração solicita apenas `openid`, `email` e `profile`. Não salva tokens 
 npm test
 npm run typecheck
 npm run build
-# Com o servidor local rodando e .local/acesso-admin.txt disponível:
+# Com o servidor local rodando e TEST_ADMIN_COOKIE definido:
 node scripts/smoke.mjs
 # Executa um backtest com dados reais públicos e verifica exportações:
 node scripts/verify-backtest.mjs
 ```
 
-Os testes unitários verificam indicadores, causalidade, custos, carteira, precisão decimal e isolamento das posições. A verificação de API valida autenticação, permissões de avaliadores, dados reais da Binance e convites.
+Os testes unitários verificam as regras do laboratório, a autenticação e a união do histórico com os candles ao vivo. Para rodar os scripts locais, forneça em `TEST_ADMIN_COOKIE` o cabeçalho `Cookie` de uma sessão administrativa aberta com Google. O smoke test também verifica as permissões do orientador quando `TEST_ADVISOR_COOKIE` recebe o cabeçalho de uma sessão de orientação.
 
 ## Deploy pela integração GitHub → Vercel
 
 O repositório `matheus-sperling/tcc-projeto` está vinculado ao projeto Vercel `tcc-projeto`, no workspace `matheus-sperlings-projects`. A branch de produção é `main`. Pushes nessa branch geram builds pela integração Git. O framework é Nuxt, Node.js 24 e região `gru1`.
 
-O banco `tcc-projeto-db` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar em outro banco/ambiente, execute `scripts/migrate.ts` com a respectiva DATABASE_URL. A migration é transacional, não destrutiva e adiciona os quatro modelos iniciais somente quando ainda não há estratégias.
+O banco `tcc-projeto-db` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `scripts/migrate.ts` com a `DATABASE_URL` do ambiente. A migration é transacional e adiciona os quatro modelos iniciais somente quando ainda não há estratégias.
 
 Variáveis necessárias:
 
@@ -56,8 +54,10 @@ Variáveis necessárias:
 | --- | --- |
 | `DATABASE_URL` | Conexão Neon, provisionada pela integração. |
 | `NUXT_APP_SECRET` | Segredo aleatório de pelo menos 32 caracteres para sessões. |
-| `ADMIN_LOGIN` | Nome do administrador. |
-| `ADMIN_PASSWORD_HASH` | Hash `scrypt1:salt:hex`, gerado pelo setup. |
+| `ADMIN_GOOGLE_EMAIL` | Gmail ou Google Workspace autorizado para o primeiro acesso administrativo em um ambiente novo. |
+| `NUXT_OAUTH_GOOGLE_CLIENT_ID` | Identificador do aplicativo Web no Google Auth Platform. |
+| `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | Segredo do cliente OAuth. |
+| `NUXT_OAUTH_GOOGLE_REDIRECT_URL` | Endereço de retorno autorizado no Google. |
 | `CRON_SECRET` | Segredo usado no cabeçalho do agendador. |
 | `BINANCE_DEMO_API_KEY` | Chave da conta **Spot Demo**. |
 | `BINANCE_DEMO_API_SECRET` | Segredo dessa chave demo. |
@@ -79,6 +79,7 @@ O administrador pode copiar os valores em **Configurações → Agendamento grat
 ## Controles e metodologia
 
 - Carteira fixa conforme a aba **Seleção final**, com origem em `shared/data/portfolio.ts`.
+- Os ícones locais da carteira vêm do [catálogo de ativos da Binance](https://www.binance.com/en/markets/overview) e a marca de entrada segue as [diretrizes do Google](https://developers.google.com/identity/branding-guidelines).
 - Backtests começam após a seleção (03/10/2026), duram até 180 dias e registram hash dos dados.
 - Cada estratégia tem versões imutáveis; cada experimento fixa uma versão.
 - Cada experimento demo possui 40 reservas iguais de capital e posições separadas.

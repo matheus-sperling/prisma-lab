@@ -10,7 +10,7 @@ import { backtestOptionsSchema, strategySchema } from '../../../shared/utils/str
 import { getDb } from '../../db'
 import { auditLog, backtests, experiments, fills, invites, orders, positions, settings, signals, snapshots, strategies, strategyVersions } from '../../db/schema'
 import { requireAdmin, requireLabUser } from '../../utils/auth'
-import { hashToken } from '../../utils/password'
+import { hashToken } from '../../utils/secrets'
 import { createIntent, demoCredentialsReady, environmentAllowsTrading, logEvent, reconcilePending, reconcileWallet, verifyAccount } from '../../services/broker'
 import { exchangeSymbols, marketTickers } from '../../services/binance'
 import { runWorker } from '../../services/worker'
@@ -165,11 +165,22 @@ export default defineEventHandler(async event => {
       return { ok: true }
     }
     if (route === 'worker' && method === 'POST') { background(); return { accepted: true } }
-    if (route === 'invites' && method === 'GET') { await requireAdmin(event); return db.select({ id: invites.id, name: invites.name, expiresAt: invites.expiresAt, redeemedAt: invites.redeemedAt, revokedAt: invites.revokedAt }).from(invites).orderBy(desc(invites.createdAt)).limit(100) }
+    if (route === 'invites' && method === 'GET') {
+      await requireAdmin(event)
+      return db.select({
+        id: invites.id, name: invites.name, email: invites.email, role: invites.role,
+        expiresAt: invites.expiresAt, redeemedAt: invites.redeemedAt, revokedAt: invites.revokedAt,
+      }).from(invites).orderBy(desc(invites.createdAt)).limit(100)
+    }
     if (route === 'invites' && method === 'POST' && !id) {
-      const { name, days } = z.object({ name: z.string().trim().min(2).max(80), days: z.number().int().min(1).max(30).default(7) }).parse(await readBody(event))
+      const { name, email, role, days } = z.object({
+        name: z.string().trim().min(2).max(80),
+        email: z.string().trim().toLowerCase().pipe(z.email({ error: 'Informe o e-mail da Conta do Google.' }).max(320)),
+        role: z.enum(invites.role.enumValues).default('viewer'),
+        days: z.number().int().min(1).max(30).default(7),
+      }).parse(await readBody(event))
       const token = randomBytes(32).toString('base64url'), inviteId = randomUUID()
-      await db.insert(invites).values({ id: inviteId, name, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + days * 86400000) })
+      await db.insert(invites).values({ id: inviteId, name, email, role, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + days * 86400000) })
       return { id: inviteId, path: `/convite?token=${token}` }
     }
     if (route === 'invites' && id && path[2] === 'revoke' && method === 'POST') { await db.update(invites).set({ revokedAt: new Date() }).where(eq(invites.id, idSchema.parse(id))); return { ok: true } }

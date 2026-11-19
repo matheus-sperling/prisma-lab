@@ -4,11 +4,20 @@ export function useLab() {
   const loading = useState('lab-loading', () => false)
   const error = useState<string | null>('lab-error', () => null)
   const toast = useToast()
+  const { clear, session } = useUserSession()
+  const router = useRouter()
   async function refresh() {
     if (loading.value) return
     loading.value = true
     try { state.value = await $fetch<LabState>('/api/lab/state'); error.value = null }
-    catch (cause) { error.value = apiError(cause) }
+    catch (cause) {
+      error.value = apiError(cause)
+      if ((cause as { status?: number })?.status === 401) {
+        state.value = null
+        await clear().catch(() => { session.value = null })
+        await router.replace({ path: '/login', query: { google: 'expired' } })
+      }
+    }
     finally { loading.value = false }
   }
   async function api<T = { ok: boolean }>(path: string, body?: unknown, method: 'GET' | 'POST' | 'PUT' = body === undefined ? 'GET' : 'POST'): Promise<T> {

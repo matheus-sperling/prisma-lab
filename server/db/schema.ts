@@ -14,7 +14,18 @@ export const backtests = pgTable('backtests', { id: uuid('id').primaryKey(), str
 export const marketCache = pgTable('market_cache', { key: text('key').primaryKey(), symbol: text('symbol').notNull(), candles: jsonb('candles').$type<Candle[]>().notNull(), createdAt: created() })
 export const snapshots = pgTable('snapshots', { experimentId: uuid('experiment_id').notNull().references(() => experiments.id), time: bigint('time', { mode: 'number' }).notNull(), equity: money('equity'), cash: money('cash'), realizedPnl: money('realized_pnl') }, t => [primaryKey({ columns: [t.experimentId, t.time] })])
 export const settings = pgTable('settings', { id: text('id').primaryKey(), tradingEnabled: boolean('trading_enabled').notNull().default(false), accountFingerprint: text('account_fingerprint'), lastWorkerAt: timestamp('last_worker_at', { withTimezone: true }), lastWorkerError: text('last_worker_error'), createdAt: created() })
-export const invites = pgTable('invites', { id: uuid('id').primaryKey(), name: text('name').notNull(), tokenHash: text('token_hash').notNull().unique(), expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(), redeemedAt: timestamp('redeemed_at', { withTimezone: true }), revokedAt: timestamp('revoked_at', { withTimezone: true }), createdAt: created() })
+export const invites = pgTable('invites', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email'),
+  role: text('role', { enum: ['advisor', 'viewer'] }).notNull().default('viewer'),
+  googleSubject: text('google_subject'),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: created(),
+})
 export const leases = pgTable('leases', { key: text('key').primaryKey(), owner: uuid('owner').notNull(), expiresAt: timestamp('expires_at', { withTimezone: true }).notNull() })
 export const loginAttempts = pgTable('login_attempts', { key: text('key').primaryKey(), attempts: integer('attempts').notNull().default(0), resetAt: timestamp('reset_at', { withTimezone: true }).notNull() })
 export const userProfiles = pgTable('user_profiles', { id: text('id').primaryKey(), googleSubject: text('google_subject').notNull(), name: text('name').notNull(), email: text('email').notNull(), avatarUrl: text('avatar_url'), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow() })

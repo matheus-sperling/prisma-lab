@@ -1,11 +1,7 @@
-import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const origin = process.env.TEST_ORIGIN ?? 'http://127.0.0.1:3000'
-const access = await readFile(new URL('../.local/acesso-admin.txt', import.meta.url), 'utf8')
-const password = access.match(/^Senha inicial: (.+)$/m)?.[1]
-const login = await fetch(origin + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ login: 'matheus', password }) })
-assert.equal(login.status, 200)
-const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+const cookie = process.env.TEST_ADMIN_COOKIE
+if (!cookie) throw new Error('Informe TEST_ADMIN_COOKIE com o cookie da sessão local iniciada pelo Google.')
 async function api(path, body) { const response = await fetch(origin + path, { headers: { cookie, origin, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }); const result = await response.json(); if (!response.ok) throw new Error(JSON.stringify(result)); return result }
 const state = await api('/api/lab/state')
 const strategy = state.strategies.find(row => row.definition.name.startsWith('RSI')) ?? state.strategies[0]
