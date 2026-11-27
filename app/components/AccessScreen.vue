@@ -8,6 +8,7 @@ const card = ref<HTMLElement | null>(null)
     <CandleFabricBackground mood="access" :focus="card" />
     <div class="access-veil" aria-hidden="true" />
     <main ref="card" class="access-card">
+      <span class="access-rim" aria-hidden="true" />
       <LabBrand />
       <div class="access-heading">
         <p class="access-eyebrow">Laboratório de estratégias cripto</p>
@@ -74,37 +75,60 @@ const card = ref<HTMLElement | null>(null)
     translateY(calc(var(--hover) * -4px));
   animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) backwards;
 }
-/* Borda acesa pela mesma luz que corre no tecido; com o mouse em cima, a luz é o próprio cursor. */
-.access-card::before {
+/* Borda holográfica: o mesmo filme fino do tecido (lima → ciano → azul → violeta → ouro), girando
+   com a direção da luz e acesa só perto dela, com um ponto quente branco onde a luz bate. */
+.access-rim {
   position: absolute;
   inset: -1px;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  mask: radial-gradient(
+    calc(13rem + 7rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+    #000 0%, rgb(0 0 0 / .35) 45%, transparent 80%
+  );
+}
+.access-rim::before {
+  position: absolute;
+  inset: 0;
   padding: 1px;
   border-radius: inherit;
   content: '';
-  pointer-events: none;
-  background: radial-gradient(
-    calc(16rem + 6rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-    rgb(255 255 255 / calc(.22 + .38 * var(--hover))),
-    transparent 70%
-  );
+  background:
+    radial-gradient(
+      calc(4rem + 3rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+      rgb(255 255 255 / calc(.55 + .35 * var(--hover))), transparent 70%
+    ),
+    conic-gradient(
+      from calc(var(--fabric-light-angle, 0deg) - 90deg),
+      #9ef23d, #29db8c, #26ccf2, #3361ff, #944fff, #ff2a4d, #ffbd38, #9ef23d
+    );
+  opacity: calc(.75 + .25 * var(--hover));
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
 }
-/* Reflexo suave no vidro, seguindo a luz. */
+/* Reflexo do vidro: uma faixa diagonal estreita, como luz rasante numa lâmina, que desliza com a
+   luz do tecido e abre em ciano e violeta nas bordas. Some longe da luz. */
 .access-card::after {
+  --streak: calc((var(--fabric-light-x, 50%) + var(--fabric-light-y, -20%)) / 2);
   position: absolute;
   inset: 0;
   border-radius: inherit;
   content: '';
   pointer-events: none;
-  background: radial-gradient(
-    28rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-    rgb(255 255 255 / calc(.025 + .04 * var(--hover))),
-    transparent 60%
+  background: linear-gradient(
+    135deg,
+    transparent calc(var(--streak) - 16%),
+    rgb(150 120 255 / .035) calc(var(--streak) - 7%),
+    rgb(255 255 255 / calc(.06 + .06 * var(--hover))) var(--streak),
+    rgb(90 220 255 / .035) calc(var(--streak) + 7%),
+    transparent calc(var(--streak) + 16%)
   );
+  mix-blend-mode: plus-lighter;
+  mask: radial-gradient(26rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%), #000, transparent 75%);
 }
-.access-card > * { position: relative; z-index: 1; }
+.access-card > :not(.access-rim) { position: relative; z-index: 1; }
 
 .access-heading { display: grid; gap: .75rem; }
 .access-eyebrow {

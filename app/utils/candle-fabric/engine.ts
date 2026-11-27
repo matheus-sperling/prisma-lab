@@ -130,7 +130,7 @@ export class CandleFabric {
   }
 
   // O elemento que fica "sobre" o tecido (ex.: o cartão de login). Recebe as variáveis CSS
-  // --fabric-light-x/y (posição da luz nele), --fabric-hover (0..1) e --fabric-tilt-x/y (-1..1).
+  // --fabric-light-x/y (posição da luz nele), --fabric-light-angle (direção da luz a partir do centro), --fabric-hover (0..1) e --fabric-tilt-x/y (-1..1).
   track(element: HTMLElement | null) {
     if (this.focus && this.focus !== element) this.clearCardVars(this.focus)
     this.focus = element
@@ -140,7 +140,7 @@ export class CandleFabric {
   }
 
   private clearCardVars(element: HTMLElement) {
-    for (const name of ['--fabric-light-x', '--fabric-light-y', '--fabric-hover', '--fabric-tilt-x', '--fabric-tilt-y']) element.style.removeProperty(name)
+    for (const name of ['--fabric-light-x', '--fabric-light-y', '--fabric-light-angle', '--fabric-hover', '--fabric-tilt-x', '--fabric-tilt-y']) element.style.removeProperty(name)
     this.cardVars = ''
   }
 
@@ -163,12 +163,15 @@ export class CandleFabric {
     // A mesma luz do tecido, nas coordenadas do cartão: o vidro e a borda refletem o pano.
     const lightX = ((this.light.x * innerWidth - box.left) / box.width) * 100
     const lightY = ((this.light.y * innerHeight - box.top) / box.height) * 100
-    const vars = `${lightX.toFixed(1)}|${lightY.toFixed(1)}|${this.hover.toFixed(3)}|${this.tilt.x.toFixed(3)}|${this.tilt.y.toFixed(3)}`
+    // Direção da luz vista do centro do cartão, no referencial do conic-gradient (0° = cima, horário).
+    const angle = Math.atan2(this.light.x * innerWidth - (box.left + box.width / 2), -(this.light.y * innerHeight - (box.top + box.height / 2))) * 180 / Math.PI
+    const vars = `${lightX.toFixed(1)}|${lightY.toFixed(1)}|${angle.toFixed(1)}|${this.hover.toFixed(3)}|${this.tilt.x.toFixed(3)}|${this.tilt.y.toFixed(3)}`
     if (vars === this.cardVars) return
     this.cardVars = vars
     const style = element.style
     style.setProperty('--fabric-light-x', `${lightX.toFixed(1)}%`)
     style.setProperty('--fabric-light-y', `${lightY.toFixed(1)}%`)
+    style.setProperty('--fabric-light-angle', `${angle.toFixed(1)}deg`)
     style.setProperty('--fabric-hover', this.hover.toFixed(3))
     style.setProperty('--fabric-tilt-x', this.tilt.x.toFixed(3))
     style.setProperty('--fabric-tilt-y', this.tilt.y.toFixed(3))
