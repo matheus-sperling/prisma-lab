@@ -13,7 +13,7 @@ const WINDOW_MS = 2000
 const HOVER_TAU = 0.22
 const TILT_TAU = 0.18
 const PRESENCE_TAU = 0.5
-const RIPPLE_SECONDS = 4
+const RIPPLE_SECONDS = 10 // o relevo some em ~3 s; o resto é o tempo em que os candles ficam P&B
 
 type Uniform = typeof UNIFORMS[number]
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions?]

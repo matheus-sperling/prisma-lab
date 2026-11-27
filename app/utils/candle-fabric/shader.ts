@@ -195,7 +195,8 @@ void main() {
   float gray = 0.;
   if (uCardState.z >= 0.) {
     float age = uCardState.z, behind = age * .38 - sd;   // >0: a frente já passou por aqui
-    gray = smoothstep(-.02, .02, behind) * exp(-max(behind, 0.) / .28)
+    // Fica cinza bem depois que a frente passa e só devolve a cor no fim da onda (de 7 s a 10 s).
+    gray = smoothstep(-.02, .02, behind) * (1. - smoothstep(7., 10., age))
          * smoothstep(0., .06, age) * step(0., sd) * presence;
   }
   const vec3 LUMA = vec3(.2126, .7152, .0722);
