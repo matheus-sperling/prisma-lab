@@ -75,15 +75,15 @@ const card = ref<HTMLElement | null>(null)
     translateY(calc(var(--hover) * -4px));
   animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) backwards;
 }
-/* Borda holográfica: o mesmo filme fino do tecido (lima → ciano → azul → violeta → ouro), girando
-   com a direção da luz e acesa só perto dela, com um ponto quente branco onde a luz bate. */
+/* Borda holográfica: o mesmo filme fino do tecido, só no anel de 1px da borda, acesa perto da luz e
+   com um ponto quente branco onde ela bate. Fica abaixo do conteúdo: nunca cobre o texto. */
 .access-rim {
   position: absolute;
   inset: -1px;
-  z-index: 2;
+  z-index: 0;
   border-radius: inherit;
   pointer-events: none;
-  mask: radial-gradient(
+  mask-image: radial-gradient(
     calc(13rem + 7rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
     #000 0%, rgb(0 0 0 / .35) 45%, transparent 80%
   );
@@ -97,16 +97,24 @@ const card = ref<HTMLElement | null>(null)
   background:
     radial-gradient(
       calc(4rem + 3rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-      rgb(255 255 255 / calc(.55 + .35 * var(--hover))), transparent 70%
+      rgb(255 255 255 / calc(.5 + .3 * var(--hover))), transparent 70%
     ),
+    /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. */
     conic-gradient(
-      from calc(var(--fabric-light-angle, 0deg) - 90deg),
-      #9ef23d, #29db8c, #26ccf2, #3361ff, #944fff, #ff2a4d, #ffbd38, #9ef23d
+      from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab,
+      #b6ec86, #7fe0bb, #86d8f0, #8fa4ff, #b99cf5, #f0a0b4, #f2cf8a, #b6ec86
     );
-  opacity: calc(.75 + .25 * var(--hover));
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: calc(.7 + .3 * var(--hover));
+  /* Só o anel: a área do conteúdo é recortada. A sintaxe padrão vem por último e vale onde existir. */
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+}
+/* Sem recorte de máscara, a borda holográfica não aparece (em vez de pintar o cartão inteiro). */
+@supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+  .access-rim { display: none; }
 }
 /* Reflexo do vidro: uma faixa diagonal estreita, como luz rasante numa lâmina, que desliza com a
    luz do tecido e abre em ciano e violeta nas bordas. Some longe da luz. */
@@ -126,7 +134,7 @@ const card = ref<HTMLElement | null>(null)
     transparent calc(var(--streak) + 16%)
   );
   mix-blend-mode: plus-lighter;
-  mask: radial-gradient(26rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%), #000, transparent 75%);
+  mask-image: radial-gradient(26rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%), #000, transparent 75%);
 }
 .access-card > :not(.access-rim) { position: relative; z-index: 1; }
 
