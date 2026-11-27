@@ -76,8 +76,8 @@ float price(float i, float seed) {
 }
 
 const vec3 BG = vec3(.018, .019, .022);      // preto fosco
-const vec3 GREEN = vec3(.47, .855, .69);      // --green #78dab0
-const vec3 RED = vec3(1., .604, .651);        // --red #ff9aa6
+const vec3 GREEN = vec3(.10, .95, .52);       // verde saturado
+const vec3 RED = vec3(1., .18, .30);          // vermelho saturado
 const vec3 AVERAGE = vec3(.92, .77, .5);      // --ema-fast #ebc480
 // Inclinação dos gráficos: o eixo do tempo desce da esquerda para a direita, em "\".
 const float CHART_TILT = -.55;                // radianos (~32°)
@@ -102,7 +102,8 @@ void main() {
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
-  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido.
+  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido (e tira a cor dos candles
+  // por onde a frente passa).
   float presence = uCardState.x, hover = uCardState.y;
   vec2 cp = p - uCard.xy;
   float radius = 20. * px;
@@ -190,7 +191,16 @@ void main() {
   float ax = fwidth(x) + 1e-4, ay = fwidth(by) / .68 + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
   float candle = body;
-  vec3 tone = mix(close >= open ? GREEN : RED, irid, .15);
+  // A onda que sai do cartão tira a cor dos candles quando a frente os alcança; a cor volta logo atrás.
+  float gray = 0.;
+  if (uCardState.z >= 0.) {
+    float age = uCardState.z, behind = age * .38 - sd;   // >0: a frente já passou por aqui
+    gray = smoothstep(-.02, .02, behind) * exp(-max(behind, 0.) / .28)
+         * smoothstep(0., .06, age) * step(0., sd) * presence;
+  }
+  const vec3 LUMA = vec3(.2126, .7152, .0722);
+  vec3 tone = mix(close >= open ? GREEN : RED, irid, .05);
+  tone = mix(tone, vec3(dot(tone, LUMA) * 1.25 + .08), gray);
 
   // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
   float avg = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
@@ -201,8 +211,10 @@ void main() {
   // Perto do cartão, com o mouse em cima, os candles acendem como se pegassem a luz dele.
   float nearCard = exp(-outside / .16) * step(0., sd) * hover * presence;
   float shown = gate * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
-  col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
-  col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
+  col += tone * candle * shown * (.11 + .40 * lit + .16 * sheen * falloff);
+  vec3 avgTone = mix(AVERAGE, irid, .25);
+  avgTone = mix(avgTone, vec3(dot(avgTone, LUMA)), gray);
+  col += avgTone * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
   // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
   // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
