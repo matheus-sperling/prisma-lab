@@ -13,6 +13,7 @@ try {
     await client.query(await readFile(new URL('../server/db/migrations/0001_lab.sql', import.meta.url), 'utf8'))
     await client.query(await readFile(new URL('../server/db/migrations/0002_user_profiles.sql', import.meta.url), 'utf8'))
     await client.query(await readFile(new URL('../server/db/migrations/0003_google_access.sql', import.meta.url), 'utf8'))
+    await client.query(await readFile(new URL('../server/db/migrations/0004_invite_name_optional.sql', import.meta.url), 'utf8'))
     const count = await client.query('SELECT count(*) FROM strategies')
     if (Number(count.rows[0].count) === 0) {
       for (const kind of ['rsi', 'ema', 'macd', 'bollinger'] as const) {

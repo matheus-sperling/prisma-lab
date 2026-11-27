@@ -1,7 +1,7 @@
 import type { BacktestOptions, BacktestResult, StrategyDefinition } from './lab'
 export type InviteRole = 'advisor' | 'viewer'
 export type LabRole = 'admin' | InviteRole
-export interface LabInvite { id: string; name: string; email: string | null; role: InviteRole; expiresAt: string; redeemedAt: string | null; revokedAt: string | null }
+export interface LabInvite { id: string; name: string | null; email: string | null; role: InviteRole; expiresAt: string; redeemedAt: string | null; revokedAt: string | null }
 export interface StrategyRow { id: string; name: string; description: string; currentVersion: number; versionId: string; definition: StrategyDefinition; createdAt: string }
 export interface Experiment { id: string; name: string; strategyVersionId: string; budget: string; status: string; reason: string | null; manualInterventions: number; createdAt: string; lastProcessedAt: string | null; closedAt: string | null }
 export interface ExperimentRow { experiment: Experiment; definition: StrategyDefinition; strategyId: string }

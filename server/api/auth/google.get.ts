@@ -26,8 +26,7 @@ const google = defineOAuthGoogleEventHandler({
       user: {
         id: invite?.id ?? ADMIN_PROFILE_ID,
         role: invite?.role ?? 'admin',
-        // O nome mostrado é sempre o da Conta do Google; o do convite só cobre contas sem nome.
-        name: profile.name || invite?.name || 'Conta do Google',
+        name: profile.name || 'Conta do Google',
         email: profile.email,
         avatarUrl: profile.avatarUrl ?? undefined,
       },

@@ -10,7 +10,7 @@ const storage = ref<{ bytes: number; freeLimitBytes: number } | null>(null)
 const storageStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const invitations = ref<LabInvite[] | null>(null)
 const inviteLoadError = ref(false)
-const inviteForm = reactive({ name: '', email: '', role: 'advisor' as InviteRole, days: 7 })
+const inviteForm = reactive({ email: '', role: 'advisor' as InviteRole, days: 7 })
 const inviteBusy = ref(false)
 const inviteLink = ref('')
 const revokeTarget = ref<LabInvite | null>(null)
@@ -87,7 +87,6 @@ async function invite() {
   try {
     const { path } = await api<{ path: string }>('invites', { ...inviteForm })
     inviteLink.value = window.location.origin + path
-    inviteForm.name = ''
     inviteForm.email = ''
     await loadInvites()
   } catch { /* The API helper reports errors. */ }
@@ -147,13 +146,10 @@ async function showScheduler() {
         </div>
         <div class="panel-body">
           <form class="form-grid" @submit.prevent="invite">
-            <div class="form-group">
-              <label for="invite-name">Nome</label>
-              <input id="invite-name" v-model="inviteForm.name" autocomplete="off" minlength="2" maxlength="80" required />
-            </div>
-            <div class="form-group">
+            <div class="form-group invite-email">
               <label for="invite-email">E-mail da Conta do Google</label>
               <input id="invite-email" v-model="inviteForm.email" autocomplete="off" type="email" maxlength="320" required />
+              <small>O nome e a foto vêm da própria Conta do Google quando o convite for usado.</small>
             </div>
             <div class="form-group">
               <label for="invite-role">Tipo de acesso</label>
@@ -200,8 +196,8 @@ async function showScheduler() {
               <tbody role="rowgroup">
                 <tr v-for="invitation in inviteRows" :key="invitation.id" role="row">
                   <td role="cell" class="table-identity table-name">
-                    <strong>{{ invitation.name }}</strong>
-                    <span v-if="invitation.email" class="meta-text block">{{ invitation.email }}</span>
+                    <strong>{{ invitation.name ?? invitation.email }}</strong>
+                    <span v-if="invitation.name && invitation.email" class="meta-text block">{{ invitation.email }}</span>
                   </td>
                   <td role="cell" data-label="Tipo de acesso">{{ invitation.role === 'advisor' ? 'Orientador' : 'Avaliador' }}</td>
                   <td role="cell" class="muted" data-label="Validade">{{ dateTime(invitation.expiresAt) }}</td>
@@ -344,7 +340,7 @@ async function showScheduler() {
 .settings-section p + p { margin-top: 0; }
 .settings-section > .text-link { justify-self: start; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
-.invite-submit { grid-column: 1 / -1; }
+.invite-email, .invite-submit { grid-column: 1 / -1; }
 .invite-link { display: grid; justify-items: start; gap: .65rem; padding-top: 1rem; margin-top: 1.25rem; border-top: 1px solid var(--line); }
 .invite-link pre { width: 100%; }
 .invite-history { border-top: 1px solid var(--line); }

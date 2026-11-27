@@ -26,7 +26,7 @@ npm run dev
 
 A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
 
-Em **Configurações → Orientadores e avaliadores**, preencha o nome, o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso de leitura pelo link e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
+Em **Configurações → Orientadores e avaliadores**, preencha o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso de leitura pelo link e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. O nome e a foto exibidos vêm da própria Conta do Google. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
 
 ## Validação
 

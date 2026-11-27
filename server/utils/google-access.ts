@@ -39,9 +39,10 @@ const inviteAccess = { id: invites.id, role: invites.role, name: invites.name, e
 export async function authenticateGoogleInvite(profile: GoogleProfile, inviteHash?: string) {
   const db = getDb()
   const now = new Date()
+  const name = profile.name || null
   if (inviteHash) {
     const [invite] = await db.update(invites)
-      .set({ googleSubject: profile.googleSubject, email: profile.email, redeemedAt: now })
+      .set({ googleSubject: profile.googleSubject, email: profile.email, name, redeemedAt: now })
       .where(and(
         eq(invites.tokenHash, inviteHash),
         activeInvite(now),
@@ -55,5 +56,7 @@ export async function authenticateGoogleInvite(profile: GoogleProfile, inviteHas
   const [invite] = await db.select(inviteAccess).from(invites)
     .where(and(eq(invites.googleSubject, profile.googleSubject), activeInvite(now)))
     .orderBy(desc(invites.redeemedAt)).limit(1)
+  // Mantém a lista de convites com o nome atual da Conta do Google.
+  if (invite && name && invite.name !== name) await db.update(invites).set({ name }).where(eq(invites.id, invite.id))
   return invite
 }

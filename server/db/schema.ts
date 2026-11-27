@@ -16,7 +16,7 @@ export const snapshots = pgTable('snapshots', { experimentId: uuid('experiment_i
 export const settings = pgTable('settings', { id: text('id').primaryKey(), tradingEnabled: boolean('trading_enabled').notNull().default(false), accountFingerprint: text('account_fingerprint'), lastWorkerAt: timestamp('last_worker_at', { withTimezone: true }), lastWorkerError: text('last_worker_error'), createdAt: created() })
 export const invites = pgTable('invites', {
   id: uuid('id').primaryKey(),
-  name: text('name').notNull(),
+  name: text('name'),
   email: text('email'),
   role: text('role', { enum: ['advisor', 'viewer'] }).notNull().default('viewer'),
   googleSubject: text('google_subject'),

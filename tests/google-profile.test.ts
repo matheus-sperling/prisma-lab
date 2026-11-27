@@ -96,12 +96,12 @@ describe('Entrada no laboratório pelo Google', () => {
     }), { maxAge: 3600 })
   })
 
-  it('usa o nome do convite só quando a Conta do Google não tem nome', async () => {
+  it('usa um nome genérico quando a Conta do Google não tem nome', async () => {
     mocks.oauth.mockImplementation(event => callbacks.onSuccess(event, { user: { ...profile, name: undefined }, tokens: {} }))
-    mocks.invite.mockResolvedValue({ id: 'invitation-id', role: 'advisor', name: 'Professora', expiresAt: new Date(Date.now() + 3600_000) })
+    mocks.invite.mockResolvedValue({ id: 'invitation-id', role: 'advisor', name: null, expiresAt: new Date(Date.now() + 3600_000) })
     await googleLogin(event)
     expect(mocks.replaceSession).toHaveBeenCalledWith(event, expect.objectContaining({
-      user: expect.objectContaining({ name: 'Professora' }),
+      user: expect.objectContaining({ name: 'Conta do Google' }),
     }), { maxAge: 3600 })
   })
 
