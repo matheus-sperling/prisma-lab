@@ -417,23 +417,24 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   mask-clip: content-box, border-box;
   mask-composite: exclude;
 }
-/* Raio-X de gráfico: perto do cursor o painel vira vidro e mostra, sob o conteúdo, uma grade com
-   candles. A máscara recorta só a volta do cursor; o gráfico fica parado no painel (deslocá-lo em
-   frações de pixel fazia as linhas de 1px piscarem) e tem candles em toda a altura, para que
-   qualquer ponto revele o mesmo tanto. */
+/* Raio-X de gráfico: perto do cursor o painel vira vidro e mostra uma grade com candles. Fica por
+   cima do conteúdo em modo "screen" (só clareia), senão campos e tabelas o escondiam e ele só
+   aparecia em painéis vazios; texto claro continua igual. A máscara recorta só a volta do cursor;
+   o gráfico fica parado no painel (deslocá-lo em frações de pixel fazia as linhas piscarem). */
 .panel::after, .metrics-grid::after, [data-surface]::after {
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 1;
   border-radius: inherit;
   content: '';
   pointer-events: none;
   background:
-    radial-gradient(22rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .05), transparent 70%),
+    radial-gradient(22rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .04), transparent 70%),
     url('../textures/chart-xray.svg') 0 0 / 288px 192px repeat;
-  -webkit-mask-image: radial-gradient(18rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000 30%, rgb(0 0 0 / .5) 55%, transparent 80%);
-  mask-image: radial-gradient(18rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000 30%, rgb(0 0 0 / .5) 55%, transparent 80%);
-  opacity: calc(var(--sl, 0) * .65);
+  -webkit-mask-image: radial-gradient(22rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000 35%, rgb(0 0 0 / .5) 60%, transparent 82%);
+  mask-image: radial-gradient(22rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000 35%, rgb(0 0 0 / .5) 60%, transparent 82%);
+  mix-blend-mode: screen;
+  opacity: calc(var(--sl, 0) * .55);
   transition: opacity .35s ease;
 }
 @supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
