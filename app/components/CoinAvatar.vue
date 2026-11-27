@@ -10,7 +10,7 @@ watch(iconUrl, () => { failed.value = false })
 </script>
 
 <template>
-  <span class="coin-avatar" :class="{ small }" :style="{ '--coin-color': color }" aria-hidden="true">
+  <span class="coin-avatar" :class="{ small, 'has-icon': iconUrl && !failed }" :style="{ '--coin-color': color }" aria-hidden="true">
     <img v-if="iconUrl && !failed" :src="iconUrl" alt="" loading="lazy" @error="failed = true" />
     <span v-else>{{ asset.slice(0, 1) }}</span>
   </span>
@@ -18,5 +18,6 @@ watch(iconUrl, () => { failed.value = false })
 
 <style scoped>
 .coin-avatar { overflow: hidden; }
-.coin-avatar img { width: 100%; height: 100%; object-fit: contain; }
+.coin-avatar.has-icon { padding: 0; background: #0b0c0f; }
+.coin-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 </style>
