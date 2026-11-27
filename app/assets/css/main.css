@@ -231,21 +231,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .nav-link:hover { background: var(--hover); color: var(--text); }
 .nav-link:hover > :first-child { color: var(--muted); }
 .nav-link[aria-current=page] {
-  background: linear-gradient(90deg, rgb(182 230 106 / .1), rgb(182 230 106 / .025) 70%, transparent);
+  background: linear-gradient(90deg, rgb(182 230 106 / .1), rgb(182 230 106 / .03));
+  box-shadow: 0 0 0 1px rgb(182 230 106 / .16) inset;
   color: var(--text);
   font-weight: 560;
 }
-.nav-link[aria-current=page] > :first-child { color: var(--accent); }
-/* Barra de luz do item ativo. */
-.nav-link[aria-current=page]::before {
-  position: absolute;
-  inset: .6rem auto .6rem 0;
-  width: 2px;
-  border-radius: 2px;
-  content: '';
-  background: var(--accent);
-  box-shadow: 0 0 10px rgb(182 230 106 / .7);
-}
+.nav-link[aria-current=page] > :first-child { color: var(--accent); filter: drop-shadow(0 0 6px rgb(182 230 106 / .55)); }
 .sidebar-bottom { display: grid; gap: .5rem; margin-top: auto; }
 .user-row {
   display: flex;
@@ -604,10 +595,9 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   align-items: flex-start;
   gap: .65rem;
   padding: .8rem .95rem;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--notice-color) 22%, transparent);
   border-radius: var(--radius-control);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--notice-color) 7%, transparent), transparent 65%), rgb(255 255 255 / .015);
-  box-shadow: 2px 0 0 var(--notice-color) inset;
+  background: color-mix(in srgb, var(--notice-color) 5%, transparent);
   color: #c6ccd6;
   font-size: .875rem;
   line-height: 1.5;

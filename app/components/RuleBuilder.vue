@@ -55,8 +55,8 @@ defineEmits<{ remove: [] }>()
 
 <style scoped>
 .rule-group { container-type: inline-size; min-width: 0; padding: 1rem var(--panel-padding); border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 95%, transparent); }
-/* Grupo aninhado: recuado, com um trilho à esquerda em vez de outra caixa. */
-.nested-rule { padding: .65rem .75rem .65rem 1rem; border-color: var(--line-soft); border-radius: .625rem; background: rgb(255 255 255 / .015); box-shadow: 2px 0 0 var(--control-line) inset; }
+/* Grupo aninhado: contorno tracejado, para ler como "subconjunto" e não como outro painel. */
+.nested-rule { padding: .65rem .75rem; border-style: dashed; border-color: var(--control-line); border-radius: .625rem; background: rgb(255 255 255 / .015); }
 .rule-header, .rule-logic, .rule-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; }
 .rule-header { justify-content: space-between; margin-bottom: .75rem; }
 .rule-items { display: grid; gap: .7rem; }
