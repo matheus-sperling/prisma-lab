@@ -1,21 +1,36 @@
 <script setup lang="ts">
 const props = defineProps<{ sections: { id: string; label: string }[] }>()
-// Destaca a seção que está na área de leitura (logo abaixo da barra superior).
+// Destaca a última seção cujo topo já passou da linha de leitura. No fim da
+// página, a última seção é destacada mesmo que seja curta demais para chegar lá.
 const current = ref(props.sections[0]?.id ?? '')
-let observer: IntersectionObserver | undefined
-onMounted(() => {
-  const visible = new Map<string, boolean>()
-  observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) visible.set(entry.target.id, entry.isIntersecting)
-    const first = props.sections.find(section => visible.get(section.id))
-    if (first) current.value = first.id
-  }, { rootMargin: '-80px 0px -55% 0px' })
+let frame = 0
+function update() {
+  frame = 0
+  const root = document.documentElement
+  const last = props.sections.at(-1)
+  if (last && window.scrollY > 0 && window.innerHeight + window.scrollY >= root.scrollHeight - 2) {
+    current.value = last.id
+    return
+  }
+  const line = window.innerHeight * 0.45
+  let active = props.sections[0]?.id ?? ''
   for (const section of props.sections) {
     const element = document.getElementById(section.id)
-    if (element) observer.observe(element)
+    if (element && element.getBoundingClientRect().top <= line) active = section.id
   }
+  current.value = active
+}
+function schedule() { if (!frame) frame = requestAnimationFrame(update) }
+onMounted(() => {
+  window.addEventListener('scroll', schedule, { passive: true })
+  window.addEventListener('resize', schedule, { passive: true })
+  update()
 })
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', schedule)
+  window.removeEventListener('resize', schedule)
+  if (frame) cancelAnimationFrame(frame)
+})
 </script>
 
 <template>
