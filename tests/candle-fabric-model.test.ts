@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, brushStrength, cursorGlow, trailSize, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the app background calmer than the access screens', () => {
@@ -46,12 +46,6 @@ describe('candle fabric model', () => {
     }
   })
 
-  it('brushes the velvet harder the faster the mouse moves', () => {
-    expect(brushStrength(2000)).toBe(1)
-    expect(brushStrength(700)).toBeCloseTo(0.5)
-    expect(brushStrength(-5)).toBe(0)
-  })
-
   it('places a centred card at the shader origin, sized by the viewport height', () => {
     const card = boxToFabric({ left: 400, top: 300, width: 200, height: 200 }, 1000, 800)
     expect(card).toEqual({ x: 0, y: 0, halfWidth: 0.125, halfHeight: 0.125 })
@@ -84,13 +78,5 @@ describe('spotlight', () => {
     for (let i = 0; i < 300; i++) glow = cursorGlow(glow, false, 1 / 60)
     expect(glow).toBeGreaterThanOrEqual(0)
     expect(glow).toBeLessThan(0.01)
-  })
-
-  it('keeps the velvet trail canvas small and in proportion', () => {
-    expect(trailSize(1600, 900)).toEqual({ width: 200, height: 113 })
-    const big = trailSize(3840, 2160)
-    expect(Math.max(big.width, big.height)).toBe(256)
-    expect(big.width / big.height).toBeCloseTo(3840 / 2160, 1)
-    expect(trailSize(0, 0)).toEqual({ width: 1, height: 1 })
   })
 })

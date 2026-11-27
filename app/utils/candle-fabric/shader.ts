@@ -1,5 +1,5 @@
 // Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
-// reflexo estreito, rastro de veludo e mira de gráfico no mouse), com gráficos de candles impressos no lugar do halftone, das
+// reflexo estreito, mira de gráfico no mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
 // Cores de filme fino vistas no tecido, em ordem ao longo do ciclo (de holo-spectrum.js).
@@ -50,7 +50,6 @@ uniform vec2 uLight;
 uniform float uIntensity;
 uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difusa e uniforme
 uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
-uniform sampler2D uTrail;     // rastro do mouse: rg = direção do pincel, a = força
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
 out vec4 outColor;
@@ -155,16 +154,6 @@ void main() {
   col += silver * (sheen * .2 + spec * .3) * falloff * I * (.75 + .5 * weave);
   col += irid * .006 * smoothstep(.2, .9, film) * I;
 
-  // Rastro de veludo: por onde o mouse passou, os fios deitaram. A trama fica mais marcada e
-  // brilha conforme o pincel aponta para a luz; some sozinho em alguns segundos.
-  vec4 trail = texture(uTrail, frag / uResolution);
-  float nap = smoothstep(.04, .5, trail.a);
-  if (nap > 0.) {
-    vec2 brush = trail.rg * 2. - 1.;
-    float facing = .5 + .5 * dot(normalize(brush + 1e-4), normalize(L.xy + 1e-4));
-    col *= 1. + nap * (.3 * weave - .06);
-    col += silver * nap * (.016 + .08 * lit) * facing * (.6 + .8 * weave) * I;
-  }
 
   // Teto do tecido: o fundo nunca disputa com o texto.
   // Sombra do cartão no pano, deslocada para longe da luz; mais larga quando ele sobe.
@@ -251,4 +240,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uTrail', 'uCard', 'uCardState'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uCard', 'uCardState'] as const
