@@ -516,7 +516,8 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   will-change: transform;
 }
 [data-tilt][data-tilting] { transition-duration: .12s; }
-[data-tilt]::after {
+.panel[data-tilt]::after, .metrics-grid[data-tilt]::after, [data-surface][data-tilt]::after {
+  /* Seletor mais forte que o .metrics-grid::after dos painéis: vence sem depender da ordem do CSS. */
   /* Deslocamento das listras: correm mais rápido que o cursor, daí o brilho "vivo". */
   --holo: calc(var(--tx, .5) * -260px + var(--ty, .5) * -160px);
   z-index: 1;
