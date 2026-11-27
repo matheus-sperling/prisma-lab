@@ -13,6 +13,10 @@ const props = defineProps<{
 }>()
 const model = defineModel<T>({ required: true })
 
+// Sem trava de rolagem: ela esconde a barra do body e o fundo fixo (canvas) ganha a largura
+// dela por um instante, esticando e voltando — o "piscar" ao abrir e fechar a lista.
+const content = { bodyLock: false }
+
 const EMPTY = '__vazio__'
 const toInner = (value: T): string | number => (value === '' ? EMPTY : value)
 const items = computed<{ label: string; value: string | number }[]>(() => props.options.map(option => ({ label: option.label, value: toInner(option.value) })))
@@ -30,6 +34,7 @@ const inner = computed<string | number>({
     :disabled="disabled"
     :required="required"
     :aria-label="ariaLabel"
+    :content="content"
     variant="none"
     trailing-icon="i-lucide-chevron-down"
     class="app-select"
