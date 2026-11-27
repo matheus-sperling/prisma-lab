@@ -169,16 +169,21 @@ onBeforeUnmount(() => undo?.())
 
 /* Celular: o cartão vira uma folha presa embaixo da tela, na altura do polegar, e o tecido de candles
    fica livre em cima, com a marca grande. A folha continua no rodapé, que leva a margem da barra de
-   gestos; svh mantém tudo visível com a barra do navegador aberta. */
+   gestos. A tela fica presa ao viewport (fixed): o documento não tem o que rolar, a barra do navegador
+   não some e nada quica. Só rola por dentro se o conteúdo não couber (aparelho muito baixo). */
 @media (max-width: 30rem) {
   .access-screen {
-    min-height: 100vh;
-    min-height: 100svh;
+    position: fixed;
+    inset: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
-    padding: calc(env(safe-area-inset-top) + 8.5rem) 0 0;
+    overflow: hidden auto;
+    overscroll-behavior: none;
+    padding: calc(env(safe-area-inset-top) + clamp(6rem, 18svh, 8.5rem)) 0 0;
   }
+  /* margin-top: auto em vez de justify-content: flex-end, que deixaria o topo inalcançável se transbordar. */
+  .access-card { margin-top: auto; }
   .access-veil { background: linear-gradient(to top, rgb(0 0 0 / .7), rgb(0 0 0 / .25) 55%, transparent 80%); }
   .access-card {
     max-width: none;
@@ -187,6 +192,8 @@ onBeforeUnmount(() => undo?.())
     border-width: 1px 0 0;
     border-radius: 1.75rem 1.75rem 0 0;
     box-shadow: 0 1px 0 rgb(255 255 255 / calc(.05 * var(--glass))) inset, 0 -24px 60px -20px rgb(0 0 0 / calc(.8 * var(--glass)));
+    /* A folha é presa às bordas: inclinar descolaria os cantos e empurraria a tela para rolar. */
+    transform: none;
   }
   /* A marca sai da folha e fica sobre o tecido, centralizada e maior. */
   .access-card > .brand {
