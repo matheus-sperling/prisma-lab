@@ -188,7 +188,11 @@ async function action() {
         </div>
       </div>
       <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>
-      <div v-else-if="!positions.length" class="empty-state"><p>{{ filter ? 'Nenhuma posição aberta neste experimento.' : 'Nenhuma posição aberta nos experimentos demo.' }}</p></div>
+      <div v-else-if="!positions.length" class="empty-state">
+        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-layers" /></span>
+        <h3>Nenhuma posição aberta</h3>
+        <p>{{ filter ? 'Este experimento não tem moedas em carteira agora.' : 'As moedas compradas pelos experimentos demo aparecem aqui com custo, preço atual e resultado.' }}</p>
+      </div>
       <div v-else class="table-wrap">
         <table class="data-table responsive-table" role="table" aria-label="Posições abertas">
           <thead role="rowgroup">

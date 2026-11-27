@@ -8,7 +8,7 @@ defineEmits<{ remove: [] }>()
 </script>
 
 <template>
-  <div class="rule-group" :class="{ 'nested-rule': depth }">
+  <div class="rule-group" :class="{ 'nested-rule': depth }" :data-surface="depth ? undefined : ''">
     <div class="rule-header">
       <div class="rule-logic">
         <span class="helper">{{ depth ? 'Neste grupo, atender' : 'Atender' }}</span>
@@ -54,12 +54,13 @@ defineEmits<{ remove: [] }>()
 </template>
 
 <style scoped>
-.rule-group { container-type: inline-size; min-width: 0; padding: 1rem var(--panel-padding); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.nested-rule { padding: .65rem .75rem; border-radius: .625rem; background: var(--field); }
+.rule-group { container-type: inline-size; min-width: 0; padding: 1rem var(--panel-padding); border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 95%, transparent); }
+/* Grupo aninhado: recuado, com um trilho à esquerda em vez de outra caixa. */
+.nested-rule { padding: .65rem .75rem .65rem 1rem; border-color: var(--line-soft); border-radius: .625rem; background: rgb(255 255 255 / .015); box-shadow: 2px 0 0 var(--control-line) inset; }
 .rule-header, .rule-logic, .rule-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; }
 .rule-header { justify-content: space-between; margin-bottom: .75rem; }
 .rule-items { display: grid; gap: .7rem; }
-.condition-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, .65fr) minmax(0, 1fr) auto; align-items: start; gap: .65rem .85rem; padding-block: .65rem; border-top: 1px solid var(--line); }
+.condition-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, .65fr) minmax(0, 1fr) auto; align-items: start; gap: .65rem .85rem; padding-block: .75rem; border-top: 1px solid var(--line-soft); }
 .condition-line > label { margin: 0; }
 .condition-line > label select { margin-top: .4rem; }
 .remove-condition { margin-top: 1.75rem; }

@@ -23,6 +23,8 @@ const filtered = computed(() => {
     })
 })
 
+const topVolume = computed(() => Math.max(1, ...filtered.value.map(coin => coin.quote?.quoteVolume ?? 0)))
+
 function reset() {
   search.value = ''
   category.value = ''
@@ -46,7 +48,7 @@ async function openMarket(symbol: string) {
     >Planilha de origem</UButton>
   </PageHeading>
   <div class="page-stack">
-    <div class="portfolio-source">
+    <div class="portfolio-source" data-surface>
       <UIcon name="i-lucide-calendar-range" aria-hidden="true" />
       <p><strong>Seleção de 26/09 a 02/10/2026</strong><br>Composição fixa, incluindo stablecoins. As cotações acompanham o mercado da Binance Spot.</p>
       <span class="meta-text">Versão {{ portfolioVersion }}</span>
@@ -96,22 +98,25 @@ async function openMarket(symbol: string) {
           </thead>
           <tbody role="rowgroup">
             <tr v-for="coin in filtered" :key="coin.symbol" role="row">
-              <td role="cell" class="muted" data-label="Ranking">{{ coin.rank }}</td>
+              <td role="cell" data-label="Ranking"><span class="rank" :class="{ top: coin.rank <= 3 }">{{ String(coin.rank).padStart(2, '0') }}</span></td>
               <td role="cell" class="table-identity">
                 <div class="table-coin">
                   <CoinAvatar :asset="coin.asset" small />
                   <div class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></div>
                 </div>
               </td>
-              <td role="cell" class="muted" data-label="Categoria" :title="coin.description">{{ coin.category }}</td>
+              <td role="cell" data-label="Categoria" :title="coin.description"><span class="tag">{{ coin.category }}</span></td>
               <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
-              <td
-                role="cell"
-                class="align-right"
-                :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }"
-                data-label="Variação 24h"
-              >{{ percent(coin.quote?.changePct) }}</td>
-              <td role="cell" class="align-right" data-label="Volume 24h (USDT)">{{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}</td>
+              <td role="cell" class="align-right" data-label="Variação 24h">
+                <span v-if="coin.quote" class="chip" :class="{ positive: coin.quote.changePct > 0, negative: coin.quote.changePct < 0 }">{{ percent(coin.quote.changePct) }}</span>
+                <span v-else class="muted">—</span>
+              </td>
+              <td role="cell" class="align-right" data-label="Volume 24h (USDT)">
+                <span class="volume-cell">
+                  {{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}
+                  <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.quote ? Math.max(3, coin.quote.quoteVolume / topVolume * 100) : 0}%` }" /></span>
+                </span>
+              </td>
               <td role="cell" class="align-right muted" data-label="Aparições">{{ coin.appearances }} / 7 dias</td>
               <td role="cell" class="table-action align-right">
                 <button type="button" class="icon-button portfolio-open" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="openMarket(coin.symbol)">
@@ -137,8 +142,8 @@ async function openMarket(symbol: string) {
 </template>
 
 <style scoped>
-.portfolio-source { display: flex; flex-wrap: wrap; align-items: start; gap: .55rem .75rem; color: var(--muted); font-size: .875rem; }
-.portfolio-source > .iconify { flex: none; margin-top: .18rem; color: var(--faint); font-size: 1.1rem; }
+.portfolio-source { display: flex; flex-wrap: wrap; align-items: start; gap: .55rem .85rem; padding: .95rem var(--panel-padding); color: var(--muted); font-size: .875rem; }
+.portfolio-source > .iconify { flex: none; margin-top: .18rem; color: var(--accent); font-size: 1.1rem; }
 .portfolio-source p { flex: 1 1 22rem; }
 .portfolio-source strong { color: var(--text); font-weight: 610; }
 .portfolio-source .meta-text { padding-top: .12rem; }
@@ -147,6 +152,12 @@ async function openMarket(symbol: string) {
 .portfolio-search .iconify { position: absolute; inset-inline-start: .75rem; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
 .portfolio-search input { padding-inline-start: 2.2rem; }
 .portfolio-open span:not(.iconify) { display: none; }
+.rank { display: inline-grid; place-items: center; min-width: 2rem; height: 1.5rem; padding-inline: .35rem; border: 1px solid var(--line); border-radius: .375rem; color: var(--muted); font-family: var(--font-mono); font-size: .75rem; }
+.rank.top { border-color: var(--accent-line); color: var(--accent); background: var(--accent-surface); }
+.volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
+.volume-bar { display: block; width: 5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
+.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(182 230 106 / .35), var(--accent)); }
+.portfolio-table tbody tr { cursor: default; }
 @container (min-width: 42rem) and (max-width: 49rem) {
   .portfolio-table { --table-padding: .45rem; }
   .portfolio-table td { font-size: .8125rem; }

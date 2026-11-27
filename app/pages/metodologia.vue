@@ -12,11 +12,11 @@ const sections = [
 
 <template>
   <PageHeading title="Metodologia" description="Consulte os critérios da seleção, a formação dos sinais e as hipóteses usadas nos testes.">
-    <span class="meta-text">Motor 1.0.0</span>
+    <span class="tag">Motor 1.0.0</span>
   </PageHeading>
   <div class="detail-layout">
     <SectionNav :sections="sections" />
-    <article class="methodology">
+    <article class="methodology panel">
       <section id="universo">
         <h2>Universo da pesquisa</h2>
         <p>A carteira contém exatamente as 40 moedas da seleção final da planilha, cotadas em USDT na Binance Spot. A classificação original usa volume acumulado multiplicado pelas aparições no top 40, dividido por sete, entre 26/09 e 02/10/2026. Stablecoins permanecem na seleção.</p>
@@ -82,16 +82,41 @@ const sections = [
 </template>
 
 <style scoped>
-.methodology { grid-column: 1; grid-row: 1; max-width: 73ch; min-width: 0; }
-.methodology section { padding: 1.4rem 0 1.6rem; border-top: 1px solid var(--line); }
-.methodology h2 { margin-bottom: .7rem; font-size: 1.375rem; }
-.methodology h3 { margin: 1.2rem 0 .4rem; }
-.methodology p, .methodology li { color: var(--muted); line-height: 1.75; }
-.methodology p + p { margin-top: .75rem; }
-.methodology ul:not(.methodology-links) { margin: .9rem 0; padding-inline-start: 1.25rem; list-style: disc; }
-.methodology li + li { margin-top: .5rem; }
-.methodology li::marker { color: var(--faint); }
+/* Documento de leitura: uma superfície só, seções numeradas e coluna confortável (~68ch). */
+.methodology { grid-column: 1; grid-row: 1; min-width: 0; padding: .5rem clamp(1.25rem, 3vw, 2.5rem) 1rem; counter-reset: section; }
+.methodology section { max-width: 68ch; padding: 1.75rem 0 1.9rem; counter-increment: section; }
+.methodology section + section { border-top: 1px solid var(--line-soft); }
+.methodology h2 { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .85rem; font-size: 1.375rem; letter-spacing: -.025em; }
+.methodology h2::before {
+  content: counter(section, decimal-leading-zero);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: .8125rem;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.methodology h3 {
+  margin: 1.5rem 0 .45rem;
+  color: var(--text);
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.methodology p, .methodology li { color: #b4bbc7; line-height: 1.75; }
+.methodology p + p { margin-top: .8rem; }
+.methodology ul:not(.methodology-links) { display: grid; gap: .55rem; margin: 1rem 0; }
+.methodology ul:not(.methodology-links) li { position: relative; padding-inline-start: 1.2rem; }
+.methodology ul:not(.methodology-links) li::before {
+  position: absolute;
+  inset: .72em auto auto .2rem;
+  width: .3rem;
+  height: .3rem;
+  border-radius: 50%;
+  content: '';
+  background: var(--accent);
+  box-shadow: 0 0 8px rgb(182 230 106 / .6);
+}
 .methodology-links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
-.methodology-links li + li { margin-top: 0; }
 @media (max-width: 48rem) { .methodology { grid-row: 2; } }
 </style>

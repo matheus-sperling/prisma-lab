@@ -13,6 +13,7 @@ const openPositions = computed(() => buckets.value.filter(p => Number(p.quantity
 const completed = computed(() => state.value?.backtests.filter(job => job.status === 'completed') ?? [])
 const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
 const watchlist = computed(() => PORTFOLIO.slice(0, 6).map(coin => ({ ...coin, quote: market.quotes.value[coin.symbol] })))
+const topVolume = computed(() => Math.max(1, ...watchlist.value.map(coin => coin.quote?.quoteVolume ?? 0)))
 async function openMarket(symbol: string) {
   market.select(symbol)
   await navigateTo('/mercado')
@@ -35,7 +36,12 @@ async function openMarket(symbol: string) {
         <dd class="metric-value" :class="{ positive: state && pnl > 0, negative: state && pnl < 0 }">
           {{ state ? `${pnl > 0 ? '+' : ''}${money(pnl)}` : '—' }}<small>USDT</small>
         </dd>
-        <dd class="metric-foot">{{ budget ? `${percent(pnl / budget * 100)} sobre o capital inicial` : 'Patrimônio menos capital inicial' }}</dd>
+        <dd class="metric-foot">
+          <template v-if="budget">
+            <span class="chip" :class="{ positive: pnl > 0, negative: pnl < 0 }">{{ percent(pnl / budget * 100) }}</span> sobre o capital inicial
+          </template>
+          <template v-else>Patrimônio menos capital inicial</template>
+        </dd>
       </div>
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
@@ -89,7 +95,12 @@ async function openMarket(symbol: string) {
                 </td>
                 <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
                 <td role="cell" class="align-right" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }" data-label="Variação 24h">{{ percent(coin.quote?.changePct) }}</td>
-                <td role="cell" class="align-right muted" data-label="Volume 24h">{{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}</td>
+                <td role="cell" class="align-right muted" data-label="Volume 24h">
+                  <span class="volume-cell">
+                    {{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}
+                    <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.quote ? Math.max(4, coin.quote.quoteVolume / topVolume * 100) : 0}%` }" /></span>
+                  </span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -129,9 +140,13 @@ async function openMarket(symbol: string) {
 <style scoped>
 .asset-button { min-height: 2.75rem; }
 .asset-button:hover strong { color: var(--accent); }
-.activity-list { padding-inline: var(--panel-padding); }
-.activity-item { display: flex; align-items: start; gap: .65rem; padding: .85rem 0; overflow-wrap: anywhere; }
-.activity-item + .activity-item { border-top: 1px solid var(--line); }
-.activity-item .status-badge { flex: none; margin-top: .12rem; }
-.activity-item strong { font-size: .875rem; }
+/* Sinais como linha do tempo: um trilho vertical ligando os eventos. */
+.activity-list { position: relative; padding: .5rem var(--panel-padding); }
+.activity-list::before { position: absolute; inset: 1.4rem auto 1.4rem calc(var(--panel-padding) + 2.1rem); width: 1px; content: ''; background: linear-gradient(var(--line), var(--line-soft)); }
+.activity-item { position: relative; display: flex; align-items: start; gap: .75rem; padding: .8rem 0; overflow-wrap: anywhere; }
+.activity-item .status-badge { flex: none; min-width: 4.25rem; justify-content: center; margin-top: .05rem; background: var(--panel); }
+.activity-item strong { font-size: .875rem; font-weight: 560; }
+.volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
+.volume-bar { display: block; width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
+.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(182 230 106 / .35), var(--accent)); }
 </style>

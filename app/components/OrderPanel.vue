@@ -59,9 +59,9 @@ async function send() {
       <dl class="detail-list order-summary">
         <div class="detail-row"><dt>Par</dt><dd>{{ asset }} / USDT</dd></div>
         <div class="detail-row"><dt>Tipo de ordem</dt><dd>A mercado</dd></div>
-        <div class="detail-row"><dt>Preço de referência</dt><dd>{{ ticker ? price(ticker.price) : '—' }}</dd></div>
-        <div class="detail-row"><dt>Caixa reservado</dt><dd>{{ bucket ? money(bucket.cash) : '—' }} <span class="muted">USDT</span></dd></div>
-        <div class="detail-row"><dt>Posição do teste</dt><dd>{{ bucket ? price(bucket.quantity) : '—' }} <span class="muted">{{ asset }}</span></dd></div>
+        <div class="detail-row"><dt>Preço de referência</dt><dd class="numeric">{{ ticker ? price(ticker.price) : '—' }}</dd></div>
+        <div class="detail-row"><dt>Caixa reservado</dt><dd class="numeric">{{ bucket ? money(bucket.cash) : '—' }} <span class="unit">USDT</span></dd></div>
+        <div class="detail-row"><dt>Posição do teste</dt><dd class="numeric">{{ bucket ? price(bucket.quantity) : '—' }} <span class="unit">{{ asset }}</span></dd></div>
       </dl>
       <UButton
         block
@@ -104,12 +104,16 @@ async function send() {
 </template>
 
 <style scoped>
-.order-form { display: grid; gap: .9rem; }
+/* No desktop o boleto acompanha o gráfico durante a rolagem. */
+@media (min-width: 77.01rem) { .order-panel { position: sticky; top: 5rem; } }
+.order-form { display: grid; gap: 1rem; }
 .order-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.order-side button { display: flex; align-items: center; justify-content: center; gap: .3rem; padding-inline: .4rem; }
-.order-side .buy[aria-pressed=true] { color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--field)); }
-.order-side .sell[aria-pressed=true] { color: var(--red); background: color-mix(in srgb, var(--red) 14%, var(--field)); }
-.order-summary { border-block: 1px solid var(--line); }
-.order-submit:disabled { opacity: 1; background: var(--panel-raised); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.order-side button { display: flex; align-items: center; justify-content: center; gap: .35rem; padding-inline: .4rem; }
+.order-side .buy[aria-pressed=true] { color: var(--green); background: rgb(120 218 176 / .1); box-shadow: 0 0 0 1px rgb(120 218 176 / .32) inset, 0 0 16px -6px rgb(120 218 176 / .6); }
+.order-side .sell[aria-pressed=true] { color: var(--red); background: rgb(255 154 166 / .1); box-shadow: 0 0 0 1px rgb(255 154 166 / .32) inset, 0 0 16px -6px rgb(255 154 166 / .6); }
+.order-summary { padding-inline: .9rem; border: 1px solid var(--line-soft); border-radius: var(--radius-control); background: rgb(255 255 255 / .015); }
+.order-summary dd { font-size: .8125rem; }
+.order-summary .unit { color: var(--faint); font-family: var(--font-sans); font-size: .6875rem; letter-spacing: .04em; }
+.order-submit:disabled { opacity: 1; background: rgb(255 255 255 / .03); color: var(--faint); box-shadow: inset 0 0 0 1px var(--line); }
 .small-info .text-link { margin-block: 0 -.5rem; }
 </style>

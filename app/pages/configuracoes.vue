@@ -188,7 +188,11 @@ async function showScheduler() {
             <button type="button" class="text-link" @click="loadInvites">Tentar novamente</button>
           </div>
           <div v-if="!invitations && !inviteLoadError" class="loading-line" role="status">Carregando convites…</div>
-          <div v-else-if="invitations && !inviteRows.length" class="empty-state"><p>Nenhum convite emitido.</p></div>
+          <div v-else-if="invitations && !inviteRows.length" class="empty-state">
+            <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-mail" /></span>
+            <h3>Nenhum convite emitido</h3>
+            <p>Os convites gerados acima aparecem aqui, com validade e situação de cada acesso.</p>
+          </div>
           <div v-else-if="inviteRows.length" class="table-wrap">
             <table class="data-table responsive-table" role="table" aria-label="Convites emitidos">
               <thead role="rowgroup">

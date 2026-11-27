@@ -95,13 +95,13 @@ async function save() {
         </div>
       </div>
     </section>
-    <section class="strategy-rules">
-      <h2><UIcon name="i-lucide-arrow-up-right" class="positive" aria-hidden="true" /> Condições de entrada</h2>
+    <section class="strategy-rules entry">
+      <h2><span class="rule-mark" aria-hidden="true"><UIcon name="i-lucide-arrow-up-right" /></span> Condições de entrada</h2>
       <p class="helper">O experimento abre uma posição quando as condições são atendidas e há caixa para o ativo.</p>
       <RuleBuilder v-model="draft.entry" />
     </section>
-    <section class="strategy-rules">
-      <h2><UIcon name="i-lucide-arrow-down-right" class="negative" aria-hidden="true" /> Condições de saída</h2>
+    <section class="strategy-rules exit">
+      <h2><span class="rule-mark" aria-hidden="true"><UIcon name="i-lucide-arrow-down-right" /></span> Condições de saída</h2>
       <p class="helper">O experimento encerra a posição quando as condições são atendidas. Saídas têm prioridade sobre entradas.</p>
       <RuleBuilder v-model="draft.exit" />
     </section>
@@ -114,19 +114,22 @@ async function save() {
 
   <div v-else class="page-stack">
     <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Estratégias indisponíveis.' : 'Carregando estratégias…' }}</div>
-    <ul v-else-if="strategies.length" class="panel strategy-list" aria-label="Estratégias salvas">
-      <li v-for="row in strategies" :key="row.id" class="strategy-list-item">
+    <ul v-else-if="strategies.length" class="strategy-grid" aria-label="Estratégias salvas">
+      <li v-for="row in strategies" :key="row.id" class="panel strategy-card">
+        <div class="strategy-card-top">
+          <span class="strategy-monogram" aria-hidden="true"><UIcon name="i-lucide-workflow" /></span>
+          <div class="strategy-meta">
+            <span class="tag">v{{ row.currentVersion }}</span>
+            <span class="tag">Velas de {{ row.definition.interval }}</span>
+          </div>
+        </div>
         <div class="strategy-summary">
           <h2>{{ row.name }}</h2>
           <p v-if="row.description" class="helper">{{ row.description }}</p>
-          <ul class="strategy-indicators" aria-label="Indicadores">
-            <li v-for="indicator in row.indicators" :key="indicator" class="tag">{{ indicator }}</li>
-          </ul>
         </div>
-        <div class="strategy-version">
-          <span>Versão {{ row.currentVersion }}</span>
-          <span>Velas de {{ row.definition.interval }}</span>
-        </div>
+        <ul class="strategy-indicators" aria-label="Indicadores">
+          <li v-for="indicator in row.indicators" :key="indicator" class="chip">{{ indicator }}</li>
+        </ul>
         <div class="strategy-actions">
           <UButton v-if="isAdmin" color="neutral" variant="ghost" size="sm" icon="i-lucide-sliders-horizontal" @click="open(row)">Editar regras</UButton>
           <UButton
@@ -155,28 +158,31 @@ async function save() {
 <style scoped>
 .strategy-definition { display: grid; gap: 1rem; }
 .presets { display: grid; gap: .55rem; min-width: 0; padding: 0 0 .9rem; border-bottom: 1px solid var(--line); }
-.strategy-rules h2 { display: flex; align-items: center; gap: .4rem; margin-bottom: .35rem; }
-.strategy-rules > .helper { margin-bottom: .7rem; }
-.strategy-list-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(6rem, .23fr) auto;
-  align-items: center;
-  gap: .9rem 1.25rem;
-  padding: 1.15rem var(--panel-padding);
+.strategy-rules { --rule-color: var(--green); }
+.strategy-rules.exit { --rule-color: var(--red); }
+.strategy-rules h2 { display: flex; align-items: center; gap: .55rem; margin-bottom: .35rem; }
+.rule-mark { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid color-mix(in srgb, var(--rule-color) 35%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--rule-color) 10%, transparent); color: var(--rule-color); font-size: 1rem; }
+.strategy-rules > .helper { margin-bottom: .8rem; padding-inline-start: 2.3rem; }
+.strategy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+.strategy-card { display: flex; flex-direction: column; gap: .9rem; padding: 1.25rem var(--panel-padding) 1rem; }
+.strategy-card-top { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.strategy-monogram {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--accent-line);
+  border-radius: .75rem;
+  background: radial-gradient(circle at 30% 20%, rgb(182 230 106 / .2), transparent 70%), var(--panel-raised);
+  color: var(--accent);
+  font-size: 1.125rem;
+  font-weight: 620;
 }
-.strategy-list-item + .strategy-list-item { border-top: 1px solid var(--line); }
+.strategy-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
 .strategy-summary { min-width: 0; overflow-wrap: anywhere; }
+.strategy-summary h2 { font-size: 1.0625rem; }
 .strategy-summary p { margin-top: .35rem; }
-.strategy-indicators, .strategy-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
-.strategy-indicators { margin-top: .65rem; }
-.strategy-version { display: grid; gap: .2rem; color: var(--muted); font-size: .8125rem; }
-.strategy-actions { justify-content: flex-end; }
-@media (max-width: 76rem) {
-  .strategy-list-item { grid-template-columns: minmax(0, 1fr) auto; }
-  .strategy-actions { grid-column: 1 / -1; justify-content: flex-start; }
-}
-@media (max-width: 35rem) {
-  .strategy-list-item { grid-template-columns: minmax(0, 1fr); }
-  .strategy-version { display: flex; flex-wrap: wrap; gap: .4rem .85rem; }
-}
+.strategy-indicators { display: flex; flex-wrap: wrap; gap: .4rem; }
+.strategy-indicators .chip { font-family: var(--font-sans); color: var(--text); }
+.strategy-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; margin-top: auto; padding-top: .85rem; border-top: 1px solid var(--line-soft); }
 </style>

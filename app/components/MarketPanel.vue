@@ -30,6 +30,19 @@ function inspect(kind: 'fill' | 'order' | 'signal', id: string) { inspected.valu
 const selectedPosition = computed(() => state.value?.positions.find(position => position.symbol === market.symbol.value && position.experimentId === selectedExperiment.value))
 const averagePrice = computed(() => selectedPosition.value && Number(selectedPosition.value.quantity) > 0 ? Number(selectedPosition.value.costBasis) / Number(selectedPosition.value.quantity) : 0)
 function changeSymbol(event: Event) { market.select((event.target as HTMLSelectElement).value) }
+// Flash curto de verde ou vermelho a cada mudança de preço; a chave reinicia a animação.
+const tick = ref<{ dir: 'up' | 'down'; key: number } | null>(null)
+watch(() => ticker.value?.price, (next, previous) => {
+  if (next === undefined || previous === undefined || next === previous) return
+  tick.value = { dir: next > previous ? 'up' : 'down', key: (tick.value?.key ?? 0) + 1 }
+})
+watch(() => market.symbol.value, () => { tick.value = null })
+// Silhueta de candles para o carregamento do gráfico.
+const skeleton = Array.from({ length: 42 }, (_, index) => {
+  const wave = Math.sin(index / 4.2) * 18 + Math.sin(index / 1.7) * 7
+  // Arredondado: Math.sin pode variar na última casa entre servidor e navegador (hidratação).
+  return { top: Math.round((38 - wave) * 10) / 10, height: 10 + ((index * 37) % 17) }
+})
 </script>
 <template>
   <section id="grafico" class="panel market-panel" aria-label="Gráfico de mercado">
@@ -44,10 +57,15 @@ function changeSymbol(event: Event) { market.select((event.target as HTMLSelectE
         </div>
       </div>
       <div class="market-quote">
-        <div class="market-price">{{ ticker ? price(ticker.price) : '—' }} <small>USDT</small></div>
-        <span v-if="ticker" class="quote-change" :class="ticker.changePct >= 0 ? 'positive' : 'negative'">
-          <UIcon :name="ticker.changePct >= 0 ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'" aria-hidden="true" />
-          {{ percent(ticker.changePct) }} <span class="muted">em 24h</span>
+        <div class="market-price">
+          <span :key="tick?.key ?? 0" class="price-value" :class="tick ? `tick-${tick.dir}` : ''">{{ ticker ? price(ticker.price) : '—' }}</span>
+          <small>USDT</small>
+        </div>
+        <span v-if="ticker" class="quote-change">
+          <span class="chip" :class="ticker.changePct >= 0 ? 'positive' : 'negative'">
+            <UIcon :name="ticker.changePct >= 0 ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'" aria-hidden="true" />{{ percent(ticker.changePct) }}
+          </span>
+          <span class="meta-text">em 24h</span>
         </span>
         <span v-else class="meta-text">{{ market.status.value === 'live' ? 'Cotação indisponível' : 'Aguardando cotação' }}</span>
       </div>
@@ -55,7 +73,7 @@ function changeSymbol(event: Event) { market.select((event.target as HTMLSelectE
     <dl class="market-stats">
       <div><dt>Máxima 24h</dt><dd>{{ ticker ? price(ticker.high) : '—' }}</dd></div>
       <div><dt>Mínima 24h</dt><dd>{{ ticker ? price(ticker.low) : '—' }}</dd></div>
-      <div><dt>Volume 24h</dt><dd>{{ ticker ? compact(ticker.quoteVolume) : '—' }} <span class="meta-text">USDT</span></dd></div>
+      <div><dt>Volume 24h</dt><dd>{{ ticker ? compact(ticker.quoteVolume) : '—' }} <span class="unit">USDT</span></dd></div>
     </dl>
     <div class="chart-toolbar">
       <div class="chart-control-groups">
@@ -88,7 +106,12 @@ function changeSymbol(event: Event) { market.select((event.target as HTMLSelectE
       <template #fallback><div class="market-chart grid place-items-center muted text-sm">Preparando gráfico…</div></template>
     </ClientOnly>
     <div v-else class="market-chart chart-placeholder" :aria-busy="market.loading.value">
-      <p v-if="market.loading.value" role="status" class="text-sm">Carregando histórico de velas…</p>
+      <template v-if="market.loading.value">
+        <div class="chart-skeleton" aria-hidden="true">
+          <i v-for="(bar, index) in skeleton" :key="index" class="skeleton" :style="{ top: `${bar.top}%`, height: `${bar.height}%` }" />
+        </div>
+        <p role="status" class="chart-skeleton-label">Carregando histórico de velas…</p>
+      </template>
       <div v-else class="grid justify-items-center gap-2">
         <UIcon name="i-lucide-wifi-off" class="text-xl" aria-hidden="true" />
         <p role="status" class="text-sm">{{ market.error.value }}</p>
@@ -133,43 +156,59 @@ function changeSymbol(event: Event) { market.select((event.target as HTMLSelectE
 </template>
 <style scoped>
 .market-panel { container-type: inline-size; }
-.market-header { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: .75rem 1.25rem; padding: 1rem var(--panel-padding) .9rem; }
-.market-ident { display: flex; align-items: start; gap: .7rem; min-width: 0; }
-.market-ident > .coin-avatar { margin-top: .3rem; }
+.market-header { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: .75rem 1.25rem; padding: 1.1rem var(--panel-padding) 1rem; }
+.market-ident { display: flex; align-items: center; gap: .75rem; min-width: 0; }
 .market-pair { min-width: 0; }
-.market-pair small { display: block; margin-top: .3rem; color: var(--muted); font-size: .8125rem; }
-.market-symbol-select { width: auto; max-width: 100%; padding-block: .35rem; font-size: .9375rem; font-weight: 630; }
-.market-quote { display: grid; justify-items: end; }
-.market-price { font-size: 1.875rem; font-weight: 660; letter-spacing: -.03em; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.market-price small { color: var(--muted); font-size: .75rem; letter-spacing: 0; font-weight: 550; }
-.quote-change { display: flex; align-items: center; gap: .3rem; font-size: .8125rem; font-variant-numeric: tabular-nums; margin-top: .2rem; }
-.market-stats { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; padding: 0 var(--panel-padding) 1rem; }
-.market-stats dt { color: var(--muted); font-size: .75rem; }
-.market-stats dd { font-size: .875rem; font-variant-numeric: tabular-nums; margin-top: .15rem; }
-.chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .95rem; padding: .6rem var(--panel-padding); border-block: 1px solid var(--line); }
+.market-pair small { display: block; margin-top: .3rem; padding-inline-start: .1rem; color: var(--faint); font-size: .75rem; }
+.market-symbol-select { width: auto; max-width: 100%; min-height: 2.5rem; padding-block: .3rem; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
+.market-quote { display: grid; justify-items: end; gap: .35rem; }
+.market-price { display: flex; align-items: baseline; gap: .4rem; font-size: 2rem; font-weight: 560; letter-spacing: -.045em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.market-price small { color: var(--faint); font-size: .6875rem; letter-spacing: .06em; font-weight: 560; }
+.price-value { border-radius: .375rem; }
+.price-value.tick-up { animation: tick-up .9s ease-out; }
+.price-value.tick-down { animation: tick-down .9s ease-out; }
+@keyframes tick-up { from { color: var(--green); text-shadow: 0 0 18px rgb(120 218 176 / .55); } to { color: var(--text); text-shadow: none; } }
+@keyframes tick-down { from { color: var(--red); text-shadow: 0 0 18px rgb(255 154 166 / .5); } to { color: var(--text); text-shadow: none; } }
+.quote-change { display: flex; align-items: center; gap: .45rem; }
+.quote-change .chip .iconify { font-size: .8125rem; }
+.market-stats { display: flex; flex-wrap: wrap; gap: .5rem 0; padding: 0 var(--panel-padding) 1.1rem; }
+.market-stats > div { padding-inline: 1.25rem; border-inline-start: 1px solid var(--line-soft); }
+.market-stats > div:first-child { padding-inline-start: 0; border: 0; }
+.market-stats dt { color: var(--faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.market-stats dd { margin-top: .25rem; font-family: var(--font-mono); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.market-stats .unit { color: var(--faint); font-family: var(--font-sans); font-size: .6875rem; letter-spacing: .04em; }
+.chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .95rem; padding: .65rem var(--panel-padding); border-block: 1px solid var(--line); background: rgb(255 255 255 / .012); }
 .chart-control-groups, .indicator-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .chart-control-groups { gap: .5rem .75rem; }
-.chart-experiment-select { width: auto; max-width: min(100%, 15rem); font-size: .875rem; }
-.indicator-toggle { min-height: 2.75rem; padding: .45rem .5rem; border-radius: .4rem; color: var(--muted); font-size: .8125rem; font-weight: 580; }
-.indicator-toggle:hover { color: var(--text); background: var(--panel-raised); }
-.indicator-toggle[aria-pressed=true] { color: var(--accent); background: var(--accent-surface); }
-.chart-placeholder { display: grid; place-items: center; padding: 1rem; color: var(--muted); text-align: center; }
-.chart-caption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem .9rem; padding: .45rem var(--panel-padding) .875rem; color: var(--faint); font-size: .75rem; }
-.chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; }
-.chart-legend span { display: inline-flex; align-items: center; gap: .25rem; }
-.chart-legend i { width: .7rem; height: 2px; background: currentColor; }
+.chart-experiment-select { width: auto; max-width: min(100%, 15rem); min-height: 2.5rem; font-size: .8125rem; }
+.indicator-toggle { min-height: 2.75rem; padding: .45rem .7rem; border: 1px solid transparent; border-radius: var(--radius-control); color: var(--muted); font-size: .8125rem; font-weight: 560; transition: background-color .16s, color .16s, border-color .16s; }
+.indicator-toggle:hover { color: var(--text); background: var(--hover); }
+.indicator-toggle[aria-pressed=true] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-surface); }
+.chart-placeholder { position: relative; display: grid; place-items: center; padding: 1rem; color: var(--muted); text-align: center; }
+.chart-skeleton { position: absolute; inset: 1.5rem 5.5rem 2.5rem 1.25rem; display: grid; grid-template-columns: repeat(42, minmax(0, 1fr)); gap: 3px; opacity: .8; }
+.chart-skeleton i { position: relative; display: block; width: 62%; justify-self: center; border-radius: 2px; }
+.chart-skeleton-label { position: relative; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--muted); font-size: .8125rem; }
+.chart-caption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem .9rem; padding: .5rem var(--panel-padding) .9rem; color: var(--faint); font-size: .75rem; }
+.chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .85rem; }
+.chart-legend span { display: inline-flex; align-items: center; gap: .3rem; }
+.chart-legend i { width: .8rem; height: 2px; border-radius: 2px; background: currentColor; }
 .ema-fast { color: var(--ema-fast); }
 .ema-slow { color: var(--ema-slow); }
-.chart-markers { padding: 0 var(--panel-padding); border-top: 1px solid var(--line); }
+.chart-markers { padding: 0 var(--panel-padding); border-top: 1px solid var(--line-soft); }
 .chart-markers summary { padding: .75rem 0; color: var(--muted); font-size: .875rem; cursor: pointer; }
-.chart-markers li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 .65rem; border-top: 1px solid var(--line); }
+.chart-markers li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 .65rem; border-top: 1px solid var(--line-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .price-value.tick-up, .price-value.tick-down { animation: none; }
+}
 @container (max-width: 30rem) {
   .market-quote { justify-items: start; }
+  .market-stats { gap: .7rem 1.5rem; }
+  .market-stats > div { padding: 0; border: 0; }
   .chart-experiment-select { max-width: 100%; }
 }
 @container (max-width: 24rem) {
   .market-header { display: grid; }
   .market-price { font-size: 1.65rem; }
-  .market-stats { gap: .6rem .8rem; }
+  .market-stats > div { padding-inline: .8rem; }
 }
 </style>
