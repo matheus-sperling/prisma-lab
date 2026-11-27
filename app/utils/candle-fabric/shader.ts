@@ -101,24 +101,19 @@ void main() {
   // devagar o bastante para a frente nunca voltar atrás.
   float front = uCardState.z * (.38 + .55 * uSurge);
   // Rajada de prisma, só na primeira passada do mouse pelo cartão: a tela começa preta e uma faixa
-  // de arco-íris sai do cartão e varre a tela em ~1 s, deixando a cor atrás dela. Por onde ela
-  // passa o pano fica reto (sem ondulação e sem dobras) e volta a ondular de 6 s a 10 s.
+  // de arco-íris sai do cartão e varre a tela em ~1 s, deixando a cor atrás dela. O pano nunca para
+  // de ondular: a troca entre liso e ondulado dava tontura.
   float struck = uReveal < 0. ? -1. : uReveal * .988 - sd;   // >0: a rajada já passou por aqui
   float revealed = smoothstep(-.02, .1, struck);
-  float calm = 0.;
-  if (uReveal >= 0.)
-    calm = smoothstep(-.04, .04, struck) * (1. - smoothstep(6., 10., uReveal)) * presence;
-  float wobble = 1. - calm;
-  vec2 w = warp(p, t) * wobble;
+  vec2 w = warp(p, t);
   // Coordenada fixa do tecido (para as dobras e a trama) e a da estampa, girada em "\" e
   // ondulando junto com o pano.
   vec2 d = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) + .55 * w;
   vec2 q = p + .32 * w;
   vec2 g = vec2(dot(q, AXIS), dot(q, NORMAL));
 
-  float h0 = folds(d, t);
-  vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h0, folds(d + vec2(0., .004), t) - h0) / .004 * wobble;
-  float h = h0 * wobble;
+  float h = folds(d, t);
+  vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h, folds(d + vec2(0., .004), t) - h) / .004;
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
@@ -227,7 +222,7 @@ void main() {
   // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
   float aim = uCursor.z * (1. - hover) * I;
   if (aim > .001) {
-    vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t) * wobble;
+    vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t);
     vec2 gc = vec2(dot(cq, AXIS), dot(cq, NORMAL));
     vec2 gw = fwidth(g) + 1e-5;
     float reach = exp(-length(p - uCursor.xy) / .7);
