@@ -199,6 +199,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .app-shell { min-height: 100dvh; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); isolation: isolate; }
 /* Fundo animado de candles: fixo, abaixo de tudo dentro da tela; sem WebGL2 fica o fundo do body. */
 .candle-fabric-host { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+/* No celular a barra do navegador some e volta ao rolar, mudando a altura da janela: com inset: 0 o
+   tecido seria redesenhado esticado a cada vez e pareceria se mexer. A altura fica presa à maior
+   janela possível (lvh), que não muda com a barra. No desktop lvh é a própria janela. */
+@supports (height: 100lvh) {
+  .candle-fabric-host { bottom: auto; height: 100lvh; }
+}
 .candle-fabric { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .9s ease; }
 .candle-fabric[data-ready] { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .candle-fabric { transition: none; } }
