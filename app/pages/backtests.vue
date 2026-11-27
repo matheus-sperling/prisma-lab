@@ -249,7 +249,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
             <UButton :to="`/api/lab/backtests/${selectedId}/export`" external color="neutral" variant="outline" size="sm" icon="i-lucide-braces">Resultado JSON</UButton>
           </div>
         </div>
-        <dl class="metrics-grid" aria-label="Métricas do resultado">
+        <dl class="metrics-grid" data-tilt aria-label="Métricas do resultado">
           <div class="metric-card"><dt class="metric-top">Retorno líquido</dt><dd class="metric-value" :class="{ positive: result.returnPct > 0, negative: result.returnPct < 0 }">{{ percent(result.returnPct) }}</dd><dd class="metric-foot">{{ money(result.netPnl) }} USDT</dd></div>
           <div class="metric-card"><dt class="metric-top">Drawdown máximo</dt><dd class="metric-value">{{ money(result.maxDrawdownPct) }}%</dd><dd class="metric-foot">Maior queda a partir de um pico</dd></div>
           <div class="metric-card"><dt class="metric-top">Taxa de acerto</dt><dd class="metric-value">{{ result.winRate === null ? '—' : money(result.winRate) + '%' }}</dd><dd class="metric-foot">{{ result.closedTrades }} operações encerradas</dd></div>

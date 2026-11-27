@@ -2,13 +2,25 @@
 // Um único pointermove passivo, processado uma vez por quadro. Em cada quadro todas as medidas
 // são lidas antes de qualquer escrita, para não forçar layout elemento a elemento; só são gravados
 // os valores que mudaram. Toque e "reduzir movimento" ficam com a borda estática.
+// Elementos com [data-tilt] também recebem --tx/--ty (0–1, posição do cursor sobre eles) e
+// data-tilting enquanto o cursor está em cima, para inclinar e mover o reflexo holográfico.
 const SELECTOR = '.panel, .metrics-grid, [data-surface]'
 const REACH = 160 // px além da borda em que a luz ainda alcança o painel
 
-export function surfaceProximity(rect: { left: number; top: number; right: number; bottom: number }, x: number, y: number, reach = REACH): number {
+type Rect = { left: number; top: number; right: number; bottom: number }
+
+export function surfaceProximity(rect: Rect, x: number, y: number, reach = REACH): number {
   const dx = Math.max(rect.left - x, 0, x - rect.right)
   const dy = Math.max(rect.top - y, 0, y - rect.bottom)
   return Math.max(0, 1 - Math.hypot(dx, dy) / reach)
+}
+
+/** Posição do cursor normalizada (0–1) dentro do retângulo, ou null fora dele. */
+export function tiltPoint(rect: Rect, x: number, y: number): { x: number; y: number } | null {
+  const width = rect.right - rect.left
+  const height = rect.bottom - rect.top
+  if (width <= 0 || height <= 0 || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null
+  return { x: (x - rect.left) / width, y: (y - rect.top) / height }
 }
 
 export function useSurfaceLight() {
@@ -19,6 +31,16 @@ export function useSurfaceLight() {
   const written = new WeakMap<HTMLElement, string>()
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
+  function rest(element: HTMLElement) {
+    element.style.setProperty('--sl', '0')
+    if (element.hasAttribute('data-tilt')) {
+      element.removeAttribute('data-tilting')
+      element.style.setProperty('--tx', '.5')
+      element.style.setProperty('--ty', '.5')
+    }
+    written.delete(element)
+  }
+
   function paint() {
     frame = 0
     const elements = pointer && !motion.matches ? Array.from(document.querySelectorAll<HTMLElement>(SELECTOR)) : []
@@ -26,25 +48,31 @@ export function useSurfaceLight() {
     const reads = elements.map((element) => {
       const rect = element.getBoundingClientRect()
       const proximity = pointer ? surfaceProximity(rect, pointer.x, pointer.y) : 0
-      return { element, rect, proximity }
+      const tilt = pointer && element.hasAttribute('data-tilt') ? tiltPoint(rect, pointer.x, pointer.y) : null
+      return { element, rect, proximity, tilt }
     })
     // 2) Escritas.
     const next = new Set<HTMLElement>()
-    for (const { element, rect, proximity } of reads) {
+    for (const { element, rect, proximity, tilt } of reads) {
       if (proximity <= 0) continue
       next.add(element)
-      const value = `${Math.round(pointer!.x - rect.left)}|${Math.round(pointer!.y - rect.top)}|${proximity.toFixed(2)}`
+      const sx = Math.round(pointer!.x - rect.left)
+      const sy = Math.round(pointer!.y - rect.top)
+      const tx = tilt ? tilt.x.toFixed(2) : '.5'
+      const ty = tilt ? tilt.y.toFixed(2) : '.5'
+      const value = `${sx}|${sy}|${proximity.toFixed(2)}|${tx}|${ty}`
       if (written.get(element) === value) continue
       written.set(element, value)
-      element.style.setProperty('--sx', `${Math.round(pointer!.x - rect.left)}px`)
-      element.style.setProperty('--sy', `${Math.round(pointer!.y - rect.top)}px`)
+      element.style.setProperty('--sx', `${sx}px`)
+      element.style.setProperty('--sy', `${sy}px`)
       element.style.setProperty('--sl', proximity.toFixed(2))
+      if (element.hasAttribute('data-tilt')) {
+        element.style.setProperty('--tx', tx)
+        element.style.setProperty('--ty', ty)
+        element.toggleAttribute('data-tilting', Boolean(tilt))
+      }
     }
-    for (const element of lit) {
-      if (next.has(element)) continue
-      element.style.setProperty('--sl', '0')
-      written.delete(element)
-    }
+    for (const element of lit) if (!next.has(element)) rest(element)
     lit = next
   }
   const request = () => { if (!frame) frame = requestAnimationFrame(paint) }

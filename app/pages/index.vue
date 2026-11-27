@@ -25,7 +25,7 @@ async function openMarket(symbol: string) {
     <UButton v-if="isAdmin" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
   </PageHeading>
   <div class="page-stack">
-    <dl class="metrics-grid" aria-label="Resumo do laboratório">
+    <dl class="metrics-grid" data-tilt aria-label="Resumo do laboratório">
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
         <dd class="metric-value">{{ state ? money(equity) : '—' }}<small>USDT</small></dd>
