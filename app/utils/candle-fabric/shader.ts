@@ -52,6 +52,7 @@ uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difu
 uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
+uniform vec2 uReveal;         // idade da revelação em segundos (<0: tudo preto), 1 se a onda atual é a dela
 uniform float uSurge;         // onda de choque do "Continuar com Google" (0..1, decai em ~1,2 s)
 out vec4 outColor;
 
@@ -103,6 +104,8 @@ void main() {
   // em ~1 s. Por onde ela passa o pano fica reto (sem ondulação e sem dobras) e os candles ficam
   // azul-claros; a cor forte da faixa esconde a troca. O pano todo volta a ondular de 6 s a 10 s.
   float burst = front * 2.6, struck = burst - sd;   // >0: a rajada já passou por aqui
+  // Tela de acesso: tudo começa preto e a primeira rajada pinta o pano de cor por onde passa.
+  float revealed = uReveal.x < 0. ? 0. : smoothstep(-.02, .1, uReveal.x * .988 - sd);
   float calm = 0.;
   if (uCardState.z >= 0.)
     calm = smoothstep(-.04, .04, struck) * (1. - smoothstep(6., 10., uCardState.z)) * presence;
@@ -213,6 +216,8 @@ void main() {
     // A troca acontece debaixo da faixa de cor e a cor volta suavemente no fim da onda (de 7 s a 10 s).
     ice = smoothstep(0., .08, struck) * (1. - smoothstep(7., 10., age))
          * smoothstep(0., .06, age) * step(0., sd) * presence;
+    // Na rajada que revela a tela os candles já chegam com a cor deles.
+    ice *= 1. - uReveal.y;
   }
   const vec3 ICE = vec3(.80, .91, 1.);
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .05);
@@ -257,13 +262,16 @@ void main() {
   // Onda de choque: a frente acende em filme fino por cima de tudo, acima do teto de luz.
   col += irid * bump * uSurge * presence * .22;
   // A faixa da rajada de prisma, também acima do teto: verde e ciano na frente, até vermelho e âmbar
-  // no fim, com a irregularidade do filme fino; some depois que já saiu da tela.
+  // no fim, com a irregularidade do filme fino; some depois que já saiu da tela. Fica fora da máscara
+  // da revelação: na primeira vez ela corre na frente do preto e deixa a cor atrás.
+  vec3 prism = vec3(0.);
   if (uCardState.z >= 0.) {
     float r = struck / .16;                       // 0 na frente, 1 no fim da faixa
     float sweep = smoothstep(-.15, 0., r) * (1. - smoothstep(.3, 1., r)) * step(0., sd);
     float fade = (1. - smoothstep(1.2, 2.2, uCardState.z)) * presence;
-    col += spectrum(r * .85 + film * .15) * sweep * fade * (.18 + .14 * lit) * I;
+    prism = spectrum(r * .85 + film * .15) * sweep * fade * (.18 + .14 * lit) * I;
   }
+  col = col * revealed + prism;
 
   float vig = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   col *= .62 + .38 * vig;
@@ -271,8 +279,8 @@ void main() {
   // Grão de filme, renovado 24 vezes por segundo.
   vec2 gs = frag + floor(t * 24.) * vec2(17.13, 31.71);
   float grain = hash(gs) - .5, grain2 = hash(gs + 7.31) - .5;
-  col = max(col * (1. + grain2 * .22) + grain * .012, 0.);
+  col = max(col * (1. + grain2 * .22) + grain * .012 * revealed, 0.);
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uCard', 'uCardState', 'uSurge'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uCard', 'uCardState', 'uSurge', 'uReveal'] as const

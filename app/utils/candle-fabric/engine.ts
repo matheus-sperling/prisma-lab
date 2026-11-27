@@ -3,7 +3,7 @@
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY, SURGE_EVENT, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, stepToward, surgeLevel, tiltToward, toFabricSpace } from './model'
+import { QUALITY, SURGE_EVENT, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, revealUniform, stepToward, surgeLevel, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
@@ -14,6 +14,7 @@ const HOVER_TAU = 0.22
 const TILT_TAU = 0.18
 const PRESENCE_TAU = 0.5
 const SURGE_LIGHT_TAU = 0.16
+const AUTO_REVEAL_SECONDS = 1.2 // telas de toque (sem hover) ganham cor sozinhas logo depois de abrir
 const RIPPLE_SECONDS = 10 // o relevo some em ~3 s; o resto é o tempo em que os candles ficam azul-claros
 
 type Uniform = typeof UNIFORMS[number]
@@ -52,6 +53,9 @@ export class CandleFabric {
   private inside = false
   private rippleStart = -Infinity
   private surgeStart = -Infinity
+  private revealStart: number | null = null
+  private readonly bornAt: number
+  private readonly noHover: boolean
   private surgeAim: Point = { x: 0.5, y: 0.5 }
   private cardVars = ''
   private spot: boolean
@@ -60,6 +64,8 @@ export class CandleFabric {
     this.reduced = reduced
     this.intensity = this.target = intensityFor(mood)
     this.spot = hasSpotlight(mood)
+    this.bornAt = this.time
+    this.noHover = window.matchMedia('(hover: none)').matches
     this.canvas = document.createElement('canvas')
     this.canvas.className = 'candle-fabric'
     this.canvas.setAttribute('aria-hidden', 'true')
@@ -153,7 +159,8 @@ export class CandleFabric {
     this.card = boxToFabric(box, innerWidth, innerHeight)
     const pointer = this.pointer
     const inside = !!pointer && isInside(box, pointer.x, pointer.y)
-    if (inside && !this.inside) this.rippleStart = this.time
+    if (inside && !this.inside) this.startRipple()
+    else if (this.revealStart === null && this.noHover && this.time - this.bornAt > AUTO_REVEAL_SECONDS) this.startRipple()
     this.inside = inside
     const aim = inside && pointer ? tiltToward(box, pointer.x, pointer.y) : { x: 0, y: 0 }
     if (dt > 0) {
@@ -177,11 +184,18 @@ export class CandleFabric {
     style.setProperty('--fabric-tilt-y', this.tilt.y.toFixed(3))
   }
 
+  // Onda que sai do cartão; a primeira também revela a cor da tela.
+  private startRipple() {
+    this.rippleStart = this.time
+    if (this.revealStart === null) this.revealStart = this.time
+  }
+
   // Onda de choque (Continuar com Google): a onda do cartão recomeça mais forte, o pano dá um
   // clarão e a luz corre até o ponto clicado (pixels CSS).
   surge(point: Point) {
     if (!this.enabled || this.reduced || !point) return
-    this.surgeStart = this.rippleStart = this.time
+    this.startRipple()
+    this.surgeStart = this.time
     this.surgeAim = { x: point.x / innerWidth, y: point.y / innerHeight }
     this.request()
   }
@@ -293,6 +307,8 @@ export class CandleFabric {
     const age = this.time - this.rippleStart
     gl.uniform4f(u.uCard, this.card.x, this.card.y, this.card.halfWidth, this.card.halfHeight)
     gl.uniform3f(u.uCardState, this.presence, this.hover, age < RIPPLE_SECONDS ? age : -1)
+    const [revealAge, fromReveal] = revealUniform(this.spot && !this.reduced, this.revealStart, this.rippleStart, this.time)
+    gl.uniform2f(u.uReveal, revealAge, fromReveal)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindVertexArray(null)
     // Primeiro quadro pronto: o CSS faz o canvas surgir sem piscar vazio.
