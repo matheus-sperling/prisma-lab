@@ -721,8 +721,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .detail-row > :first-child { color: var(--muted); }
 .detail-row > :last-child { text-align: end; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
-/* Família de controles segmentados (intervalo, lado da ordem, filtros). */
+/* Família de controles segmentados (SegmentControl: intervalo, lado da ordem, E/OU). A cor de
+   cada opção vem de --tone-rgb (verde da marca por padrão; verde/vermelho no boleto). */
 .segment-control {
+  --tone-rgb: 182 230 106;
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   gap: .125rem;
   padding: .1875rem;
@@ -731,7 +735,14 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   background: var(--field);
   box-shadow: 0 1px 0 rgb(0 0 0 / .35) inset;
 }
+.segment-control.is-block { display: grid; grid-template-columns: repeat(var(--segments, 2), minmax(0, 1fr)); }
+:is(.segment-control, .segment-control button)[data-tone=green] { --tone-rgb: 120 218 176; }
+:is(.segment-control, .segment-control button)[data-tone=red] { --tone-rgb: 255 154 166; }
 .segment-control button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
   min-height: 2.375rem;
   padding: .25rem .7rem;
   border-radius: .4375rem;
@@ -739,13 +750,46 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   font-size: .8125rem;
   font-weight: 560;
   cursor: pointer;
-  transition: background-color .16s, color .16s, box-shadow .16s;
+  transition: background-color .16s, color .24s, box-shadow .16s;
 }
+.segment-control.is-block button { padding-inline: .4rem; }
 .segment-control button:hover { background: var(--hover); color: var(--text); }
 .segment-control button[aria-pressed=true] {
-  background: var(--accent-surface);
-  color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-line) inset;
+  background: rgb(var(--tone-rgb) / .1);
+  color: rgb(var(--tone-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--tone-rgb) / .28) inset;
+}
+/* Indicador que desliza até a opção escolhida (medido em SegmentControl.vue). */
+.segment-thumb {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  border-radius: .4375rem;
+  background: rgb(var(--tone-rgb) / .1);
+  box-shadow: 0 0 0 1px rgb(var(--tone-rgb) / .32) inset, 0 0 16px -6px rgb(var(--tone-rgb) / .6);
+  opacity: 0;
+  pointer-events: none;
+}
+.segment-control[data-ready] .segment-thumb {
+  opacity: 1;
+  transition: transform .32s cubic-bezier(.22, 1, .36, 1), width .32s cubic-bezier(.22, 1, .36, 1), height .32s cubic-bezier(.22, 1, .36, 1), background-color .32s, box-shadow .32s;
+}
+.segment-control[data-ready] button[aria-pressed=true] { background: transparent; box-shadow: none; }
+
+/* Onda do clique (plugins/press-feedback.client.ts): nasce no ponto tocado e some. */
+.press-ripple {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.press-ripple > span {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
 }
 .code-block {
   padding: .85rem 1rem;
@@ -885,4 +929,5 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   .market-status.connected .status-dot, .loading-line::before, .skeleton { animation: none; }
   .panel::before, .metrics-grid::before, [data-surface]::before { transition: none; }
   [data-tilt] { transform: none; transition: none; }
+  .segment-control[data-ready] .segment-thumb { transition: none; }
 }

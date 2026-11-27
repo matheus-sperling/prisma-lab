@@ -33,7 +33,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <a ref="link" :href="to" class="google-sign-in" :class="{ 'is-busy': busy }" :aria-busy="busy || undefined" @click="start">
+  <a ref="link" :href="to" class="google-sign-in" data-press="off" :class="{ 'is-busy': busy }" :aria-busy="busy || undefined" @click="start">
     <span class="google-trace" aria-hidden="true" />
     <img class="google-mark" src="/google-g.png" alt="" width="18" height="18" />
     <span class="google-label">

@@ -24,11 +24,16 @@ const strategies = computed(() => state.value?.strategies.map(row => ({
 const heading = computed(() => editing.value ? (editingId.value ? 'Editar estratégia' : 'Nova estratégia') : 'Estratégias')
 
 async function open(row?: StrategyRow) {
-  draft.value = row ? structuredClone(toRaw(row.definition)) : preset()
-  editingId.value = row?.id ?? null
-  editing.value = true
-  await nextTick()
+  await switchView(() => {
+    draft.value = row ? structuredClone(toRaw(row.definition)) : preset()
+    editingId.value = row?.id ?? null
+    editing.value = true
+  })
   editorName.value?.focus()
+}
+
+function close() {
+  return switchView(() => { editing.value = false })
 }
 
 async function save() {
@@ -40,7 +45,7 @@ async function save() {
       editingId.value ? 'PUT' : 'POST',
     )
     await refresh()
-    editing.value = false
+    await close()
     toast.add({ title: `Estratégia salva · versão ${result.version}`, description: 'Experimentos existentes continuam usando sua versão original.', color: 'success' })
   } catch { /* The API helper reports validation errors. */ }
   finally { busy.value = false }
@@ -53,7 +58,7 @@ async function save() {
     :description="editing ? 'Defina os indicadores e combine as condições de entrada e saída com E ou OU.' : 'Consulte as regras de cada estratégia e escolha uma versão para testar.'"
   >
     <UButton v-if="!editing && isAdmin" icon="i-lucide-plus" @click="open()">Criar estratégia</UButton>
-    <UButton v-else-if="editing" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="editing = false">Voltar</UButton>
+    <UButton v-else-if="editing" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="close">Voltar</UButton>
   </PageHeading>
 
   <form v-if="editing" class="page-stack" @submit.prevent="save">
@@ -103,7 +108,7 @@ async function save() {
     </section>
     <div class="section-actions !mt-0">
       <p class="helper">{{ editingId ? 'Salvar cria uma nova versão para os próximos testes.' : 'As regras serão avaliadas no fechamento das velas para os 40 ativos.' }}</p>
-      <UButton type="button" color="neutral" variant="outline" :disabled="busy" @click="editing = false">Cancelar</UButton>
+      <UButton type="button" color="neutral" variant="outline" :disabled="busy" @click="close">Cancelar</UButton>
       <UButton type="submit" :loading="busy" icon="i-lucide-check">Salvar estratégia</UButton>
     </div>
   </form>

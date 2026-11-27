@@ -3,6 +3,10 @@ import { money, price } from '../utils/format'
 const { state, api, refresh, isAdmin, error } = useLab(), market = useMarket(), toast = useToast()
 const selectedExperiment = useState<string>('selected-experiment', () => '')
 const side = ref<'BUY' | 'SELL'>('BUY'), confirmOpen = ref(false), busy = ref(false)
+const sides = [
+  { value: 'BUY', label: 'Comprar', icon: 'i-lucide-arrow-up-right', tone: 'green' },
+  { value: 'SELL', label: 'Vender', icon: 'i-lucide-arrow-down-right', tone: 'red' },
+] as const
 const runs = computed(() => state.value?.experiments.filter(row => ['active', 'paused'].includes(row.experiment.status)) ?? [])
 const experimentOptions = computed(() => [
   { label: runs.value.length ? 'Escolha um teste' : 'Nenhum disponível', value: '' },
@@ -45,14 +49,7 @@ async function send() {
       <NuxtLink to="/operacoes" class="text-link">Ver operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
     </div>
     <div v-else class="panel-body order-form">
-      <div class="segment-control order-side" :class="side === 'SELL' && 'is-sell'" role="group" aria-label="Tipo de operação">
-        <button type="button" class="buy" :aria-pressed="side === 'BUY'" @click="side = 'BUY'">
-          <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /> Comprar
-        </button>
-        <button type="button" class="sell" :aria-pressed="side === 'SELL'" @click="side = 'SELL'">
-          <UIcon name="i-lucide-arrow-down-right" aria-hidden="true" /> Vender
-        </button>
-      </div>
+      <SegmentControl v-model="side" :options="sides" block label="Tipo de operação" />
       <div class="form-group">
         <label for="order-experiment">Experimento</label>
         <AppSelect id="order-experiment" v-model="selectedExperiment" :options="experimentOptions" :disabled="!runs.length" />
@@ -108,30 +105,6 @@ async function send() {
 /* No desktop o boleto acompanha o gráfico durante a rolagem. */
 @media (min-width: 77.01rem) { .order-panel { position: sticky; top: 5rem; } }
 .order-form { display: grid; gap: 1rem; }
-.order-side { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); isolation: isolate; }
-/* Indicador que desliza entre Comprar e Vender, trocando de cor no caminho. */
-.order-side::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset-block: .1875rem;
-  left: .1875rem;
-  width: calc((100% - .375rem - .125rem) / 2);
-  border-radius: .4375rem;
-  background: rgb(120 218 176 / .1);
-  box-shadow: 0 0 0 1px rgb(120 218 176 / .32) inset, 0 0 16px -6px rgb(120 218 176 / .6);
-  transition: transform .32s cubic-bezier(.22, 1, .36, 1), background-color .32s, box-shadow .32s;
-}
-.order-side.is-sell::before {
-  transform: translateX(calc(100% + .125rem));
-  background: rgb(255 154 166 / .1);
-  box-shadow: 0 0 0 1px rgb(255 154 166 / .32) inset, 0 0 16px -6px rgb(255 154 166 / .6);
-}
-.order-side button { display: flex; align-items: center; justify-content: center; gap: .35rem; padding-inline: .4rem; }
-.order-side button[aria-pressed=true] { background: transparent; box-shadow: none; }
-.order-side .buy[aria-pressed=true] { color: var(--green); }
-.order-side .sell[aria-pressed=true] { color: var(--red); }
-@media (prefers-reduced-motion: reduce) { .order-side::before { transition: none; } }
 .order-summary { padding-inline: .9rem; border: 1px solid var(--line-soft); border-radius: var(--radius-control); background: rgb(255 255 255 / .015); }
 .order-summary dd { font-size: .8125rem; }
 .order-summary .unit { color: var(--faint); font-family: var(--font-sans); font-size: .6875rem; letter-spacing: .04em; }

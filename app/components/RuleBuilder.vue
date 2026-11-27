@@ -4,6 +4,8 @@ import { condition, group, OPERATOR_LABELS } from '#shared/utils/strategy'
 
 const operatorOptions = (Object.entries(OPERATOR_LABELS) as [keyof typeof OPERATOR_LABELS, string][]).map(([value, label]) => ({ label, value }))
 
+const logicOptions = [{ value: 'AND', label: 'Todas (E)' }, { value: 'OR', label: 'Qualquer (OU)' }] as const
+
 const model = defineModel<RuleGroup>({ required: true })
 withDefaults(defineProps<{ depth?: number; canRemove?: boolean }>(), { depth: 0 })
 defineEmits<{ remove: [] }>()
@@ -14,10 +16,7 @@ defineEmits<{ remove: [] }>()
     <div class="rule-header">
       <div class="rule-logic">
         <span class="helper">{{ depth ? 'Neste grupo, atender' : 'Atender' }}</span>
-        <div class="segment-control" role="group" aria-label="Combinação de condições">
-          <button type="button" :aria-pressed="model.logic === 'AND'" @click="model.logic = 'AND'">Todas (E)</button>
-          <button type="button" :aria-pressed="model.logic === 'OR'" @click="model.logic = 'OR'">Qualquer (OU)</button>
-        </div>
+        <SegmentControl v-model="model.logic" :options="logicOptions" label="Combinação de condições" />
       </div>
       <button v-if="depth" type="button" class="icon-button" :disabled="!canRemove" aria-label="Remover grupo" title="Remover grupo" @click="$emit('remove')">
         <UIcon name="i-lucide-x" aria-hidden="true" />

@@ -6,7 +6,10 @@ const { state, isAdmin, api, refresh, error } = useLab()
 const market = useMarket()
 const toast = useToast()
 const route = useRoute()
-const showCreate = ref(route.query.novo === '1')
+const router = useRouter()
+// Modo "Novo experimento demo": a página troca de conteúdo, como em Estratégias. A Visão geral
+// abre direto nele com ?novo=1.
+const creating = ref(route.query.novo === '1')
 const name = ref('')
 const version = ref('')
 const budget = ref(1000)
@@ -53,12 +56,17 @@ const runs = computed(() => {
 const activeCount = computed(() => runs.value.filter(row => row.experiment.status !== 'closed').length)
 const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
 
-async function toggleCreate() {
-  showCreate.value = !showCreate.value
-  if (showCreate.value) {
-    await nextTick()
-    createInput.value?.focus()
-  }
+async function openCreate() {
+  await switchView(() => { creating.value = true })
+  createInput.value?.focus()
+}
+
+function closeCreate() {
+  return switchView(async () => {
+    creating.value = false
+    // Recarregar a página não reabre o formulário.
+    if (route.query.novo) await router.replace({ query: { ...route.query, novo: undefined } })
+  })
 }
 
 async function create() {
@@ -71,7 +79,7 @@ async function create() {
       budget: budget.value,
     })
     await refresh()
-    showCreate.value = false
+    await closeCreate()
     toast.add({ title: 'Experimento demo criado', description: 'O orçamento foi reservado separadamente das outras estratégias.', color: 'success' })
   } catch { /* The API helper reports errors. */ }
   finally { busy.value = false }
@@ -90,8 +98,12 @@ async function action() {
 </script>
 
 <template>
-  <PageHeading title="Operações demo" description="Acompanhe seus experimentos com saldo virtual, posições e histórico de ordens.">
-    <UButton v-if="isAdmin" icon="i-lucide-plus" :aria-expanded="showCreate" :aria-controls="showCreate ? 'novo-experimento' : undefined" @click="toggleCreate">Novo experimento demo</UButton>
+  <PageHeading
+    :title="creating && isAdmin ? 'Novo experimento demo' : 'Operações demo'"
+    :description="creating && isAdmin ? 'Escolha a estratégia e o orçamento. O capital fica reservado só para este experimento.' : 'Acompanhe seus experimentos com saldo virtual, posições e histórico de ordens.'"
+  >
+    <UButton v-if="isAdmin && !creating" icon="i-lucide-plus" @click="openCreate">Novo experimento demo</UButton>
+    <UButton v-else-if="isAdmin" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="closeCreate">Voltar</UButton>
   </PageHeading>
   <div class="page-stack">
     <div v-if="state && !state.settings.credentialsReady" class="notice">
@@ -103,11 +115,8 @@ async function action() {
       <UIcon name="i-lucide-triangle-alert" aria-hidden="true" />
       <span class="notice-message">{{ state.settings.lastWorkerError }}</span>
     </div>
-    <section v-if="showCreate && isAdmin" id="novo-experimento" class="panel">
-      <div class="panel-header">
-        <h2>Novo experimento demo</h2>
-        <button type="button" class="icon-button" aria-label="Fechar formulário" :disabled="busy" @click="showCreate = false"><UIcon name="i-lucide-x" aria-hidden="true" /></button>
-      </div>
+    <section v-if="creating && isAdmin" id="novo-experimento" class="panel">
+      <div class="panel-header"><h2>Orçamento e estratégia</h2></div>
       <form class="panel-body" @submit.prevent="create">
         <div class="form-grid">
           <div class="form-group">
@@ -131,103 +140,106 @@ async function action() {
         <div class="section-actions">
           <NuxtLink v-if="!version" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
           <p v-else class="helper">{{ activeCount >= 5 ? 'O limite de cinco experimentos abertos foi atingido.' : 'O controle geral de execução precisa estar habilitado para enviar ordens.' }}</p>
+          <UButton type="button" color="neutral" variant="outline" :disabled="busy" @click="closeCreate">Cancelar</UButton>
           <UButton type="submit" :loading="busy" :disabled="!version || !state?.settings.credentialsReady || !state.settings.environmentAllowsTrading || activeCount >= 5" icon="i-lucide-play">Reservar capital e iniciar</UButton>
         </div>
       </form>
     </section>
 
-    <section aria-labelledby="experimentos-heading" class="experiment-section">
-      <div class="experiment-heading">
-        <h2 id="experimentos-heading">Experimentos</h2>
-        <span v-if="state" class="meta-text">{{ activeCount }} de 5 abertos</span>
-      </div>
-      <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Experimentos indisponíveis.' : 'Carregando experimentos…' }}</div>
-      <div v-else-if="runs.length" class="experiment-grid">
-        <article v-for="row in runs" :key="row.experiment.id" class="panel experiment-card">
-          <div class="experiment-card-heading">
-            <div>
-              <h3>{{ row.experiment.name }}</h3>
-              <p class="meta-text">{{ row.definition.name }} · {{ row.definition.interval }} · {{ dateTime(row.experiment.createdAt, true) }}</p>
-            </div>
-            <StatusBadge :status="row.experiment.status" />
-          </div>
-          <dl class="run-metrics">
-            <div><dt>Patrimônio</dt><dd>{{ money(row.equity) }} <small>USDT</small></dd></div>
-            <div><dt>Retorno</dt><dd :class="{ positive: (row.returnPct ?? 0) > 0, negative: (row.returnPct ?? 0) < 0 }">{{ percent(row.returnPct) }}</dd></div>
-            <div><dt>Posições</dt><dd>{{ row.open }}</dd></div>
-          </dl>
-          <p v-if="row.experiment.reason" class="helper experiment-reason">{{ row.experiment.reason }}</p>
-          <div class="experiment-card-actions">
-            <div class="meta-text">
-              <p>{{ row.experiment.lastProcessedAt ? 'Verificado ' + dateTime(row.experiment.lastProcessedAt) : 'Aguardando processamento' }}</p>
-              <p v-if="row.experiment.manualInterventions">{{ row.experiment.manualInterventions }} {{ row.experiment.manualInterventions === 1 ? 'intervenção manual' : 'intervenções manuais' }}</p>
-            </div>
-            <div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
-              <UButton color="neutral" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: row.experiment.status === 'paused' ? 'resume' : 'pause' }">{{ row.experiment.status === 'paused' ? 'Retomar' : 'Pausar entradas' }}</UButton>
-              <UButton color="error" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: 'close' }">Encerrar</UButton>
-            </div>
-          </div>
-        </article>
-      </div>
-      <div v-else class="panel empty-state">
-        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
-        <h3>Nenhum experimento demo</h3>
-        <p>{{ isAdmin ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
-        <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-header positions-heading">
-        <h2>Posições abertas</h2>
-        <div class="experiment-filter">
-          <label for="experiment-filter" class="sr-only">Filtrar posições e ordens por experimento</label>
-          <AppSelect id="experiment-filter" v-model="filter" :options="filterOptions" />
+    <template v-if="!creating || !isAdmin">
+      <section aria-labelledby="experimentos-heading" class="experiment-section">
+        <div class="experiment-heading">
+          <h2 id="experimentos-heading">Experimentos</h2>
+          <span v-if="state" class="meta-text">{{ activeCount }} de 5 abertos</span>
         </div>
-      </div>
-      <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>
-      <div v-else-if="!positions.length" class="empty-state">
-        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-layers" /></span>
-        <h3>Nenhuma posição aberta</h3>
-        <p>{{ filter ? 'Este experimento não tem moedas em carteira agora.' : 'As moedas compradas pelos experimentos demo aparecem aqui com custo, preço atual e resultado.' }}</p>
-      </div>
-      <div v-else class="table-wrap">
-        <table class="data-table responsive-table" role="table" aria-label="Posições abertas">
-          <thead role="rowgroup">
-            <tr role="row">
-              <th scope="col" role="columnheader">Ativo</th>
-              <th scope="col" role="columnheader">Experimento</th>
-              <th scope="col" role="columnheader" class="align-right">Quantidade</th>
-              <th scope="col" role="columnheader" class="align-right">Preço médio (USDT)</th>
-              <th scope="col" role="columnheader" class="align-right">Valor atual (USDT)</th>
-              <th scope="col" role="columnheader" class="align-right">Resultado aberto (USDT)</th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            <tr v-for="position in positions" :key="`${position.experimentId}-${position.symbol}`" role="row">
-              <td role="cell" class="table-identity">
-                <div class="table-coin">
-                  <CoinAvatar :asset="position.symbol.replace('USDT', '')" small />
-                  <div class="table-name"><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong><small class="mobile-only">{{ experimentName(position.experimentId) }}</small></div>
-                </div>
-              </td>
-              <td role="cell" class="muted table-name cell-desktop" data-label="Experimento">{{ experimentName(position.experimentId) }}</td>
-              <td role="cell" class="align-right" data-label="Qtd.">{{ money(position.quantity, 8) }}</td>
-              <td role="cell" class="align-right" data-label="Preço médio">{{ price(Number(position.costBasis) / position.quantity) }}</td>
-              <td role="cell" class="align-right" data-label="Valor atual">{{ money(position.value) }}</td>
-              <td role="cell" class="align-right cell-primary" :class="{ positive: position.pnl > 0, negative: position.pnl < 0 }" data-label="Resultado aberto (USDT)">
-                {{ money(position.pnl) }}
-                <span class="mobile-only meta-text">resultado aberto</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-    <section id="historico" class="panel">
-      <div class="panel-header"><h2>Histórico de ordens</h2><span class="meta-text">{{ filter ? experimentName(filter) : 'Binance Spot Demo' }}</span></div>
-      <OrdersTable :experiment-id="filter" />
-    </section>
+        <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Experimentos indisponíveis.' : 'Carregando experimentos…' }}</div>
+        <div v-else-if="runs.length" class="experiment-grid">
+          <article v-for="row in runs" :key="row.experiment.id" class="panel experiment-card">
+            <div class="experiment-card-heading">
+              <div>
+                <h3>{{ row.experiment.name }}</h3>
+                <p class="meta-text">{{ row.definition.name }} · {{ row.definition.interval }} · {{ dateTime(row.experiment.createdAt, true) }}</p>
+              </div>
+              <StatusBadge :status="row.experiment.status" />
+            </div>
+            <dl class="run-metrics">
+              <div><dt>Patrimônio</dt><dd>{{ money(row.equity) }} <small>USDT</small></dd></div>
+              <div><dt>Retorno</dt><dd :class="{ positive: (row.returnPct ?? 0) > 0, negative: (row.returnPct ?? 0) < 0 }">{{ percent(row.returnPct) }}</dd></div>
+              <div><dt>Posições</dt><dd>{{ row.open }}</dd></div>
+            </dl>
+            <p v-if="row.experiment.reason" class="helper experiment-reason">{{ row.experiment.reason }}</p>
+            <div class="experiment-card-actions">
+              <div class="meta-text">
+                <p>{{ row.experiment.lastProcessedAt ? 'Verificado ' + dateTime(row.experiment.lastProcessedAt) : 'Aguardando processamento' }}</p>
+                <p v-if="row.experiment.manualInterventions">{{ row.experiment.manualInterventions }} {{ row.experiment.manualInterventions === 1 ? 'intervenção manual' : 'intervenções manuais' }}</p>
+              </div>
+              <div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
+                <UButton color="neutral" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: row.experiment.status === 'paused' ? 'resume' : 'pause' }">{{ row.experiment.status === 'paused' ? 'Retomar' : 'Pausar entradas' }}</UButton>
+                <UButton color="error" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: 'close' }">Encerrar</UButton>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div v-else class="panel empty-state">
+          <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
+          <h3>Nenhum experimento demo</h3>
+          <p>{{ isAdmin ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
+          <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header positions-heading">
+          <h2>Posições abertas</h2>
+          <div class="experiment-filter">
+            <label for="experiment-filter" class="sr-only">Filtrar posições e ordens por experimento</label>
+            <AppSelect id="experiment-filter" v-model="filter" :options="filterOptions" />
+          </div>
+        </div>
+        <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>
+        <div v-else-if="!positions.length" class="empty-state">
+          <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-layers" /></span>
+          <h3>Nenhuma posição aberta</h3>
+          <p>{{ filter ? 'Este experimento não tem moedas em carteira agora.' : 'As moedas compradas pelos experimentos demo aparecem aqui com custo, preço atual e resultado.' }}</p>
+        </div>
+        <div v-else class="table-wrap">
+          <table class="data-table responsive-table" role="table" aria-label="Posições abertas">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Ativo</th>
+                <th scope="col" role="columnheader">Experimento</th>
+                <th scope="col" role="columnheader" class="align-right">Quantidade</th>
+                <th scope="col" role="columnheader" class="align-right">Preço médio (USDT)</th>
+                <th scope="col" role="columnheader" class="align-right">Valor atual (USDT)</th>
+                <th scope="col" role="columnheader" class="align-right">Resultado aberto (USDT)</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr v-for="position in positions" :key="`${position.experimentId}-${position.symbol}`" role="row">
+                <td role="cell" class="table-identity">
+                  <div class="table-coin">
+                    <CoinAvatar :asset="position.symbol.replace('USDT', '')" small />
+                    <div class="table-name"><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong><small class="mobile-only">{{ experimentName(position.experimentId) }}</small></div>
+                  </div>
+                </td>
+                <td role="cell" class="muted table-name cell-desktop" data-label="Experimento">{{ experimentName(position.experimentId) }}</td>
+                <td role="cell" class="align-right" data-label="Qtd.">{{ money(position.quantity, 8) }}</td>
+                <td role="cell" class="align-right" data-label="Preço médio">{{ price(Number(position.costBasis) / position.quantity) }}</td>
+                <td role="cell" class="align-right" data-label="Valor atual">{{ money(position.value) }}</td>
+                <td role="cell" class="align-right cell-primary" :class="{ positive: position.pnl > 0, negative: position.pnl < 0 }" data-label="Resultado aberto (USDT)">
+                  {{ money(position.pnl) }}
+                  <span class="mobile-only meta-text">resultado aberto</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section id="historico" class="panel">
+        <div class="panel-header"><h2>Histórico de ordens</h2><span class="meta-text">{{ filter ? experimentName(filter) : 'Binance Spot Demo' }}</span></div>
+        <OrdersTable :experiment-id="filter" />
+      </section>
+    </template>
   </div>
 
   <ConfirmDialog

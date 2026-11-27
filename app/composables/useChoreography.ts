@@ -3,6 +3,7 @@
 // rolar) e as telas de acesso. Tudo termina limpando os estilos inline, devolvendo o controle ao
 // CSS (inclinação, borda viva, hover). Cliques nunca ficam bloqueados. Com "reduzir movimento"
 // nada anima.
+import { nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
@@ -15,7 +16,12 @@ const CONTAINERS = '.page-stack, .detail-layout, .settings-content, .chart-layou
 
 let registered = false
 let page: gsap.Context | undefined
-let resize: ResizeObserver | undefined
+let observers: ResizeObserver[] = []
+
+function disconnect() {
+  for (const observer of observers) observer.disconnect()
+  observers = []
+}
 
 function setup(): boolean {
   if (import.meta.server) return false
@@ -91,7 +97,7 @@ function splitTitle(tl: gsap.core.Timeline, title: Element, at: number) {
 export function enterPage(root: HTMLElement | null) {
   page?.revert()
   page = undefined
-  resize?.disconnect()
+  disconnect()
   if (!root) return
   // Restos da saída da página anterior (ex.: o aviso de erro do layout, que continua na tela).
   const children = Array.from(root.children)
@@ -135,11 +141,49 @@ function revealOnScroll(root: HTMLElement, blocks: HTMLElement[]) {
   ScrollTrigger.batch(blocks, { start: 'top 92%', once: true, onEnter: reveal, onLeave: reveal, onEnterBack: reveal })
   // Dados que chegam depois mudam a altura da página: recalcula as posições.
   let frame = 0
-  resize = new ResizeObserver(() => {
+  const resize = new ResizeObserver(() => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => ScrollTrigger.refresh())
   })
   resize.observe(root)
+  observers.push(resize)
+}
+
+/**
+ * Conteúdo que chega depois da entrada da página (ex.: Configurações troca o "Carregando…" pelos
+ * painéis quando os dados chegam): os blocos de `target` entram em cascata como na entrada, e o
+ * que estiver abaixo da dobra entra ao rolar.
+ */
+export function revealContent(target: HTMLElement | null) {
+  if (!target || !setup()) return
+  const run = () => {
+    const blocks = target.matches(CONTAINERS) ? collectBlocks(target) : [target]
+    const { visible, below } = splitFold(blocks, block => block.getBoundingClientRect(), window.innerHeight)
+    addBlocks(gsap.timeline({ defaults: { ease: EASE_BLOCK } }), visible, 0)
+    revealOnScroll(target, below)
+  }
+  // Dentro do contexto da página: a próxima navegação desfaz junto.
+  if (page) page.add(run)
+  else page = gsap.context(run, target)
+}
+
+/**
+ * Troca de modo dentro da mesma página (ex.: lista → "Nova estratégia"): o conteúdo atual sai
+ * rápido, `change` troca o estado e a página entra de novo como numa navegação (título palavra a
+ * palavra, blocos em cascata), já no topo.
+ */
+export async function switchView(change: () => unknown) {
+  const root = import.meta.client ? document.getElementById('conteudo') : null
+  if (root && setup()) {
+    page?.revert()
+    page = undefined
+    disconnect()
+    await gsap.to(root.querySelectorAll(':scope > :not(.notice)'), { autoAlpha: 0, y: -4, duration: .15, ease: 'power1.in', overwrite: true })
+  }
+  await change()
+  await nextTick()
+  if (import.meta.client && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' })
+  enterPage(root)
 }
 
 /** Saída curta da página atual enquanto a próxima carrega. */
@@ -147,7 +191,7 @@ export function leavePage(root: HTMLElement | null) {
   if (!root || !setup()) return
   page?.revert()
   page = undefined
-  resize?.disconnect()
+  disconnect()
   gsap.to(root.querySelectorAll(':scope > :not(.notice)'), { autoAlpha: 0, y: -4, duration: .15, ease: 'power1.in', overwrite: true })
 }
 

@@ -3,7 +3,7 @@ export default defineAppConfig({
     colors: { primary: 'lime', neutral: 'zinc' },
     button: {
       slots: {
-        base: 'cursor-pointer font-medium tracking-[-0.005em] rounded-[var(--radius-control)] min-w-0 text-left transition-[background-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:active:translate-y-0',
+        base: 'cursor-pointer font-medium tracking-[-0.005em] rounded-[var(--radius-control)] min-w-0 text-left transition-[background-color,color,box-shadow] duration-150',
       },
       variants: {
         size: {

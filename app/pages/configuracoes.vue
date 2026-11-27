@@ -31,6 +31,15 @@ const sections = [
   { id: 'armazenamento', label: 'Armazenamento' },
 ]
 
+// Num acesso direto a página entra mostrando só "Carregando…": quando os dados chegam, os painéis
+// entram em cascata em vez de aparecer de uma vez.
+const content = useTemplateRef<HTMLElement>('content')
+watch(() => Boolean(state.value), async (ready, wasReady) => {
+  if (!ready || wasReady) return
+  await nextTick()
+  revealContent(content.value)
+})
+
 async function loadStorage() {
   storageStatus.value = 'loading'
   try {
@@ -129,13 +138,13 @@ async function showScheduler() {
 <template>
   <PageHeading title="Configurações" description="Gerencie acessos, execução demo e serviços do laboratório." />
   <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Configurações indisponíveis.' : 'Carregando configurações…' }}</div>
-  <section v-else-if="!isAdmin" class="panel empty-state">
+  <section v-else-if="!isAdmin" ref="content" class="panel empty-state">
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
     <p>Os controles de acesso e execução ficam disponíveis ao administrador. Você pode consultar a carteira, os testes e as operações.</p>
     <NuxtLink to="/" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
   </section>
-  <div v-else class="detail-layout">
+  <div v-else ref="content" class="detail-layout">
     <SectionNav :sections="sections" />
     <div class="settings-content page-stack">
       <GoogleProfileSettings />

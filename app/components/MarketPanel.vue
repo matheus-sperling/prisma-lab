@@ -5,6 +5,7 @@ import { compact, percent, price, dateTime, STATUS_LABELS } from '../utils/forma
 const market = useMarket(), { state } = useLab()
 const selectedExperiment = useState<string>('selected-experiment', () => '')
 const showEma = ref(true), showRsi = ref(false)
+const intervals: { value: Interval; label: string }[] = [{ value: '1h', label: '1h' }, { value: '4h', label: '4h' }, { value: '1d', label: '1D' }]
 const coin = computed(() => PORTFOLIO.find(item => item.symbol === market.symbol.value)!)
 const ticker = computed(() => market.quotes.value[market.symbol.value])
 const chartReady = computed(() => market.candles.value.length > 0)
@@ -76,15 +77,12 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
     </dl>
     <div class="chart-toolbar">
       <div class="chart-control-groups">
-        <div class="segment-control" role="group" aria-label="Intervalo do gráfico">
-          <button
-            v-for="timeframe in (['1h', '4h', '1d'] as Interval[])"
-            :key="timeframe"
-            type="button"
-            :aria-pressed="market.interval.value === timeframe"
-            @click="market.select(market.symbol.value, timeframe)"
-          >{{ timeframe === '1d' ? '1D' : timeframe }}</button>
-        </div>
+        <SegmentControl
+          :model-value="market.interval.value"
+          :options="intervals"
+          label="Intervalo do gráfico"
+          @update:model-value="market.select(market.symbol.value, $event)"
+        />
         <div class="indicator-controls" role="group" aria-label="Indicadores do gráfico">
           <button type="button" class="indicator-toggle" :aria-pressed="showEma" @click="showEma = !showEma">EMA 9 / 21</button>
           <button type="button" class="indicator-toggle" :aria-pressed="showRsi" @click="showRsi = !showRsi">RSI 14</button>
@@ -211,13 +209,13 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
   .chart-control-groups { flex-wrap: nowrap; justify-content: space-between; width: 100%; gap: .4rem; }
   .chart-control-groups, .indicator-controls { flex-wrap: nowrap; }
   .indicator-toggle { min-height: 2.5rem; padding-inline: .6rem; white-space: nowrap; }
-  .segment-control button { padding-inline: .6rem; }
+  .chart-toolbar :deep(.segment-control button) { padding-inline: .6rem; }
   .chart-toolbar :deep(.chart-experiment-select) { width: 100%; max-width: 100%; }
   .chart-caption { gap: .35rem .75rem; padding-bottom: .75rem; }
   .chart-legend { gap: .25rem .7rem; }
 }
 @container (max-width: 22rem) {
   .market-price { font-size: 1.5rem; }
-  .indicator-toggle, .segment-control button { padding-inline: .45rem; }
+  .indicator-toggle, .chart-toolbar :deep(.segment-control button) { padding-inline: .45rem; }
 }
 </style>
