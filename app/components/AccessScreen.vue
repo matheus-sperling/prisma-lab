@@ -1,109 +1,117 @@
 <script setup lang="ts">
 defineProps<{ title: string; description?: string }>()
-
-const candles = [
-  [17, 9], [23, 13], [31, 8], [27, 11], [32, 19], [47, 10], [40, 8],
-  [45, 11], [53, 15], [62, 9], [57, 12], [49, 10], [50, 15], [63, 13],
-  [70, 9], [67, 8], [73, 12], [83, 7], [78, 11], [86, 12], [93, 7],
-]
 </script>
 
 <template>
   <div class="access-screen">
     <CandleFabricBackground mood="access" />
-    <div class="access-context">
+    <div class="access-veil" aria-hidden="true" />
+    <main class="access-card">
       <LabBrand />
-      <div class="access-context-body">
-        <p class="access-lead">Laboratório de estratégias cripto</p>
-        <p class="access-caption">Pesquisa acadêmica com dados da Binance Spot e operações em ambiente Demo.</p>
-        <div class="access-chart" aria-hidden="true">
-          <i
-            v-for="([level, height], index) in candles"
-            :key="index"
-            :class="{ falling: [3, 6, 10, 11, 15, 18].includes(index) }"
-            :style="{ '--level': `${level}%`, '--body': `${height}%` }"
-          />
-        </div>
-      </div>
-    </div>
-    <main class="access-main">
-      <div class="access-form">
+      <div class="access-heading">
+        <p class="access-eyebrow">Laboratório de estratégias cripto</p>
         <h1>{{ title }}</h1>
         <p v-if="description" class="access-description">{{ description }}</p>
+      </div>
+      <div class="access-actions">
         <slot />
       </div>
     </main>
+    <footer class="access-footer">
+      <span>Binance Spot</span>
+      <span aria-hidden="true">·</span>
+      <span>Ambiente Demo</span>
+      <span aria-hidden="true">·</span>
+      <span>Pesquisa acadêmica</span>
+    </footer>
   </div>
 </template>
 
 <style scoped>
 .access-screen {
+  position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  isolation: isolate;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  padding: 2rem 1rem 1.25rem;
+  background: #050506;
+  user-select: none;
 }
-.access-context {
-  display: flex;
-  flex-direction: column;
-  gap: 3.5rem;
-  justify-content: space-between;
-  padding: clamp(2rem, 5vw, 5rem);
-  background: color-mix(in srgb, #171e18 55%, transparent);
-  border-inline-end: 1px solid #374734;
-}
-.access-context-body { width: 100%; max-width: 38rem; margin-block: auto; }
-.access-lead {
-  max-width: 14ch;
-  margin-bottom: 1rem;
-  font-size: 2.875rem;
-  font-weight: 640;
-  line-height: 1.06;
-  letter-spacing: -.04em;
-  text-wrap: balance;
-}
-.access-caption { max-width: 40ch; color: #bbceb7; }
-.access-chart {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: repeat(21, minmax(0, 1fr));
-  align-items: end;
-  gap: .45rem;
-  height: clamp(10rem, 24vw, 17rem);
-  margin-top: 2.5rem;
-  padding: 1.75rem .6rem .75rem;
-  background: repeating-linear-gradient(to top, #6b886532 0 1px, transparent 1px 25%);
-}
-.access-chart i {
-  position: relative;
-  height: var(--body);
-  width: min(100%, 1rem);
-  bottom: calc(var(--level) - var(--body));
-  justify-self: center;
-  background: #a3d280;
-  border-radius: 2px;
-}
-.access-chart i::before {
-  position: absolute;
-  content: '';
-  inset: -.55rem auto -.55rem 50%;
-  width: 1px;
-  background: inherit;
-}
-.access-chart i.falling { background: #d78e98; }
-.access-main { display: grid; place-items: center; padding: 2.5rem; }
-.access-form { display: grid; justify-items: start; width: 100%; max-width: 25rem; gap: 1.15rem; }
-.access-form h1 { font-size: 2.5rem; }
-.access-description { color: var(--muted); font-size: 1rem; max-width: 38ch; }
-.access-form :deep(.google-sign-in) { width: 100%; margin-top: .35rem; }
-.access-form :deep(.access-return) { margin-top: -.3rem; }
+.access-screen :is(input, textarea) { user-select: text; }
 
-@media (max-width: 52rem) {
-  .access-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .access-context { padding: 1.25rem max(1.25rem, calc((100% - 25rem) / 2)); border: 0; border-bottom: 1px solid #374734; }
-  .access-context-body { display: none; }
-  .access-main { place-items: start center; align-content: start; padding: clamp(3rem, 12vh, 6rem) 1.25rem 2.25rem; }
-  .access-form h1 { font-size: 2.125rem; }
+/* Escurece só o centro, onde fica o cartão: o tecido continua vivo nas bordas. */
+.access-veil {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 42rem 32rem at 50% 48%, rgb(0 0 0 / .55), transparent 70%);
+}
+
+.access-card {
+  position: relative;
+  width: 100%;
+  max-width: 26rem;
+  display: grid;
+  gap: 1.75rem;
+  padding: 2.5rem;
+  border: 1px solid rgb(255 255 255 / .08);
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, #0b0c0f 72%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / .06) inset,
+    0 40px 120px -20px rgb(0 0 0 / .85);
+  animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) both;
+}
+/* Realce fino na borda de cima, como luz batendo no vidro. */
+.access-card::before {
+  position: absolute;
+  inset: -1px 12% auto;
+  height: 1px;
+  content: '';
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .35), transparent);
+}
+
+.access-heading { display: grid; gap: .75rem; }
+.access-eyebrow {
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 620;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.access-card h1 { font-size: 2.125rem; line-height: 1.1; }
+.access-description { color: var(--muted); font-size: .9375rem; max-width: 36ch; }
+
+.access-actions { display: grid; justify-items: start; gap: 1rem; }
+.access-actions :deep(.google-sign-in) { width: 100%; }
+.access-actions :deep(.notice) { width: 100%; }
+
+.access-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem .6rem;
+  padding-top: 1.5rem;
+  color: var(--faint);
+  font-size: .75rem;
+  letter-spacing: .02em;
+}
+
+@keyframes access-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 30rem) {
+  .access-card { padding: 1.75rem 1.5rem; gap: 1.5rem; }
+  .access-card h1 { font-size: 1.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .access-card { animation: none; }
 }
 </style>

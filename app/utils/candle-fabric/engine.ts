@@ -220,6 +220,8 @@ export class CandleFabric {
     gl.uniform1f(u.uIntensity, this.intensity)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindVertexArray(null)
+    // Primeiro quadro pronto: o CSS faz o canvas surgir sem piscar vazio.
+    if (!this.canvas.dataset.ready) this.canvas.dataset.ready = 'true'
   }
 
   dispose() {

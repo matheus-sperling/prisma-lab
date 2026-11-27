@@ -4,7 +4,7 @@
 export type CandleFabricMood = 'access' | 'app'
 
 // Telas de acesso mostram o tecido inteiro; atrás dos painéis do app ele fica contido.
-export const MOOD: Record<CandleFabricMood, number> = { access: 0.72, app: 0.3 }
+export const MOOD: Record<CandleFabricMood, number> = { access: 0.8, app: 0.35 }
 
 export function intensityFor(mood: CandleFabricMood): number {
   return MOOD[mood] ?? MOOD.app

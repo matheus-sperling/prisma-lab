@@ -1,6 +1,6 @@
-// Shaders do fundo: o tecido holográfico do slides-prova (dobras, brilho de filme fino, luz que segue
-// o mouse), mas com gráficos de candles impressos no lugar do halftone, das listras e dos rebites.
-// Cada faixa do tecido é um gráfico que rola da direita para a esquerda o tempo todo.
+// Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
+// reflexo estreito que segue o mouse), com gráficos de candles impressos no lugar do halftone, das
+// listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
 // Cores de filme fino vistas no tecido, em ordem ao longo do ciclo (de holo-spectrum.js).
 const SPECTRUM_GLSL = /* glsl */ `
@@ -63,24 +63,30 @@ float folds(vec2 d, float t) {
 
 // Preço de fechamento do candle i num gráfico: um passeio suave entre 0 e 1.
 float price(float i, float seed) {
-  return noise1(i * .17 + seed * 37., seed) * .68 + noise1(i * .61 + seed * 11., seed + 5.) * .32;
+  return noise1(i * .17 + seed * 37., seed) * .58 + noise1(i * .93 + seed * 11., seed + 5.) * .42;
 }
 
-const vec3 BG = vec3(.063, .071, .094);      // --bg #101218
+const vec3 BG = vec3(.018, .019, .022);      // preto fosco
 const vec3 GREEN = vec3(.47, .855, .69);      // --green #78dab0
 const vec3 RED = vec3(1., .604, .651);        // --red #ff9aa6
 const vec3 AVERAGE = vec3(.92, .77, .5);      // --ema-fast #ebc480
+// Inclinação dos gráficos: o eixo do tempo desce da esquerda para a direita, em "\".
+const float CHART_TILT = -.55;                // radianos (~32°)
+const vec2 AXIS = vec2(cos(CHART_TILT), sin(CHART_TILT));
+const vec2 NORMAL = vec2(-AXIS.y, AXIS.x);
 
 void main() {
   vec2 frag = gl_FragCoord.xy;
   vec2 p = (frag - .5 * uResolution) / uResolution.y;
   float aspect = uResolution.x / uResolution.y, t = uTime, I = uIntensity;
+  float px = 1. / uCssHeight;                  // um pixel CSS no espaço do shader
   const float c = ROT_C, s = ROT_S;
   vec2 w = warp(p, t);
-  // Coordenada fixa do tecido (girada, para as dobras) e a da estampa (reta, para os gráficos
-  // ficarem na horizontal, mas ondulando junto com o pano).
+  // Coordenada fixa do tecido (para as dobras e a trama) e a da estampa, girada em "\" e
+  // ondulando junto com o pano.
   vec2 d = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) + .55 * w;
   vec2 q = p + .32 * w;
+  vec2 g = vec2(dot(q, AXIS), dot(q, NORMAL));
 
   float h = folds(d, t);
   vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h, folds(d + vec2(0., .004), t) - h) / .004;
@@ -102,26 +108,39 @@ void main() {
   float ndh = max(dot(N, H), 0.), ndl = max(dot(N, L), 0.);
   float falloff = .4 + .6 / (1. + 1.4 * dot(toLight, toLight));
   float sheen = pow(ndh, 34.), spec = pow(ndh, 160.);
+  float lit = clamp(pow(ndh, 10.) * falloff * 1.2, 0., 1.);
 
   float film = fbm(d * .9 + vec2(t * .02, -t * .015));
   float k = film * 1.6 + (1. - N.z) * 5.5 + h * .3 + (1. - ndh) * 4.;
   vec3 irid = spectrum(k);
 
-  // Base esfumaçada: o fundo do próprio app, mais escuro nos vincos.
-  vec3 col = BG * (.72 + .5 * ndl * falloff) * (.78 + .22 * smoothstep(-.8, .8, h));
-  col += irid * (.022 + .022 * h) * I;
-  col += irid * (sheen * .28 + spec * .32) * falloff * I;
-  col += vec3(spec * .07 * falloff * I);
+  // Trama de sarja: fios finos (~4px) em duas direções, com a diagonal típica do tecido.
+  // Some com suavidade quando a resolução não comporta o fio.
+  vec2 tw = d / (4. * px);
+  float warpThread = .5 + .5 * sin(6.2832 * (tw.x + floor(tw.y) * .25));
+  float weftThread = .5 + .5 * sin(6.2832 * tw.y);
+  float weave = mix(warpThread, weftThread, step(.5, fract(tw.x * .5 + tw.y * .5)));
+  weave = mix(.5, weave, 1. - smoothstep(.35, .6, length(fwidth(tw))));
 
-  float lit = clamp(pow(ndh, 10.) * falloff * 1.2, 0., 1.);
+  // Preto fosco: mais escuro nos vincos, a trama aparece onde a luz bate.
+  vec3 col = BG * (.7 + .55 * ndl * falloff) * (.75 + .25 * smoothstep(-.8, .8, h));
+  col *= .74 + .52 * weave * (.4 + .6 * lit);
+  // Reflexo estreito, quase prata, com só um toque de filme fino.
+  vec3 silver = mix(vec3(.78), irid, .3);
+  col += silver * (sheen * .2 + spec * .3) * falloff * I * (.75 + .5 * weave);
+  col += irid * .006 * smoothstep(.2, .9, film) * I;
+
+  // Teto do tecido: o fundo nunca disputa com o texto.
+  float lum = dot(col, vec3(.2126, .7152, .0722)), cap = mix(.05, .13, I * I);
+  col *= lum > cap ? (cap + (lum - cap) * .2) / lum : 1.;
 
   // Gráficos de candles: cada faixa é um gráfico com semente e velocidade próprias, rolando
-  // para a esquerda. Tamanho em pixels estável: ~22px por candle e ~210px por faixa.
-  float bands = max(3., uCssHeight / 210.);
-  float by = q.y * bands, band = floor(by), fy = fract(by);
+  // ao longo do eixo inclinado. Tamanho em pixels estável: ~26px por candle e ~240px por faixa.
+  float bands = max(3., uCssHeight / 240.);
+  float by = g.y * bands, band = floor(by), fy = fract(by);
   float seed = hash(vec2(band, 3.)) * 40. + band;
   float speed = .55 + .5 * hash(vec2(band, 11.));
-  float x = q.x * (uCssHeight / 22.) + t * speed + seed * 13.;
+  float x = g.x * (uCssHeight / 26.) + t * speed + seed * 13.;
   float i = floor(x), fx = fract(x), hx = abs(fx - .5);
   float present = step(.18, hash(vec2(band, 7.)));
   // Trechos do gráfico surgem e somem ao longo do comprimento, e rolam junto com ele.
@@ -131,8 +150,8 @@ void main() {
   float open = price(i - 1., seed), close = price(i, seed);
   float top = max(open, close), bottom = min(open, close);
   float mid = .5 * (top + bottom), bodyHalf = max(.5 * (top - bottom), .006);
-  float high = top + .015 + .06 * hash(vec2(i, seed + 1.));
-  float low = bottom - .015 - .06 * hash(vec2(i, seed + 4.));
+  float high = top + .012 + .045 * hash(vec2(i, seed + 1.));
+  float low = bottom - .012 - .045 * hash(vec2(i, seed + 4.));
   // Preço para a altura dentro da faixa, com margem em cima e embaixo.
   float py = (fy - .16) / .68;
   float ax = fwidth(x) + 1e-4, ay = fwidth(py) + 1e-4;
@@ -140,24 +159,25 @@ void main() {
   float hw = ax * .6;
   float wick = (1. - smoothstep(hw, hw + ax, hx)) * (1. - smoothstep(-ay, ay, max(low - py, py - high)));
   float candle = max(body, wick * .8);
-  vec3 tone = mix(close >= open ? GREEN : RED, irid, .3);
+  vec3 tone = mix(close >= open ? GREEN : RED, irid, .15);
 
   // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
-  float avg = noise1((x - .5) * .17 + seed * 37., seed) * .68 + .16;
+  float avg = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
   float dv = py - avg;
   float average = 1. - smoothstep(0., fwidth(dv) * 1.3 + 1e-4, abs(dv));
 
-  float shown = present * gate * patchMask * I;
-  col += tone * candle * shown * (.1 + .45 * lit + .2 * sheen * falloff);
-  col += mix(AVERAGE, irid, .35) * average * shown * (.035 + .2 * lit) * (1. - candle * .7);
+  // Os candles são impressos no tecido: herdam a trama e acendem onde a luz passa.
+  float shown = present * gate * patchMask * I * (.8 + .35 * weave);
+  col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
+  col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
-  // Texto legível: teto suave de brilho, que sobe com a intensidade da tela.
-  float lum = dot(col, vec3(.2126, .7152, .0722)), cap = mix(.11, .25, I * I);
-  col *= lum > cap ? (cap + (lum - cap) * .25) / lum : 1.;
+  float vig = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
+  col *= .62 + .38 * vig;
 
-  float vig = smoothstep(1.3, .2, length(p * vec2(.8, 1.)));
-  col *= .74 + .26 * vig;
-  col += (hash(frag + fract(t) * 61.) - .5) / 255.;
+  // Grão de filme, renovado 24 vezes por segundo.
+  vec2 gs = frag + floor(t * 24.) * vec2(17.13, 31.71);
+  float grain = hash(gs) - .5, grain2 = hash(gs + 7.31) - .5;
+  col = max(col * (1. + grain2 * .22) + grain * .012, 0.);
   outColor = vec4(col, 1.);
 }`
 

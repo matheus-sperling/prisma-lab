@@ -58,7 +58,10 @@ body {
   color: var(--text);
   font: 400 0.9375rem/1.55 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  /* Sem cursor de digitação piscando em texto comum (ex.: navegação por cursor, F7). */
+  caret-color: transparent;
 }
+[contenteditable]:not([contenteditable=false]) { caret-color: var(--accent); }
 
 ::selection { color: var(--bg); background: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -94,7 +97,9 @@ label, .field-label { display: block; margin-bottom: .4rem; color: var(--muted);
 .app-shell { min-height: 100dvh; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); isolation: isolate; }
 /* Fundo animado de candles: fixo, abaixo de tudo dentro da tela; sem WebGL2 fica o fundo do body. */
 .candle-fabric-host { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
-.candle-fabric { display: block; width: 100%; height: 100%; }
+.candle-fabric { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .9s ease; }
+.candle-fabric[data-ready] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .candle-fabric { transition: none; } }
 .sidebar {
   position: sticky;
   top: 0;
