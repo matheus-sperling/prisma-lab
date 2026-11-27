@@ -3,7 +3,7 @@
 // são lidas antes de qualquer escrita, para não forçar layout elemento a elemento; só são gravados
 // os valores que mudaram. Toque e "reduzir movimento" ficam com a borda estática.
 // Elementos com [data-tilt] também recebem --tx/--ty (0–1, posição do cursor sobre eles) e
-// data-tilting enquanto o cursor está em cima, para inclinar e mover o reflexo holográfico.
+// data-tilting enquanto o cursor está em cima, para inclinar.
 const SELECTOR = '.panel, .metrics-grid, [data-surface]'
 const REACH = 160 // px além da borda em que a luz ainda alcança o painel
 

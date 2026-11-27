@@ -417,18 +417,6 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   mask-clip: content-box, border-box;
   mask-composite: exclude;
 }
-/* Um brilho muito leve na superfície, sob o conteúdo. */
-.panel::after, .metrics-grid::after, [data-surface]::after {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  content: '';
-  pointer-events: none;
-  background: radial-gradient(28rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .03), transparent 70%);
-  opacity: var(--sl, 0);
-  transition: opacity .35s ease;
-}
 @supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
   .panel::before, .metrics-grid::before, [data-surface]::before { display: none; }
 }
@@ -505,31 +493,14 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .metric-card { position: relative; min-width: 0; padding: 1.15rem var(--panel-padding) 1.2rem; }
 .metric-card + .metric-card { border-inline-start: 1px solid var(--line-soft); }
-/* Faixa de métricas como um cartão holográfico: inclina para o cursor (--tx/--ty vêm de
-   useSurfaceLight) e uma película verde → ciano → lilás com grão fino corre pela superfície
-   conforme a inclinação, com um ponto de brilho sob o cursor. Ao sair, volta reta devagar.
-   O reflexo usa só camadas de fundo com transparência: sem mask-image nem mix-blend-mode, que
-   não apareciam em alguns navegadores com a máscara da borda viva no mesmo elemento. */
+/* Faixa de métricas: inclina para o cursor (--tx/--ty vêm de useSurfaceLight) e volta reta
+   devagar quando ele sai. */
 [data-tilt] {
   transform: perspective(1200px) rotateX(calc((.5 - var(--ty, .5)) * 6deg)) rotateY(calc((var(--tx, .5) - .5) * 4deg));
   transition: transform .6s cubic-bezier(.2, .8, .2, 1);
   will-change: transform;
 }
 [data-tilt][data-tilting] { transition-duration: .12s; }
-.panel[data-tilt]::after, .metrics-grid[data-tilt]::after, [data-surface][data-tilt]::after {
-  /* Seletor mais forte que o .metrics-grid::after dos painéis: vence sem depender da ordem do CSS. */
-  /* Deslocamento das listras: correm mais rápido que o cursor, daí o brilho "vivo". */
-  --holo: calc(var(--tx, .5) * -260px + var(--ty, .5) * -160px);
-  z-index: 1;
-  background:
-    radial-gradient(14rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .1), transparent 65%),
-    repeating-linear-gradient(calc(105deg + var(--tx, .5) * 30deg),
-      rgb(182 230 106 / .13) var(--holo), transparent calc(var(--holo) + 50px),
-      rgb(134 216 240 / .13) calc(var(--holo) + 100px), transparent calc(var(--holo) + 150px),
-      rgb(185 156 245 / .13) calc(var(--holo) + 200px), transparent calc(var(--holo) + 250px),
-      rgb(182 230 106 / .13) calc(var(--holo) + 300px)),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .12 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 160px 160px;
-}
 .metric-top {
   display: flex;
   align-items: center;
@@ -833,6 +804,6 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
   .market-status.connected .status-dot, .loading-line::before, .skeleton { animation: none; }
-  .panel::before, .panel::after, .metrics-grid::before, .metrics-grid::after, [data-surface]::before, [data-surface]::after { transition: none; }
+  .panel::before, .metrics-grid::before, [data-surface]::before { transition: none; }
   [data-tilt] { transform: none; transition: none; }
 }
