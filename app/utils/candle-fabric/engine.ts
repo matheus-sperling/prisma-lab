@@ -1,13 +1,19 @@
 // Tecido holográfico com gráficos de candles atrás do app, em WebGL2 puro (sem three.js).
 // O mouse move a luz e afunda o tecido; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
-import { QUALITY, bufferSize, intensityFor, nextQuality, orbitLight, pressStrength, stepToward, toFabricSpace } from './model'
+// Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
+// em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
+import { QUALITY, boxToFabric, bufferSize, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
 const LIGHT_TAU = 0.45
 const INTENSITY_TAU = 0.6
 const WINDOW_MS = 2000
+const HOVER_TAU = 0.22
+const TILT_TAU = 0.18
+const PRESENCE_TAU = 0.5
+const RIPPLE_SECONDS = 4
 
 type Uniform = typeof UNIFORMS[number]
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions?]
@@ -37,6 +43,14 @@ export class CandleFabric {
   private pointer: { x: number; y: number; stamp: number } | null = null
   private speed = 0
   private press = { x: 0, y: 0, strength: 0 }
+  private focus: HTMLElement | null = null
+  private card = { x: 0, y: 0, halfWidth: 0, halfHeight: 0 }
+  private presence = 0
+  private hover = 0
+  private tilt: Point = { x: 0, y: 0 }
+  private inside = false
+  private rippleStart = -Infinity
+  private cardVars = ''
 
   constructor({ mood = 'app', reduced = false }: { mood?: CandleFabricMood; reduced?: boolean } = {}) {
     this.reduced = reduced
@@ -115,6 +129,51 @@ export class CandleFabric {
     return this
   }
 
+  // O elemento que fica "sobre" o tecido (ex.: o cartão de login). Recebe as variáveis CSS
+  // --fabric-light-x/y (posição da luz nele), --fabric-hover (0..1) e --fabric-tilt-x/y (-1..1).
+  track(element: HTMLElement | null) {
+    if (this.focus && this.focus !== element) this.clearCardVars(this.focus)
+    this.focus = element
+    this.presence = element && this.reduced ? 1 : this.presence
+    this.syncCard(0)
+    this.draw()
+  }
+
+  private clearCardVars(element: HTMLElement) {
+    for (const name of ['--fabric-light-x', '--fabric-light-y', '--fabric-hover', '--fabric-tilt-x', '--fabric-tilt-y']) element.style.removeProperty(name)
+    this.cardVars = ''
+  }
+
+  private syncCard(dt: number) {
+    const element = this.focus?.isConnected ? this.focus : null
+    this.presence = dt > 0 ? stepToward(this.presence, element ? 1 : 0, dt, PRESENCE_TAU) : element ? Math.max(this.presence, this.reduced ? 1 : 0) : 0
+    if (!element) { this.hover = 0; return }
+    const box = element.getBoundingClientRect()
+    if (!box.width || !box.height) return
+    this.card = boxToFabric(box, innerWidth, innerHeight)
+    const pointer = this.pointer
+    const inside = !!pointer && isInside(box, pointer.x, pointer.y)
+    if (inside && !this.inside) this.rippleStart = this.time
+    this.inside = inside
+    const aim = inside && pointer ? tiltToward(box, pointer.x, pointer.y) : { x: 0, y: 0 }
+    if (dt > 0) {
+      this.hover = stepToward(this.hover, inside ? 1 : 0, dt, HOVER_TAU)
+      this.tilt = { x: stepToward(this.tilt.x, aim.x, dt, TILT_TAU), y: stepToward(this.tilt.y, aim.y, dt, TILT_TAU) }
+    }
+    // A mesma luz do tecido, nas coordenadas do cartão: o vidro e a borda refletem o pano.
+    const lightX = ((this.light.x * innerWidth - box.left) / box.width) * 100
+    const lightY = ((this.light.y * innerHeight - box.top) / box.height) * 100
+    const vars = `${lightX.toFixed(1)}|${lightY.toFixed(1)}|${this.hover.toFixed(3)}|${this.tilt.x.toFixed(3)}|${this.tilt.y.toFixed(3)}`
+    if (vars === this.cardVars) return
+    this.cardVars = vars
+    const style = element.style
+    style.setProperty('--fabric-light-x', `${lightX.toFixed(1)}%`)
+    style.setProperty('--fabric-light-y', `${lightY.toFixed(1)}%`)
+    style.setProperty('--fabric-hover', this.hover.toFixed(3))
+    style.setProperty('--fabric-tilt-x', this.tilt.x.toFixed(3))
+    style.setProperty('--fabric-tilt-y', this.tilt.y.toFixed(3))
+  }
+
   get state() {
     if (!this.enabled || this.lost) return 'off'
     if (this.reduced) return 'static'
@@ -149,6 +208,7 @@ export class CandleFabric {
       this.canvas.height = size.height
     }
     this.cssHeight = height
+    this.syncCard(0)
     this.canvas.dataset.quality = String(this.level)
     this.canvas.dataset.state = this.state
     // Um canvas redimensionado é limpo: pinta de novo na hora, mesmo pausado.
@@ -188,6 +248,7 @@ export class CandleFabric {
       this.press.x += (at.x - this.press.x) * follow
       this.press.y += (at.y - this.press.y) * follow
     }
+    this.syncCard(dt)
     const interval = QUALITY[this.level]!.interval
     if (!interval || now - this.lastDraw >= interval - 2) { this.lastDraw = now; this.draw() }
     this.frame = requestAnimationFrame(this.tick)
@@ -218,6 +279,9 @@ export class CandleFabric {
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
     gl.uniform3f(u.uPress, this.press.x, this.press.y, this.press.strength)
     gl.uniform1f(u.uIntensity, this.intensity)
+    const age = this.time - this.rippleStart
+    gl.uniform4f(u.uCard, this.card.x, this.card.y, this.card.halfWidth, this.card.halfHeight)
+    gl.uniform3f(u.uCardState, this.presence, this.hover, age < RIPPLE_SECONDS ? age : -1)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindVertexArray(null)
     // Primeiro quadro pronto: o CSS faz o canvas surgir sem piscar vazio.
@@ -229,6 +293,8 @@ export class CandleFabric {
     this.stop()
     for (const [target, type, handler, options] of this.listeners) target.removeEventListener(type, handler, options)
     this.listeners = []
+    if (this.focus) this.clearCardVars(this.focus)
+    this.focus = null
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext()
     this.canvas.remove()
   }

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 defineProps<{ title: string; description?: string }>()
+const card = ref<HTMLElement | null>(null)
 </script>
 
 <template>
   <div class="access-screen">
-    <CandleFabricBackground mood="access" />
+    <CandleFabricBackground mood="access" :focus="card" />
     <div class="access-veil" aria-hidden="true" />
-    <main class="access-card">
+    <main ref="card" class="access-card">
       <LabBrand />
       <div class="access-heading">
         <p class="access-eyebrow">Laboratório de estratégias cripto</p>
@@ -51,29 +52,59 @@ defineProps<{ title: string; description?: string }>()
 }
 
 .access-card {
+  /* --fabric-*: escritas pelo fundo a cada quadro (posição da luz, mouse em cima, inclinação). */
+  --hover: var(--fabric-hover, 0);
   position: relative;
   width: 100%;
   max-width: 26rem;
   display: grid;
   gap: 1.75rem;
   padding: 2.5rem;
-  border: 1px solid rgb(255 255 255 / .08);
+  border: 1px solid rgb(255 255 255 / .07);
   border-radius: 1.25rem;
   background: color-mix(in srgb, #0b0c0f 72%, transparent);
   backdrop-filter: blur(18px) saturate(1.2);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / .06) inset,
-    0 40px 120px -20px rgb(0 0 0 / .85);
-  animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) both;
+    0 1px 0 rgb(255 255 255 / .05) inset,
+    0 calc(36px + 22px * var(--hover)) calc(110px + 40px * var(--hover)) -20px rgb(0 0 0 / .85);
+  transform:
+    perspective(1400px)
+    rotateX(calc(var(--fabric-tilt-y, 0) * -2.2deg))
+    rotateY(calc(var(--fabric-tilt-x, 0) * 2.2deg))
+    translateY(calc(var(--hover) * -4px));
+  animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) backwards;
 }
-/* Realce fino na borda de cima, como luz batendo no vidro. */
+/* Borda acesa pela mesma luz que corre no tecido; com o mouse em cima, a luz é o próprio cursor. */
 .access-card::before {
   position: absolute;
-  inset: -1px 12% auto;
-  height: 1px;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
   content: '';
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .35), transparent);
+  pointer-events: none;
+  background: radial-gradient(
+    calc(16rem + 6rem * var(--hover)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+    rgb(255 255 255 / calc(.22 + .38 * var(--hover))),
+    transparent 70%
+  );
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
 }
+/* Reflexo suave no vidro, seguindo a luz. */
+.access-card::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+  background: radial-gradient(
+    28rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+    rgb(255 255 255 / calc(.025 + .04 * var(--hover))),
+    transparent 60%
+  );
+}
+.access-card > * { position: relative; z-index: 1; }
 
 .access-heading { display: grid; gap: .75rem; }
 .access-eyebrow {
@@ -112,6 +143,6 @@ defineProps<{ title: string; description?: string }>()
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .access-card { animation: none; }
+  .access-card { animation: none; transform: none; }
 }
 </style>

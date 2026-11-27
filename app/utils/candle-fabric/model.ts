@@ -70,3 +70,24 @@ export function pressStrength(previous: number, speed: number, dt: number): numb
   const target = Math.min(1, Math.max(0, speed / 1400))
   return stepToward(previous, target, dt, target > previous ? 0.08 : 0.5)
 }
+
+export interface Box { left: number; top: number; width: number; height: number }
+
+// Um elemento da página no espaço do shader: centro e meia-largura/meia-altura.
+export function boxToFabric(box: Box, width: number, height: number) {
+  const centre = toFabricSpace(box.left + box.width / 2, box.top + box.height / 2, width, height)
+  return { x: centre.x, y: centre.y, halfWidth: box.width / 2 / height, halfHeight: box.height / 2 / height }
+}
+
+export function isInside(box: Box, x: number, y: number): boolean {
+  return x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height
+}
+
+// Para onde o cartão inclina: -1..1 em cada eixo, a partir do centro, na direção do cursor.
+export function tiltToward(box: Box, x: number, y: number): Point {
+  const clamp = (v: number) => Math.max(-1, Math.min(1, v))
+  return {
+    x: clamp((x - (box.left + box.width / 2)) / (box.width / 2)),
+    y: clamp((y - (box.top + box.height / 2)) / (box.height / 2)),
+  }
+}

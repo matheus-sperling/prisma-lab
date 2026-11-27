@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, bufferSize, intensityFor, nextQuality, orbitLight, pressStrength, stepToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, boxToFabric, bufferSize, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the app background calmer than the access screens', () => {
@@ -51,5 +51,19 @@ describe('candle fabric model', () => {
     expect(pressed).toBeGreaterThan(0.5)
     expect(pressed).toBeLessThanOrEqual(1)
     expect(pressStrength(pressed, 0, 0.1)).toBeLessThan(pressed)
+  })
+
+  it('places a centred card at the shader origin, sized by the viewport height', () => {
+    const card = boxToFabric({ left: 400, top: 300, width: 200, height: 200 }, 1000, 800)
+    expect(card).toEqual({ x: 0, y: 0, halfWidth: 0.125, halfHeight: 0.125 })
+  })
+
+  it('detects the cursor over the card and tilts toward it within bounds', () => {
+    const box = { left: 100, top: 100, width: 200, height: 100 }
+    expect(isInside(box, 150, 150)).toBe(true)
+    expect(isInside(box, 99, 150)).toBe(false)
+    expect(tiltToward(box, 200, 150)).toEqual({ x: 0, y: 0 })
+    expect(tiltToward(box, 300, 100)).toEqual({ x: 1, y: -1 })
+    expect(tiltToward(box, 900, 900)).toEqual({ x: 1, y: 1 })
   })
 })

@@ -49,6 +49,8 @@ uniform float uTime;
 uniform vec2 uLight;
 uniform float uIntensity;
 uniform vec3 uPress;          // centro.xy, força
+uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
+uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
 out vec4 outColor;
 
 ${CLOTH_GLSL}
@@ -59,6 +61,12 @@ float folds(vec2 d, float t) {
   return .55 * sin(d.x * 2.6 + .9 * sin(d.y * 1.3 + t * .19) + t * .16)
        + .28 * sin(d.x * 4.9 - d.y * .8 + 1.7 - t * .12)
        + .14 * sin(d.x * 9.1 + d.y * .5 + 4.1 + t * .23);
+}
+
+// Distância com sinal até um retângulo de cantos arredondados (negativa dentro).
+float sdRoundBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
 }
 
 // Preço de fechamento do candle i num gráfico: um passeio suave entre 0 e 1.
@@ -99,6 +107,29 @@ void main() {
     h -= e * .5;
     gp += 2. * .19 * e * v / (sg * sg);
   }
+
+  // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
+  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido.
+  float presence = uCardState.x, hover = uCardState.y;
+  vec2 cp = p - uCard.xy;
+  float radius = 20. * px;
+  float sd = sdRoundBox(cp, uCard.zw, radius);
+  vec2 ex = vec2(2. * px, 0.);
+  vec2 outward = normalize(vec2(sdRoundBox(cp + ex, uCard.zw, radius) - sdRoundBox(cp - ex, uCard.zw, radius),
+                                sdRoundBox(cp + ex.yx, uCard.zw, radius) - sdRoundBox(cp - ex.yx, uCard.zw, radius)) + 1e-6);
+  float outside = max(sd, 0.);
+  float sag = .055 + .02 * hover;
+  float trough = exp(-outside / sag) * presence;
+  float depth = .1 + .06 * hover;
+  h -= trough * depth;
+  gp += outward * trough * depth / sag;
+  if (uCardState.z >= 0.) {
+    float age = uCardState.z, ring = sd - age * .38, width = .018 + age * .01;
+    float amp = .085 * exp(-age * 1.6) * smoothstep(0., .06, age) * presence;
+    float bump = exp(-ring * ring / (width * width)) * step(0., sd);
+    h += bump * amp;
+    gp += outward * bump * amp * (-2. * ring / (width * width));
+  }
   vec3 N = normalize(vec3(-gp * .13, 1.));
 
   vec2 lp = vec2((uLight.x - .5) * aspect, .5 - uLight.y);
@@ -131,6 +162,16 @@ void main() {
   col += irid * .006 * smoothstep(.2, .9, film) * I;
 
   // Teto do tecido: o fundo nunca disputa com o texto.
+  // Sombra do cartão no pano, deslocada para longe da luz; mais larga quando ele sobe.
+  vec2 away = normalize(uCard.xy - lp + 1e-5);
+  float lift = .012 + .018 * hover;
+  float shadowSd = sdRoundBox(cp - away * lift, uCard.zw, radius);
+  float shadow = (1. - smoothstep(-.01, .05 + .05 * hover, shadowSd)) * presence;
+  col *= 1. - .6 * shadow;
+  // Com o mouse em cima, a luz do vidro vaza para o tecido logo além da borda.
+  float spill = exp(-outside / (.035 + .03 * hover)) * step(0., sd) * hover * presence;
+  col += silver * spill * (.03 + .05 * lit) * I;
+
   float lum = dot(col, vec3(.2126, .7152, .0722)), cap = mix(.05, .13, I * I);
   col *= lum > cap ? (cap + (lum - cap) * .2) / lum : 1.;
 
@@ -167,7 +208,9 @@ void main() {
   float average = 1. - smoothstep(0., fwidth(dv) * 1.3 + 1e-4, abs(dv));
 
   // Os candles são impressos no tecido: herdam a trama e acendem onde a luz passa.
-  float shown = present * gate * patchMask * I * (.8 + .35 * weave);
+  // Perto do cartão, com o mouse em cima, os candles acendem como se pegassem a luz dele.
+  float nearCard = exp(-outside / .16) * step(0., sd) * hover * presence;
+  float shown = present * gate * mix(patchMask, 1., nearCard * .7) * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
@@ -181,4 +224,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uPress'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uPress', 'uCard', 'uCardState'] as const
