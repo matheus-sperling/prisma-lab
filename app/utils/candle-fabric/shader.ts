@@ -91,16 +91,21 @@ void main() {
   float aspect = uResolution.x / uResolution.y, t = uTime, I = uIntensity;
   float px = 1. / uCssHeight;                  // um pixel CSS no espaço do shader
   const float c = ROT_C, s = ROT_S;
-  // Enquanto a onda do cartão dura, o pano inteiro fica liso: some a ondulação e somem as dobras.
-  // O alisamento sai do cartão e chega às bordas da tela cerca de 1 s depois, assenta com
-  // desaceleração (sem tranco no fim) e o pano todo volta a ondular devagar, de 6 s a 10 s.
+  // O cartão sobre o pano: distância com sinal até a borda dele (negativa dentro).
+  float presence = uCardState.x, hover = uCardState.y;
+  vec2 cp = p - uCard.xy;
+  float radius = 20. * px;
+  float sd = sdRoundBox(cp, uCard.zw, radius);
+  // Frente da onda: na onda de choque ela corre mais rápido e sobe mais alto. A curva do surge cai
+  // devagar o bastante para a frente nunca voltar atrás.
+  float front = uCardState.z * (.38 + .55 * uSurge);
+  // Rajada de prisma: uma faixa de arco-íris sai do cartão bem à frente do relevo e varre a tela
+  // em ~1 s. Por onde ela passa o pano fica reto (sem ondulação e sem dobras) e os candles ficam
+  // azul-claros; a cor forte da faixa esconde a troca. O pano todo volta a ondular de 6 s a 10 s.
+  float burst = front * 2.6, struck = burst - sd;   // >0: a rajada já passou por aqui
   float calm = 0.;
-  if (uCardState.z >= 0.) {
-    float reach = max(sdRoundBox(p - uCard.xy, uCard.zw, 20. * px), 0.);
-    float age = uCardState.z - reach * .9;
-    float settle = 1. - pow(1. - clamp(age / 1.6, 0., 1.), 3.);
-    calm = settle * (1. - smoothstep(6., 10., uCardState.z)) * uCardState.x;
-  }
+  if (uCardState.z >= 0.)
+    calm = smoothstep(-.04, .04, struck) * (1. - smoothstep(6., 10., uCardState.z)) * presence;
   float wobble = 1. - calm;
   vec2 w = warp(p, t) * wobble;
   // Coordenada fixa do tecido (para as dobras e a trama) e a da estampa, girada em "\" e
@@ -115,12 +120,8 @@ void main() {
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
-  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido (tinge os candles de azul
-  // por onde a frente passa e deixa o pano liso por um tempo).
-  float presence = uCardState.x, hover = uCardState.y;
-  vec2 cp = p - uCard.xy;
-  float radius = 20. * px;
-  float sd = sdRoundBox(cp, uCard.zw, radius);
+  // quando o mouse entra nele, uma onda de relevo sai da borda e corre pelo tecido, logo atrás
+  // da rajada de prisma.
   vec2 ex = vec2(2. * px, 0.);
   vec2 outward = normalize(vec2(sdRoundBox(cp + ex, uCard.zw, radius) - sdRoundBox(cp - ex, uCard.zw, radius),
                                 sdRoundBox(cp + ex.yx, uCard.zw, radius) - sdRoundBox(cp - ex.yx, uCard.zw, radius)) + 1e-6);
@@ -130,9 +131,7 @@ void main() {
   float depth = .1 + .06 * hover;
   h -= trough * depth;
   gp += outward * trough * depth / sag;
-  // Frente da onda: na onda de choque ela corre mais rápido e sobe mais alto. A curva do surge cai
-  // devagar o bastante para a frente nunca voltar atrás.
-  float front = uCardState.z * (.38 + .55 * uSurge), bump = 0.;
+  float bump = 0.;
   if (uCardState.z >= 0.) {
     float age = uCardState.z, ring = sd - front, width = .018 + age * .01 + .02 * uSurge;
     float amp = .085 * (1. + 2. * uSurge) * exp(-age * 1.6) * smoothstep(0., .06, age) * presence;
@@ -207,12 +206,12 @@ void main() {
   float ax = fwidth(x) + 1e-4, ay = fwidth(by) / .68 + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
   float candle = body;
-  // A onda que sai do cartão tinge os candles de um azul bem clarinho quando a frente os alcança.
+  // A rajada de prisma tinge os candles de um azul bem clarinho quando passa por eles.
   float ice = 0.;
   if (uCardState.z >= 0.) {
-    float age = uCardState.z, behind = front - sd;   // >0: a frente já passou por aqui
-    // A troca entra aos poucos atrás da frente e a cor volta suavemente no fim da onda (de 7 s a 10 s).
-    ice = smoothstep(0., .3, behind) * (1. - smoothstep(7., 10., age))
+    float age = uCardState.z;
+    // A troca acontece debaixo da faixa de cor e a cor volta suavemente no fim da onda (de 7 s a 10 s).
+    ice = smoothstep(0., .08, struck) * (1. - smoothstep(7., 10., age))
          * smoothstep(0., .06, age) * step(0., sd) * presence;
   }
   const vec3 ICE = vec3(.80, .91, 1.);
@@ -257,6 +256,14 @@ void main() {
 
   // Onda de choque: a frente acende em filme fino por cima de tudo, acima do teto de luz.
   col += irid * bump * uSurge * presence * .22;
+  // A faixa da rajada de prisma, também acima do teto: verde e ciano na frente, até vermelho e âmbar
+  // no fim, com a irregularidade do filme fino; some depois que já saiu da tela.
+  if (uCardState.z >= 0.) {
+    float r = struck / .16;                       // 0 na frente, 1 no fim da faixa
+    float sweep = smoothstep(-.15, 0., r) * (1. - smoothstep(.3, 1., r)) * step(0., sd);
+    float fade = (1. - smoothstep(1.2, 2.2, uCardState.z)) * presence;
+    col += spectrum(r * .85 + film * .15) * sweep * fade * (.18 + .14 * lit) * I;
+  }
 
   float vig = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   col *= .62 + .38 * vig;
