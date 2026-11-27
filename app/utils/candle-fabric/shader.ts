@@ -52,6 +52,7 @@ uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difu
 uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
+uniform float uSurge;         // onda de choque do "Continuar com Google" (0..1, decai em ~1,2 s)
 out vec4 outColor;
 
 ${CLOTH_GLSL}
@@ -90,20 +91,29 @@ void main() {
   float aspect = uResolution.x / uResolution.y, t = uTime, I = uIntensity;
   float px = 1. / uCssHeight;                  // um pixel CSS no espaço do shader
   const float c = ROT_C, s = ROT_S;
-  vec2 w = warp(p, t);
+  // Enquanto a onda do cartão dura, o pano inteiro fica liso: some a ondulação e somem as dobras,
+  // rápido no começo e de volta aos poucos no fim (de 7 s a 10 s), junto com a cor dos candles.
+  float calm = 0.;
+  if (uCardState.z >= 0.) {
+    float age = uCardState.z;
+    calm = smoothstep(0., .35, age) * (1. - smoothstep(7., 10., age)) * uCardState.x;
+  }
+  float wobble = 1. - calm;
+  vec2 w = warp(p, t) * wobble;
   // Coordenada fixa do tecido (para as dobras e a trama) e a da estampa, girada em "\" e
   // ondulando junto com o pano.
   vec2 d = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) + .55 * w;
   vec2 q = p + .32 * w;
   vec2 g = vec2(dot(q, AXIS), dot(q, NORMAL));
 
-  float h = folds(d, t);
-  vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h, folds(d + vec2(0., .004), t) - h) / .004;
+  float h0 = folds(d, t);
+  vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h0, folds(d + vec2(0., .004), t) - h0) / .004 * wobble;
+  float h = h0 * wobble;
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
-  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido (e tira a cor dos candles
-  // por onde a frente passa).
+  // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido (tinge os candles de azul
+  // por onde a frente passa e deixa o pano liso por um tempo).
   float presence = uCardState.x, hover = uCardState.y;
   vec2 cp = p - uCard.xy;
   float radius = 20. * px;
@@ -117,10 +127,13 @@ void main() {
   float depth = .1 + .06 * hover;
   h -= trough * depth;
   gp += outward * trough * depth / sag;
+  // Frente da onda: na onda de choque ela corre mais rápido e sobe mais alto. A curva do surge cai
+  // devagar o bastante para a frente nunca voltar atrás.
+  float front = uCardState.z * (.38 + .55 * uSurge), bump = 0.;
   if (uCardState.z >= 0.) {
-    float age = uCardState.z, ring = sd - age * .38, width = .018 + age * .01;
-    float amp = .085 * exp(-age * 1.6) * smoothstep(0., .06, age) * presence;
-    float bump = exp(-ring * ring / (width * width)) * step(0., sd);
+    float age = uCardState.z, ring = sd - front, width = .018 + age * .01 + .02 * uSurge;
+    float amp = .085 * (1. + 2. * uSurge) * exp(-age * 1.6) * smoothstep(0., .06, age) * presence;
+    bump = exp(-ring * ring / (width * width)) * step(0., sd);
     h += bump * amp;
     gp += outward * bump * amp * (-2. * ring / (width * width));
   }
@@ -194,7 +207,7 @@ void main() {
   // A onda que sai do cartão tinge os candles de um azul bem clarinho quando a frente os alcança.
   float ice = 0.;
   if (uCardState.z >= 0.) {
-    float age = uCardState.z, behind = age * .38 - sd;   // >0: a frente já passou por aqui
+    float age = uCardState.z, behind = front - sd;   // >0: a frente já passou por aqui
     // A troca entra aos poucos atrás da frente e a cor volta suavemente no fim da onda (de 7 s a 10 s).
     ice = smoothstep(0., .3, behind) * (1. - smoothstep(7., 10., age))
          * smoothstep(0., .06, age) * step(0., sd) * presence;
@@ -221,7 +234,7 @@ void main() {
   // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
   float aim = uCursor.z * (1. - hover) * I;
   if (aim > .001) {
-    vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t);
+    vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t) * wobble;
     vec2 gc = vec2(dot(cq, AXIS), dot(cq, NORMAL));
     vec2 gw = fwidth(g) + 1e-5;
     float reach = exp(-length(p - uCursor.xy) / .45);
@@ -239,6 +252,9 @@ void main() {
     col += tone * candle * pick * (.18 + .3 * lit) + mix(vec3(.9), tone, .5) * outline * pick * .35;
   }
 
+  // Onda de choque: a frente acende em filme fino por cima de tudo, acima do teto de luz.
+  col += irid * bump * uSurge * presence * .22;
+
   float vig = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   col *= .62 + .38 * vig;
 
@@ -249,4 +265,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uCard', 'uCardState'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uCard', 'uCardState', 'uSurge'] as const
