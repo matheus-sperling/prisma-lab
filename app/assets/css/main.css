@@ -648,6 +648,17 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   opacity: .7;
   animation: loading-dots 1.2s infinite linear;
 }
+/* Em um painel, o ::before é dos pontos de carregamento, não da borda viva. */
+.panel.loading-line::before {
+  display: block;
+  position: static;
+  inset: auto;
+  padding: 0;
+  border-radius: 0;
+  transition: none;
+  -webkit-mask: none;
+  mask: none;
+}
 @keyframes loading-dots {
   0% { background-size: .375rem .375rem, .25rem .25rem, .25rem .25rem; }
   33% { background-size: .25rem .25rem, .375rem .375rem, .25rem .25rem; }
