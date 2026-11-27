@@ -105,11 +105,11 @@ export function enterPage(root: HTMLElement | null) {
     const title = heading?.querySelector('h1')
     if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45, clearProps: CLEAR }, 0)
     if (title) splitTitle(tl, title, .04)
-    const support = heading ? [
-      ...Array.from(heading.querySelectorAll(':scope > div > p:not(.page-eyebrow)')),
-      ...Array.from(heading.querySelectorAll('.page-actions > *')),
-    ] : []
-    if (support.length) tl.from(support, { autoAlpha: 0, y: 8, duration: .45, stagger: .05, clearProps: CLEAR }, .16)
+    const description = heading?.querySelectorAll(':scope > div > p:not(.page-eyebrow)')
+    if (description?.length) tl.from(description, { autoAlpha: 0, y: 8, duration: .45, clearProps: CLEAR }, .16)
+    // Ações do cabeçalho (ex.: "Planilha de origem") só aparecem: deslocar um botão não diz nada.
+    const actions = heading?.querySelectorAll('.page-actions > *')
+    if (actions?.length) tl.from(actions, { autoAlpha: 0, duration: .45, stagger: .05, clearProps: CLEAR }, .2)
 
     const { visible, below } = splitFold(collectBlocks(root), block => block.getBoundingClientRect(), window.innerHeight)
     addBlocks(tl, visible, .2)
