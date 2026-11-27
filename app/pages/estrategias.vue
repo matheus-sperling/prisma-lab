@@ -140,7 +140,7 @@ async function save() {
       </li>
     </ul>
     <section v-else class="panel empty-state">
-      <UIcon name="i-lucide-workflow" class="empty-icon" aria-hidden="true" />
+      <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-workflow" /></span>
       <h2>Nenhuma estratégia salva</h2>
       <p>{{ isAdmin ? 'Escolha um modelo ou monte suas próprias condições para começar.' : 'As estratégias estarão disponíveis aqui após serem cadastradas.' }}</p>
     </section>

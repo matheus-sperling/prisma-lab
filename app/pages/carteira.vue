@@ -123,7 +123,7 @@ async function openMarket(symbol: string) {
         </table>
       </div>
       <div v-else class="empty-state">
-        <UIcon name="i-lucide-search-x" class="empty-icon" aria-hidden="true" />
+        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-search-x" /></span>
         <h3>Nenhum ativo encontrado</h3>
         <p>Use outro termo ou selecione uma categoria diferente.</p>
         <button type="button" class="text-link" @click="reset">Limpar filtros</button>

@@ -131,7 +131,7 @@ async function showScheduler() {
   <PageHeading title="Configurações" description="Gerencie acessos, execução demo e serviços do laboratório." />
   <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Configurações indisponíveis.' : 'Carregando configurações…' }}</div>
   <section v-else-if="!isAdmin" class="panel empty-state">
-    <UIcon name="i-lucide-lock-keyhole" class="empty-icon" aria-hidden="true" />
+    <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
     <p>Os controles de acesso e execução ficam disponíveis ao administrador. Você pode consultar a carteira, os testes e as operações.</p>
     <NuxtLink to="/" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>

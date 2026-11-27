@@ -169,7 +169,7 @@ async function action() {
         </article>
       </div>
       <div v-else class="panel empty-state">
-        <UIcon name="i-lucide-flask-conical" class="empty-icon" aria-hidden="true" />
+        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
         <h3>Nenhum experimento demo</h3>
         <p>{{ isAdmin ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
         <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>

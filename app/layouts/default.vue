@@ -4,26 +4,9 @@ const market = useMarket()
 const { clear } = useUserSession()
 const route = useRoute()
 const sidebarOpen = ref(false)
-const groups = [
-  {
-    title: 'Acompanhamento',
-    links: [
-      { to: '/', label: 'Visão geral', icon: 'i-lucide-layout-dashboard' },
-      { to: '/mercado', label: 'Mercado ao vivo', icon: 'i-lucide-chart-candlestick' },
-      { to: '/operacoes', label: 'Operações demo', icon: 'i-lucide-arrow-left-right' },
-    ],
-  },
-  {
-    title: 'Pesquisa',
-    links: [
-      { to: '/carteira', label: 'Carteira de pesquisa', icon: 'i-lucide-layers' },
-      { to: '/estrategias', label: 'Estratégias', icon: 'i-lucide-workflow' },
-      { to: '/backtests', label: 'Testes históricos', icon: 'i-lucide-flask-conical' },
-      { to: '/metodologia', label: 'Metodologia', icon: 'i-lucide-book-open' },
-    ],
-  },
-]
-const pageTitle = computed(() => groups.flatMap(group => group.links).find(link => link.to === route.path)?.label ?? 'Configurações')
+const groups = NAV_GROUPS
+useSurfaceLight()
+const pageTitle = computed(() => navSection(route.path).label || 'Prisma Lab')
 useHead({ title: () => `${pageTitle.value} · Prisma Lab` })
 
 const statusLabel = computed(() => ({
@@ -32,6 +15,8 @@ const statusLabel = computed(() => ({
   reconnecting: 'Reconectando',
   offline: 'Mercado desconectado',
 })[market.status.value])
+const updatedFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const updatedAt = computed(() => market.lastMessage.value ? updatedFormat.format(market.lastMessage.value) : '')
 
 let timer: ReturnType<typeof setInterval> | undefined
 let docked: MediaQueryList | undefined
@@ -95,9 +80,10 @@ async function logout() {
         <div class="environment-label">
           <UIcon name="i-lucide-flask-conical" aria-hidden="true" />
           <strong>Binance Spot Demo</strong>
-          <span>· Saldo virtual</span>
+          <span>Saldo virtual</span>
         </div>
         <div class="topbar-group">
+          <span v-if="updatedAt && market.status.value === 'live'" class="market-updated" title="Última cotação recebida (horário de Cuiabá)">{{ updatedAt }}</span>
           <span
             class="market-status"
             :class="{ connected: market.status.value === 'live', offline: market.status.value === 'offline' }"

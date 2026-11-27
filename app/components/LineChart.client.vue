@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ECharts, EChartsOption } from 'echarts'
 import { dateTime, money } from '../utils/format'
+import { CHART, chartCrosshair, chartTooltip, fade } from '../utils/chart-theme'
 
 const props = withDefaults(defineProps<{
   series: { id: string; name: string; data: [number, number][]; color?: string; dashed?: boolean }[]
@@ -10,7 +11,7 @@ const props = withDefaults(defineProps<{
 
 const element = ref<HTMLDivElement>()
 const hidden = ref<string[]>([])
-const palette = ['#b6e66a', '#9cb4dd', '#cfb1e9', '#ebc480', '#78dab0']
+const palette = CHART.series
 const lines = computed(() => props.series.map((series, index) => ({ ...series, color: series.color ?? palette[index % palette.length]! })))
 let chart: ECharts | undefined
 let observer: ResizeObserver | undefined
@@ -24,23 +25,20 @@ function toggle(id: string) {
 function render() {
   const visible = lines.value.filter(line => !hidden.value.includes(line.id))
   if (!chart || !visible.length) return
-  const axisLabel = { color: '#9ba8bd', fontSize: compactChart ? 10 : 12, hideOverlap: true }
+  const axisLabel = { color: CHART.axisLabel, fontSize: compactChart ? 10 : 12, fontFamily: CHART.mono, hideOverlap: true }
   chart.setOption({
     animation: false,
     color: visible.map(item => item.color),
-    textStyle: { fontFamily: 'Inter, Segoe UI, sans-serif' },
+    textStyle: { fontFamily: CHART.font },
     grid: { left: 4, right: compactChart ? 58 : 72, top: 18, bottom: 30 },
     tooltip: {
       trigger: 'axis',
-      renderMode: 'richText',
-      confine: true,
-      backgroundColor: '#1d232d',
-      borderColor: '#424e60',
-      textStyle: { color: '#f0f2f6', fontSize: compactChart ? 11 : 13 },
+      ...chartTooltip(compactChart),
+      axisPointer: { type: 'line', ...chartCrosshair },
     },
     xAxis: {
       type: 'time',
-      axisLine: { lineStyle: { color: '#313a49' } },
+      axisLine: { lineStyle: { color: CHART.axisLine } },
       axisTick: { show: false },
       splitLine: { show: false },
       axisLabel: { ...axisLabel, formatter: (value: number) => dateTime(value, true) },
@@ -50,7 +48,7 @@ function render() {
       scale: true,
       position: 'right',
       axisLabel: { ...axisLabel, formatter: (value: number) => `${money(value)}${props.percentage ? '%' : ''}` },
-      splitLine: { lineStyle: { color: '#2b3341', type: 'dashed' } },
+      splitLine: { lineStyle: { color: CHART.split } },
     },
     series: visible.map(item => ({
       name: item.name,
@@ -59,6 +57,8 @@ function render() {
       showSymbol: false,
       lineStyle: { width: 1.8, color: item.color, type: item.dashed ? 'dashed' : 'solid' },
       itemStyle: { color: item.color },
+      // Área suave sob a curva: dá volume sem competir com as outras linhas.
+      areaStyle: item.dashed ? undefined : { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: fade(item.color, visible.length > 1 ? 0.08 : 0.16) }, { offset: 1, color: fade(item.color, 0) }] } },
       tooltip: { valueFormatter: value => `${money(Number(value))}${props.percentage ? '%' : ''}` },
     })),
   } as EChartsOption, { notMerge: true })
@@ -104,8 +104,9 @@ onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose() })
 
 <style scoped>
 .chart-line-controls { display: flex; flex-wrap: wrap; gap: .25rem; }
-.chart-line-controls button { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.75rem; padding: .35rem .55rem; border-radius: .375rem; color: var(--faint); font-size: .8125rem; text-align: start; }
-.chart-line-controls button:hover { background: var(--panel-raised); }
+.chart-line-controls button { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.75rem; padding: .35rem .65rem; border: 1px solid transparent; border-radius: 999px; color: var(--faint); font-size: .8125rem; text-align: start; transition: background-color .16s, color .16s, border-color .16s; }
+.chart-line-controls button:hover { background: var(--hover); }
+.chart-line-controls button[aria-pressed=true] { border-color: var(--line); background: rgb(255 255 255 / .025); }
 .chart-line-controls button[aria-pressed=true] { color: var(--text); }
 .chart-line-controls button[aria-pressed=false] { text-decoration: line-through; }
 .chart-line-controls span { width: 1rem; flex: none; border-top: 2px solid currentColor; }

@@ -112,7 +112,7 @@ async function openMarket(symbol: string) {
           </li>
         </ul>
         <div v-else class="empty-state">
-          <UIcon name="i-lucide-radio" class="empty-icon" aria-hidden="true" />
+          <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-radio" /></span>
           <h3>Nenhum sinal registrado</h3>
           <p>Os sinais e seus motivos aparecem quando um experimento começa a avaliar as regras da estratégia.</p>
           <NuxtLink to="/estrategias" class="text-link">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>

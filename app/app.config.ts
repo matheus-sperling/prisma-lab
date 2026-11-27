@@ -1,8 +1,10 @@
 export default defineAppConfig({
   ui: {
-    colors: { primary: 'lime', neutral: 'slate' },
+    colors: { primary: 'lime', neutral: 'zinc' },
     button: {
-      slots: { base: 'cursor-pointer font-semibold rounded-lg min-w-0 text-left' },
+      slots: {
+        base: 'cursor-pointer font-medium tracking-[-0.005em] rounded-[var(--radius-control)] min-w-0 text-left transition-[background-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:active:translate-y-0',
+      },
       variants: {
         size: {
           xs: { base: 'min-h-11 px-2.5 py-2 text-xs gap-1.5' },
@@ -11,15 +13,31 @@ export default defineAppConfig({
           lg: { base: 'min-h-12 px-5 py-3 text-base gap-2' },
         },
       },
+      compoundVariants: [
+        // O botão principal ganha um brilho interno sutil, como os painéis.
+        { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_1px_0_rgb(255_255_255/.35),0_6px_20px_-8px_rgb(182_230_106/.55)] hover:shadow-[inset_0_1px_0_rgb(255_255_255/.4),0_8px_26px_-8px_rgb(182_230_106/.7)]' },
+        { color: 'neutral', variant: 'outline', class: 'ring-[var(--control-line)] bg-white/[.02] hover:bg-white/[.05]' },
+      ],
       defaultVariants: { size: 'md' },
     },
     modal: {
       slots: {
-        content: 'sm:max-w-md rounded-[var(--radius)] bg-[var(--panel)] ring-[var(--control-line)] motion-reduce:animate-none!',
+        content: 'sm:max-w-md rounded-[var(--radius)] bg-[var(--panel)] ring-[var(--line)] shadow-[var(--shadow-pop)] motion-reduce:animate-none!',
         header: 'min-h-0 items-start px-5 py-5 sm:px-6',
         description: 'mt-2 text-sm leading-relaxed',
         footer: 'flex-wrap justify-end px-5 py-4 sm:px-6',
-        overlay: 'bg-black/70 motion-reduce:animate-none!',
+        overlay: 'bg-black/75 backdrop-blur-[2px] motion-reduce:animate-none!',
+      },
+    },
+    slideover: {
+      slots: {
+        content: 'bg-[var(--sidebar)] ring-[var(--line)] shadow-[var(--shadow-pop)]',
+        overlay: 'bg-black/75 backdrop-blur-[2px]',
+      },
+    },
+    toast: {
+      slots: {
+        root: 'rounded-[var(--radius)] bg-[var(--panel-raised)] ring-[var(--line)] shadow-[var(--shadow-pop)]',
       },
     },
   },

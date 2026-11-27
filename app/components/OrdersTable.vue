@@ -19,7 +19,7 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
     {{ error ? 'Histórico de ordens indisponível.' : 'Carregando histórico de ordens…' }}
   </div>
   <div v-else-if="!rows.length" class="empty-state">
-    <UIcon name="i-lucide-arrow-left-right" class="empty-icon" aria-hidden="true" />
+    <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-arrow-left-right" /></span>
     <h3>{{ experimentId || symbol ? 'Nenhuma ordem neste filtro' : 'Ainda não há ordens demo' }}</h3>
     <p>{{ experimentId || symbol ? 'As ordens correspondentes aparecerão aqui assim que forem registradas.' : 'As ordens e execuções aparecerão aqui quando os experimentos enviarem operações à Binance Demo.' }}</p>
   </div>

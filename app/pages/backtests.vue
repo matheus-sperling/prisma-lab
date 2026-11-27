@@ -174,7 +174,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
       </div>
       <div v-if="!state" class="loading-line" role="status">{{ error ? 'Testes indisponíveis.' : 'Carregando testes…' }}</div>
       <div v-else-if="!jobs.length" class="empty-state">
-        <UIcon name="i-lucide-flask-conical" class="empty-icon" aria-hidden="true" />
+        <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
         <h3>Nenhum teste histórico</h3>
         <p>{{ isAdmin ? 'Escolha uma estratégia e um período para executar o primeiro teste.' : 'Os resultados aparecerão aqui quando o laboratório registrar seus primeiros testes.' }}</p>
       </div>
