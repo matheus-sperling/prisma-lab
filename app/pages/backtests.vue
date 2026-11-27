@@ -28,6 +28,7 @@ const selectedJob = computed(() => jobs.value.find(job => job.id === selectedId.
 const result = computed(() => details.value[selectedId.value]?.result)
 const coverage = computed(() => result.value?.coverage.filter(row => row.warning) ?? [])
 const retrying = ref('')
+const rate = (value: number) => `${money(value)}%`
 
 watchEffect(() => {
   if (selectedVersion.value || !state.value?.strategies.length) return
@@ -250,10 +251,10 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
           </div>
         </div>
         <dl class="metrics-grid" data-tilt aria-label="Métricas do resultado">
-          <div class="metric-card"><dt class="metric-top">Retorno líquido</dt><dd class="metric-value" :class="{ positive: result.returnPct > 0, negative: result.returnPct < 0 }">{{ percent(result.returnPct) }}</dd><dd class="metric-foot">{{ money(result.netPnl) }} USDT</dd></div>
-          <div class="metric-card"><dt class="metric-top">Drawdown máximo</dt><dd class="metric-value">{{ money(result.maxDrawdownPct) }}%</dd><dd class="metric-foot">Maior queda a partir de um pico</dd></div>
-          <div class="metric-card"><dt class="metric-top">Taxa de acerto</dt><dd class="metric-value">{{ result.winRate === null ? '—' : money(result.winRate) + '%' }}</dd><dd class="metric-foot">{{ result.closedTrades }} operações encerradas</dd></div>
-          <div class="metric-card"><dt class="metric-top">Comprar e manter</dt><dd class="metric-value" :class="{ positive: result.benchmarkReturnPct > 0, negative: result.benchmarkReturnPct < 0 }">{{ percent(result.benchmarkReturnPct) }}</dd><dd class="metric-foot">Mesma carteira e capital inicial</dd></div>
+          <div class="metric-card"><dt class="metric-top">Retorno líquido</dt><dd class="metric-value" :class="{ positive: result.returnPct > 0, negative: result.returnPct < 0 }"><CountUp :key="selectedId" :value="result.returnPct" :format="percent" /></dd><dd class="metric-foot">{{ money(result.netPnl) }} USDT</dd></div>
+          <div class="metric-card"><dt class="metric-top">Drawdown máximo</dt><dd class="metric-value"><CountUp :key="selectedId" :value="result.maxDrawdownPct" :format="rate" /></dd><dd class="metric-foot">Maior queda a partir de um pico</dd></div>
+          <div class="metric-card"><dt class="metric-top">Taxa de acerto</dt><dd class="metric-value"><template v-if="result.winRate === null">—</template><CountUp v-else :key="selectedId" :value="result.winRate" :format="rate" /></dd><dd class="metric-foot">{{ result.closedTrades }} operações encerradas</dd></div>
+          <div class="metric-card"><dt class="metric-top">Comprar e manter</dt><dd class="metric-value" :class="{ positive: result.benchmarkReturnPct > 0, negative: result.benchmarkReturnPct < 0 }"><CountUp :key="selectedId" :value="result.benchmarkReturnPct" :format="percent" /></dd><dd class="metric-foot">Mesma carteira e capital inicial</dd></div>
         </dl>
         <section class="panel">
           <div class="panel-header"><div><h2>Retorno acumulado</h2><p>Variação percentual sobre o capital inicial de cada teste.</p></div></div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, brushStrength, cursorGlow, trailSize, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the app background calmer than the access screens', () => {
@@ -46,11 +46,10 @@ describe('candle fabric model', () => {
     }
   })
 
-  it('presses harder with speed and relaxes when the cursor stops', () => {
-    const pressed = pressStrength(0, 2000, 0.1)
-    expect(pressed).toBeGreaterThan(0.5)
-    expect(pressed).toBeLessThanOrEqual(1)
-    expect(pressStrength(pressed, 0, 0.1)).toBeLessThan(pressed)
+  it('brushes the velvet harder the faster the mouse moves', () => {
+    expect(brushStrength(2000)).toBe(1)
+    expect(brushStrength(700)).toBeCloseTo(0.5)
+    expect(brushStrength(-5)).toBe(0)
   })
 
   it('places a centred card at the shader origin, sized by the viewport height', () => {
@@ -72,5 +71,26 @@ describe('spotlight', () => {
   it('only follows the mouse on the access screen', () => {
     expect(hasSpotlight('access')).toBe(true)
     expect(hasSpotlight('app')).toBe(false)
+  })
+
+  it('shows the chart crosshair while the mouse is in the window', () => {
+    let glow = 0
+    for (let i = 0; i < 60; i++) glow = cursorGlow(glow, true, 1 / 60)
+    expect(glow).toBeGreaterThan(0.95)
+    expect(glow).toBeLessThanOrEqual(1)
+    const shown = glow
+    glow = cursorGlow(glow, false, 1 / 60)
+    expect(glow).toBeLessThan(shown)
+    for (let i = 0; i < 300; i++) glow = cursorGlow(glow, false, 1 / 60)
+    expect(glow).toBeGreaterThanOrEqual(0)
+    expect(glow).toBeLessThan(0.01)
+  })
+
+  it('keeps the velvet trail canvas small and in proportion', () => {
+    expect(trailSize(1600, 900)).toEqual({ width: 200, height: 113 })
+    const big = trailSize(3840, 2160)
+    expect(Math.max(big.width, big.height)).toBe(256)
+    expect(big.width / big.height).toBeCloseTo(3840 / 2160, 1)
+    expect(trailSize(0, 0)).toEqual({ width: 1, height: 1 })
   })
 })

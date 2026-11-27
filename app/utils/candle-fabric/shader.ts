@@ -1,5 +1,5 @@
 // Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
-// reflexo estreito que segue o mouse), com gráficos de candles impressos no lugar do halftone, das
+// reflexo estreito, rastro de veludo e mira de gráfico no mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
 // Cores de filme fino vistas no tecido, em ordem ao longo do ciclo (de holo-spectrum.js).
@@ -49,7 +49,8 @@ uniform float uTime;
 uniform vec2 uLight;
 uniform float uIntensity;
 uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difusa e uniforme
-uniform vec3 uPress;          // centro.xy, força
+uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
+uniform sampler2D uTrail;     // rastro do mouse: rg = direção do pincel, a = força
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
 out vec4 outColor;
@@ -100,14 +101,6 @@ void main() {
   float h = folds(d, t);
   vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h, folds(d + vec2(0., .004), t) - h) / .004;
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
-
-  // O cursor em movimento afunda uma covinha rasa nas dobras.
-  if (uPress.z > .001) {
-    vec2 v = p - uPress.xy;
-    float sg = .08, e = exp(-dot(v, v) / (sg * sg)) * uPress.z;
-    h -= e * .5;
-    gp += 2. * .19 * e * v / (sg * sg);
-  }
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
   // quando o mouse entra nele, uma onda sai da borda e corre pelo tecido.
@@ -162,6 +155,17 @@ void main() {
   col += silver * (sheen * .2 + spec * .3) * falloff * I * (.75 + .5 * weave);
   col += irid * .006 * smoothstep(.2, .9, film) * I;
 
+  // Rastro de veludo: por onde o mouse passou, os fios deitaram. A trama fica mais marcada e
+  // brilha conforme o pincel aponta para a luz; some sozinho em alguns segundos.
+  vec4 trail = texture(uTrail, frag / uResolution);
+  float nap = smoothstep(.04, .5, trail.a);
+  if (nap > 0.) {
+    vec2 brush = trail.rg * 2. - 1.;
+    float facing = .5 + .5 * dot(normalize(brush + 1e-4), normalize(L.xy + 1e-4));
+    col *= 1. + nap * (.3 * weave - .06);
+    col += silver * nap * (.016 + .08 * lit) * facing * (.6 + .8 * weave) * I;
+  }
+
   // Teto do tecido: o fundo nunca disputa com o texto.
   // Sombra do cartão no pano, deslocada para longe da luz; mais larga quando ele sobe.
   vec2 away = normalize(uCard.xy - lp + 1e-5);
@@ -215,6 +219,28 @@ void main() {
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
+  // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
+  // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
+  float aim = uCursor.z * (1. - hover) * I;
+  if (aim > .001) {
+    vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t);
+    vec2 gc = vec2(dot(cq, AXIS), dot(cq, NORMAL));
+    vec2 gw = fwidth(g) + 1e-5;
+    float reach = exp(-length(p - uCursor.xy) / .45);
+    float alongTime = (1. - smoothstep(.5 * px, .5 * px + gw.y, abs(g.y - gc.y))) * step(.5, fract(g.x / (6. * px)));
+    float alongPrice = (1. - smoothstep(.5 * px, .5 * px + gw.x, abs(g.x - gc.x))) * step(.5, fract(g.y / (6. * px)));
+    float ring = 1. - smoothstep(.6 * px, .6 * px + max(gw.x, gw.y), abs(length(g - gc) - 4. * px));
+    col += mix(vec3(.82), irid, .2) * (max(alongTime, alongPrice) * reach * .14 + ring * .3) * aim;
+
+    float bandC = floor(gc.y * bands);
+    float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
+    float xC = gc.x * (uCssHeight / 26.) + t * (.55 + .5 * hash(vec2(bandC, 11.))) + seedC * 13.;
+    float pick = (1. - step(.5, abs(band - bandC))) * (1. - step(.5, abs(i - floor(xC)))) * present * aim;
+    float outer = (1. - smoothstep(.27 + 2. * ax, .27 + 3. * ax, hx)) * (1. - smoothstep(2. * ay, 3. * ay, abs(py - mid) - bodyHalf));
+    float outline = max(outer - body, 0.);
+    col += tone * candle * pick * (.18 + .3 * lit) + mix(vec3(.9), tone, .5) * outline * pick * .35;
+  }
+
   float vig = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   col *= .62 + .38 * vig;
 
@@ -225,4 +251,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uPress', 'uCard', 'uCardState'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uCursor', 'uTrail', 'uCard', 'uCardState'] as const

@@ -373,14 +373,13 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .page-stack { display: grid; gap: var(--section-gap); min-width: 0; }
 .page-stack > *, .chart-layout > *, .lower-grid > * { min-width: 0; }
 
-/* Transição entre páginas: entrada curta, sem atrasar a navegação. */
-.page-enter-active, .page-leave-active { transition: opacity .18s ease, transform .18s ease; }
-.page-enter-from { opacity: 0; transform: translateY(6px); }
-.page-leave-to { opacity: 0; }
-@media (prefers-reduced-motion: reduce) {
-  .page-enter-active, .page-leave-active { transition: none; }
-  .page-enter-from { transform: none; }
+/* Entrada das telas: a coreografia é do GSAP (composables/useChoreography.ts). Até ela assumir,
+   o HTML do servidor fica escondido para não piscar; se o JS não vier, tudo aparece sozinho. */
+[data-choreo='pending'] :is(.sidebar-inner, .topbar, .page-content, .app-footer, .access-veil, .access-card, .access-footer) {
+  opacity: 0;
+  animation: choreo-failsafe .3s ease 1.6s forwards;
 }
+@keyframes choreo-failsafe { to { opacity: 1; } }
 
 /* ───────────────────────── Painéis (vidro escuro + borda viva) ───────────────────────── */
 .panel, .metrics-grid, [data-surface] {

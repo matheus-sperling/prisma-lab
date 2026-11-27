@@ -1,0 +1,190 @@
+// Coreografia de entrada das telas com GSAP: shell no primeiro acesso, cada página ao navegar
+// (título palavra a palavra, blocos e conteúdo em cascata, o que está abaixo da dobra entra ao
+// rolar) e as telas de acesso. Tudo termina limpando os estilos inline, devolvendo o controle ao
+// CSS (inclinação, borda viva, hover). Cliques nunca ficam bloqueados. Com "reduzir movimento"
+// nada anima.
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { SplitText } from 'gsap/SplitText'
+import { EASE_BLOCK, EASE_TEXT, INNER_TARGETS, MAX_ROWS, splitFold, staggerFor } from '../utils/choreography'
+
+/** Só as propriedades que a coreografia escreve: as variáveis da borda viva (--sx…) ficam. */
+const CLEAR = 'opacity,visibility,transform,translate,rotate,scale,filter'
+const CONTAINERS = '.page-stack, .detail-layout, .settings-content, .chart-layout, .lower-grid, .live-market-page'
+
+let registered = false
+let page: gsap.Context | undefined
+let resize: ResizeObserver | undefined
+
+function setup(): boolean {
+  if (import.meta.server) return false
+  if (!registered) {
+    gsap.registerPlugin(ScrollTrigger, SplitText)
+    registered = true
+  }
+  return !prefersReducedMotion()
+}
+
+export function prefersReducedMotion(): boolean {
+  return import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** Libera a guarda do HTML do servidor ([data-choreo=pending]), que esconde a tela até aqui. */
+export function releaseChoreography() {
+  if (import.meta.client) delete document.documentElement.dataset.choreo
+}
+
+/** Blocos de uma página: filhos dos contêineres de layout, abrindo os contêineres aninhados. */
+function collectBlocks(parent: Element): HTMLElement[] {
+  const blocks: HTMLElement[] = []
+  for (const child of Array.from(parent.children) as HTMLElement[]) {
+    if (child.matches('.page-heading, script, style')) continue
+    if (child.matches(CONTAINERS)) blocks.push(...collectBlocks(child))
+    else blocks.push(child)
+  }
+  return blocks
+}
+
+function innerTargets(blocks: HTMLElement[]): HTMLElement[] {
+  return blocks.flatMap(block => [
+    ...Array.from(block.querySelectorAll<HTMLElement>(INNER_TARGETS.join(','))),
+    ...Array.from(block.querySelectorAll<HTMLElement>('tbody tr')).slice(0, MAX_ROWS),
+  ])
+}
+
+/** Painéis com inclinação ([data-tilt]) só ganham opacidade: o transform é do CSS. */
+function moving(blocks: HTMLElement[]) { return blocks.filter(block => !block.hasAttribute('data-tilt')) }
+function still(blocks: HTMLElement[]) { return blocks.filter(block => block.hasAttribute('data-tilt')) }
+
+function addBlocks(tl: gsap.core.Timeline, blocks: HTMLElement[], at: number) {
+  if (!blocks.length) return
+  const each = staggerFor(blocks.length)
+  const order = new Map(blocks.map((block, index) => [block, index * each]))
+  const slide = moving(blocks)
+  const fade = still(blocks)
+  for (const block of slide) tl.from(block, { autoAlpha: 0, y: 18, duration: .55, clearProps: CLEAR }, at + order.get(block)!)
+  for (const block of fade) tl.from(block, { autoAlpha: 0, duration: .5, clearProps: CLEAR }, at + order.get(block)!)
+  const inner = innerTargets(blocks)
+  if (inner.length) {
+    tl.from(inner, { autoAlpha: 0, y: 8, duration: .42, stagger: staggerFor(inner.length, .035, .3), clearProps: CLEAR }, at + .12)
+  }
+}
+
+/** Título que sobe palavra por palavra por trás de uma máscara. */
+function splitTitle(tl: gsap.core.Timeline, title: Element, at: number, chars = false) {
+  const split = SplitText.create(title, { type: chars ? 'words,chars' : 'words', mask: 'words' })
+  const pieces = chars ? split.chars : split.words
+  tl.from(pieces, {
+    yPercent: 115,
+    duration: chars ? .7 : .62,
+    ease: EASE_TEXT,
+    stagger: chars ? staggerFor(pieces.length, .018, .45) : staggerFor(pieces.length, .045, .25),
+    // O Vue volta a ser dono do texto (o título pode mudar depois).
+    onComplete: () => split.revert(),
+  }, at)
+}
+
+/** Entrada da página atual dentro de `root` (o <main> do layout). */
+export function enterPage(root: HTMLElement | null) {
+  page?.revert()
+  page = undefined
+  resize?.disconnect()
+  if (!root) return
+  // Restos da saída da página anterior (ex.: o aviso de erro do layout, que continua na tela).
+  const children = Array.from(root.children)
+  gsap.killTweensOf(children)
+  gsap.set(children, { clearProps: CLEAR })
+  if (!setup()) return
+
+  page = gsap.context(() => {
+    const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK } })
+    const heading = root.querySelector('.page-heading')
+    const eyebrow = heading?.querySelector('.page-eyebrow')
+    const title = heading?.querySelector('h1')
+    if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45, clearProps: CLEAR }, 0)
+    if (title) splitTitle(tl, title, .04)
+    const support = heading ? [
+      ...Array.from(heading.querySelectorAll(':scope > div > p:not(.page-eyebrow)')),
+      ...Array.from(heading.querySelectorAll('.page-actions > *')),
+    ] : []
+    if (support.length) tl.from(support, { autoAlpha: 0, y: 8, duration: .45, stagger: .05, clearProps: CLEAR }, .16)
+
+    const { visible, below } = splitFold(collectBlocks(root), block => block.getBoundingClientRect(), window.innerHeight)
+    addBlocks(tl, visible, .2)
+    revealOnScroll(root, below)
+  }, root)
+}
+
+/** Blocos abaixo da dobra: escondidos agora, entram quando chegam na tela. */
+function revealOnScroll(root: HTMLElement, blocks: HTMLElement[]) {
+  if (!blocks.length) return
+  gsap.set(moving(blocks), { autoAlpha: 0, y: 24 })
+  gsap.set(still(blocks), { autoAlpha: 0 })
+  const reveal = (batch: Element[]) => {
+    const elements = batch as HTMLElement[]
+    gsap.to(elements, { autoAlpha: 1, y: 0, duration: .6, ease: EASE_BLOCK, stagger: .08, overwrite: true, clearProps: CLEAR })
+    const inner = innerTargets(elements)
+    if (inner.length) gsap.from(inner, { autoAlpha: 0, y: 8, duration: .42, delay: .12, ease: EASE_BLOCK, stagger: staggerFor(inner.length, .035, .3), clearProps: CLEAR })
+  }
+  // onLeave/onEnterBack também revelam: um salto de rolagem (âncora) nunca deixa nada escondido.
+  ScrollTrigger.batch(blocks, { start: 'top 92%', once: true, onEnter: reveal, onLeave: reveal, onEnterBack: reveal })
+  // Dados que chegam depois mudam a altura da página: recalcula as posições.
+  let frame = 0
+  resize = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => ScrollTrigger.refresh())
+  })
+  resize.observe(root)
+}
+
+/** Saída curta da página atual enquanto a próxima carrega. */
+export function leavePage(root: HTMLElement | null) {
+  if (!root || !setup()) return
+  page?.revert()
+  page = undefined
+  resize?.disconnect()
+  gsap.to(root.querySelectorAll(':scope > :not(.notice)'), { autoAlpha: 0, y: -4, duration: .15, ease: 'power1.in', overwrite: true })
+}
+
+/** Primeiro acesso ao app: barra lateral, topo e rodapé, com a página entrando logo atrás. */
+export function enterShell(shell: HTMLElement | null) {
+  if (!shell || !setup()) return
+  gsap.context(() => {
+    const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK, clearProps: CLEAR } })
+    const nav = shell.querySelectorAll('.sidebar .sidebar-inner > .brand, .sidebar .nav-group-title, .sidebar .nav-link, .sidebar .user-row')
+    if (nav.length) tl.from(nav, { autoAlpha: 0, x: -12, duration: .5, stagger: staggerFor(nav.length, .035, .4) }, 0)
+    const top = shell.querySelectorAll('.topbar > *')
+    if (top.length) tl.from(top, { autoAlpha: 0, y: -8, duration: .45, stagger: .06 }, .05)
+    const footer = shell.querySelector('.app-footer')
+    if (footer) tl.from(footer, { autoAlpha: 0, duration: .6 }, .5)
+  }, shell)
+}
+
+/** Login, convite e erro: cartão, borda holográfica acendendo, título letra a letra e rodapé. */
+export function enterAccess(screen: HTMLElement | null): (() => void) | undefined {
+  if (!screen || !setup()) {
+    releaseChoreography()
+    return
+  }
+  const ctx = gsap.context(() => {
+    const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK, clearProps: CLEAR } })
+    const card = screen.querySelector('.access-card')
+    const veil = screen.querySelector('.access-veil')
+    if (veil) tl.from(veil, { autoAlpha: 0, duration: 1 }, 0)
+    if (card) tl.from(card, { autoAlpha: 0, y: 26, scale: .97, filter: 'blur(8px)', duration: .85, ease: EASE_TEXT }, .05)
+    const rim = screen.querySelector('.access-rim')
+    if (rim) tl.from(rim, { autoAlpha: 0, duration: .9, ease: 'power2.inOut' }, .45)
+    const brand = screen.querySelector('.access-card > .brand')
+    if (brand) tl.from(brand, { autoAlpha: 0, y: 8, duration: .5 }, .25)
+    const eyebrow = screen.querySelector('.access-eyebrow')
+    if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45 }, .32)
+    const title = screen.querySelector('.access-card h1')
+    if (title) splitTitle(tl, title, .36, true)
+    const rest = screen.querySelectorAll('.access-description, .access-actions > *')
+    if (rest.length) tl.from(rest, { autoAlpha: 0, y: 10, duration: .5, stagger: .07 }, .55)
+    const footer = screen.querySelectorAll('.access-footer > *')
+    if (footer.length) tl.from(footer, { autoAlpha: 0, y: 6, duration: .45, stagger: .04 }, .75)
+  }, screen)
+  releaseChoreography()
+  return () => ctx.revert()
+}

@@ -1,9 +1,9 @@
 // Tecido holográfico com gráficos de candles atrás do app, em WebGL2 puro (sem three.js).
-// O mouse move a luz e afunda o tecido; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
+// O mouse move a luz, deixa um rastro de veludo na trama e acende uma mira de gráfico; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
+import { QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, brushStrength, cursorGlow, stepToward, trailSize, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
@@ -14,6 +14,8 @@ const HOVER_TAU = 0.22
 const TILT_TAU = 0.18
 const PRESENCE_TAU = 0.5
 const RIPPLE_SECONDS = 4
+const TRAIL_TAU = 1.6
+const BRUSH_PX = 36
 
 type Uniform = typeof UNIFORMS[number]
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions?]
@@ -42,7 +44,14 @@ export class CandleFabric {
   private light: Point = orbitLight(7)
   private pointer: { x: number; y: number; stamp: number } | null = null
   private speed = 0
-  private press = { x: 0, y: 0, strength: 0 }
+  private cursor: Point = { x: 0, y: 0 }
+  private glow = 0
+  // Rastro de veludo: um canvas 2D pequeno que vira textura do shader.
+  private trail = document.createElement('canvas')
+  private trailContext = this.trail.getContext('2d')
+  private trailTexture: WebGLTexture | null = null
+  private trailEnergy = 0
+  private trailDirty = true
   private focus: HTMLElement | null = null
   private card = { x: 0, y: 0, halfWidth: 0, halfHeight: 0 }
   private presence = 0
@@ -107,6 +116,14 @@ export class CandleFabric {
     const position = gl.getAttribLocation(program, 'aPos')
     gl.enableVertexAttribArray(position)
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
+    this.trailTexture = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, this.trailTexture)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    this.trailDirty = true
     this.uniforms = Object.fromEntries(UNIFORMS.map(name => [name, gl.getUniformLocation(program, name)])) as Record<Uniform, WebGLUniformLocation | null>
     gl.bindVertexArray(null)
   }
@@ -119,8 +136,49 @@ export class CandleFabric {
     if (previous) {
       const seconds = Math.max(now - previous.stamp, 4) / 1000
       this.speed += (Math.hypot(e.clientX - previous.x, e.clientY - previous.y) / seconds - this.speed) * 0.35
+      this.brush(previous, e.clientX, e.clientY)
     }
     this.pointer = { x: e.clientX, y: e.clientY, stamp: now }
+  }
+
+  // Uma pincelada do ponto anterior ao atual; a cor guarda a direção do movimento (y para cima).
+  private brush(from: { x: number; y: number }, x: number, y: number) {
+    const ctx = this.trailContext
+    const dx = x - from.x, dy = y - from.y, length = Math.hypot(dx, dy)
+    if (!ctx || this.reduced || !(length > 0.5)) return
+    const strength = brushStrength(this.speed)
+    if (strength < 0.02) return
+    const k = this.trail.width / innerWidth
+    const r = Math.round(255 * (0.5 + 0.5 * dx / length))
+    const g = Math.round(255 * (0.5 - 0.5 * dy / length))
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.lineCap = 'round'
+    ctx.lineWidth = BRUSH_PX * k
+    ctx.strokeStyle = `rgba(${r}, ${g}, 0, ${strength.toFixed(3)})`
+    ctx.beginPath()
+    ctx.moveTo(from.x * k, from.y * k)
+    ctx.lineTo(x * k, y * k)
+    ctx.stroke()
+    this.trailEnergy = Math.max(this.trailEnergy, strength)
+    this.trailDirty = true
+  }
+
+  // O rastro esmaece sozinho; o resto de 8 bits que sobraria é apagado de vez.
+  private fadeTrail(dt: number) {
+    const ctx = this.trailContext
+    if (!ctx || !(this.trailEnergy > 0) || !(dt > 0)) return
+    const fade = 1 - Math.exp(-dt / TRAIL_TAU)
+    this.trailEnergy *= 1 - fade
+    if (this.trailEnergy < 0.01) {
+      ctx.clearRect(0, 0, this.trail.width, this.trail.height)
+      this.trailEnergy = 0
+    }
+    else {
+      ctx.globalCompositeOperation = 'destination-out'
+      ctx.fillStyle = `rgba(0, 0, 0, ${fade.toFixed(4)})`
+      ctx.fillRect(0, 0, this.trail.width, this.trail.height)
+    }
+    this.trailDirty = true
   }
 
   // Primeiro filho do contêiner, abaixo de todas as outras camadas.
@@ -214,6 +272,13 @@ export class CandleFabric {
       this.canvas.height = size.height
     }
     this.cssHeight = height
+    const trail = trailSize(width, height)
+    if (this.trail.width !== trail.width || this.trail.height !== trail.height) {
+      this.trail.width = trail.width
+      this.trail.height = trail.height
+      this.trailEnergy = 0
+      this.trailDirty = true
+    }
     this.syncCard(0)
     this.canvas.dataset.quality = String(this.level)
     this.canvas.dataset.state = this.state
@@ -246,14 +311,9 @@ export class CandleFabric {
     this.light = { x: stepToward(this.light.x, aim.x, dt, LIGHT_TAU), y: stepToward(this.light.y, aim.y, dt, LIGHT_TAU) }
     this.intensity = stepToward(this.intensity, this.target, dt, INTENSITY_TAU)
     this.speed *= Math.exp(-dt * 6)
-    this.press.strength = pressStrength(this.press.strength, this.pointer ? this.speed : 0, dt)
-    if (this.pointer) {
-      const at = toFabricSpace(this.pointer.x, this.pointer.y, innerWidth, innerHeight)
-      const follow = 1 - Math.exp(-dt / 0.06)
-      if (this.press.strength < 0.01) Object.assign(this.press, at)
-      this.press.x += (at.x - this.press.x) * follow
-      this.press.y += (at.y - this.press.y) * follow
-    }
+    this.glow = cursorGlow(this.glow, !!this.pointer, dt)
+    if (this.pointer) this.cursor = toFabricSpace(this.pointer.x, this.pointer.y, innerWidth, innerHeight)
+    this.fadeTrail(dt)
     this.syncCard(dt)
     const interval = QUALITY[this.level]!.interval
     if (!interval || now - this.lastDraw >= interval - 2) { this.lastDraw = now; this.draw() }
@@ -283,7 +343,18 @@ export class CandleFabric {
     gl.uniform1f(u.uCssHeight, this.cssHeight || innerHeight)
     gl.uniform1f(u.uTime, this.time)
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
-    gl.uniform3f(u.uPress, this.press.x, this.press.y, this.press.strength)
+    gl.uniform3f(u.uCursor, this.cursor.x, this.cursor.y, this.reduced ? 0 : this.glow)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.trailTexture)
+    if (this.trailDirty) {
+      this.trailDirty = false
+      // O canvas 2D tem y para baixo; a textura do shader, para cima.
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.trail)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    }
+    gl.uniform1i(u.uTrail, 0)
     gl.uniform1f(u.uIntensity, this.intensity)
     gl.uniform1f(u.uSpot, this.spot ? 1 : 0)
     const age = this.time - this.rippleStart

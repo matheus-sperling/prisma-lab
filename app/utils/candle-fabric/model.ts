@@ -71,10 +71,20 @@ export function toFabricSpace(x: number, y: number, width: number, height: numbe
   return { x: (x - width / 2) / height, y: (height / 2 - y) / height }
 }
 
-// Quanto o cursor afunda o tecido: sobe rápido com a velocidade e relaxa quando ele para.
-export function pressStrength(previous: number, speed: number, dt: number): number {
-  const target = Math.min(1, Math.max(0, speed / 1400))
-  return stepToward(previous, target, dt, target > previous ? 0.08 : 0.5)
+// Força de uma pincelada no rastro de veludo: cresce com a velocidade do mouse.
+export function brushStrength(speed: number): number {
+  return Math.min(1, Math.max(0, speed / 1400))
+}
+
+// Presença da mira de gráfico: surge rápido com o mouse na janela e some devagar quando ele sai.
+export function cursorGlow(previous: number, present: boolean, dt: number): number {
+  return stepToward(previous, present ? 1 : 0, dt, present ? 0.25 : 0.6)
+}
+
+// Tamanho do canvas do rastro: um oitavo da tela, sem passar de `max` no lado maior.
+export function trailSize(width: number, height: number, max = 256) {
+  const k = Math.min(1 / 8, max / Math.max(width, height, 1))
+  return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) }
 }
 
 export interface Box { left: number; top: number; width: number; height: number }

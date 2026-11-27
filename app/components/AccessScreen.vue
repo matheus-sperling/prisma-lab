@@ -1,10 +1,14 @@
 <script setup lang="ts">
 defineProps<{ title: string; description?: string }>()
 const card = ref<HTMLElement | null>(null)
+const screen = ref<HTMLElement | null>(null)
+let undo: (() => void) | undefined
+onMounted(() => { undo = enterAccess(screen.value) })
+onBeforeUnmount(() => undo?.())
 </script>
 
 <template>
-  <div class="access-screen">
+  <div ref="screen" class="access-screen">
     <CandleFabricBackground mood="access" :focus="card" />
     <div class="access-veil" aria-hidden="true" />
     <main ref="card" class="access-card">
@@ -73,7 +77,6 @@ const card = ref<HTMLElement | null>(null)
     rotateX(calc(var(--fabric-tilt-y, 0) * -2.2deg))
     rotateY(calc(var(--fabric-tilt-x, 0) * 2.2deg))
     translateY(calc(var(--hover) * -4px));
-  animation: access-enter .7s cubic-bezier(.2, .7, .2, 1) backwards;
 }
 /* Borda holográfica: o mesmo filme fino do tecido, só no anel de 1px da borda, acesa perto da luz e
    com um ponto quente branco onde ela bate. Fica abaixo do conteúdo: nunca cobre o texto. */
@@ -164,17 +167,12 @@ const card = ref<HTMLElement | null>(null)
   letter-spacing: .02em;
 }
 
-@keyframes access-enter {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: none; }
-}
-
 @media (max-width: 30rem) {
   .access-card { padding: 1.75rem 1.5rem; gap: 1.5rem; }
   .access-card h1 { font-size: 1.75rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .access-card { animation: none; transform: none; }
+  .access-card { transform: none; }
 }
 </style>

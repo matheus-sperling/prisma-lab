@@ -9,12 +9,14 @@ export default defineNuxtConfig({
   icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue'] } } },
   devtools: { enabled: false },
   app: {
-    pageTransition: { name: 'page', mode: 'out-in' },
     head: {
       title: 'Prisma Lab · Estratégias cripto',
       htmlAttrs: { lang: 'pt-BR' },
       meta: [{ name: 'description', content: 'Laboratório de indicadores e operações Binance Spot Demo para pesquisa acadêmica.' }],
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+      // Esconde a tela até a coreografia de entrada assumir (sem piscar o HTML do servidor).
+      // Sem JS ou com "reduzir movimento" nada fica escondido; o CSS revela tudo se o JS falhar.
+      script: [{ innerHTML: "if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.dataset.choreo='pending'", tagPosition: 'head' }],
     },
   },
   colorMode: { preference: 'dark', fallback: 'dark' },

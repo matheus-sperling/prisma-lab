@@ -14,6 +14,7 @@ const completed = computed(() => state.value?.backtests.filter(job => job.status
 const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
 const watchlist = computed(() => PORTFOLIO.slice(0, 6).map(coin => ({ ...coin, quote: market.quotes.value[coin.symbol] })))
 const topVolume = computed(() => Math.max(1, ...watchlist.value.map(coin => coin.quote?.quoteVolume ?? 0)))
+const signedMoney = (value: number) => `${value > 0 ? '+' : ''}${money(value)}`
 async function openMarket(symbol: string) {
   market.select(symbol)
   await navigateTo('/mercado')
@@ -28,13 +29,13 @@ async function openMarket(symbol: string) {
     <dl class="metrics-grid" data-tilt aria-label="Resumo do laboratório">
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
-        <dd class="metric-value">{{ state ? money(equity) : '—' }}<small>USDT</small></dd>
+        <dd class="metric-value"><CountUp v-if="state" :value="equity" :format="money" /><template v-else>—</template><small>USDT</small></dd>
         <dd class="metric-foot">{{ state ? `${active.length} ${active.length === 1 ? 'experimento aberto' : 'experimentos abertos'}` : 'Capital dos experimentos demo' }}</dd>
       </div>
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-trending-up" aria-hidden="true" /> Resultado demo</dt>
         <dd class="metric-value" :class="{ positive: state && pnl > 0, negative: state && pnl < 0 }">
-          {{ state ? `${pnl > 0 ? '+' : ''}${money(pnl)}` : '—' }}<small>USDT</small>
+          <CountUp v-if="state" :value="pnl" :format="signedMoney" /><template v-else>—</template><small>USDT</small>
         </dd>
         <dd class="metric-foot">
           <template v-if="budget">
@@ -45,12 +46,12 @@ async function openMarket(symbol: string) {
       </div>
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
-        <dd class="metric-value">{{ state ? openPositions : '—' }}</dd>
+        <dd class="metric-value"><CountUp v-if="state" :value="openPositions" /><template v-else>—</template></dd>
         <dd class="metric-foot">Carteira de 40 pares Spot / USDT</dd>
       </div>
       <div class="metric-card">
         <dt class="metric-top"><UIcon name="i-lucide-flask-conical" aria-hidden="true" /> Testes concluídos</dt>
-        <dd class="metric-value">{{ state ? completed.length : '—' }}</dd>
+        <dd class="metric-value"><CountUp v-if="state" :value="completed.length" /><template v-else>—</template></dd>
         <dd class="metric-foot">{{ state?.backtests.some(job => job.status === 'running') ? 'Há um teste em processamento' : 'Testes históricos finalizados' }}</dd>
       </div>
     </dl>
