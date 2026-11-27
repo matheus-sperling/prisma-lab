@@ -111,7 +111,9 @@ export function enterPage(root: HTMLElement | null) {
 
     const { visible, below } = splitFold(collectBlocks(root), block => block.getBoundingClientRect(), window.innerHeight)
     addBlocks(tl, visible, .2)
-    revealOnScroll(root, below)
+    // Painéis longos de texto (metodologia): as seções que ficam fora da tela entram ao rolar.
+    const sections = splitFold(visible.flatMap(block => Array.from(block.querySelectorAll<HTMLElement>(':scope > section'))), section => section.getBoundingClientRect(), window.innerHeight)
+    revealOnScroll(root, [...below, ...sections.below])
   }, root)
 }
 
