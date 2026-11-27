@@ -70,15 +70,17 @@ function addBlocks(tl: gsap.core.Timeline, blocks: HTMLElement[], at: number) {
   }
 }
 
-/** Título que sobe palavra por palavra por trás de uma máscara. */
-function splitTitle(tl: gsap.core.Timeline, title: Element, at: number, chars = false) {
-  const split = SplitText.create(title, { type: chars ? 'words,chars' : 'words', mask: 'words' })
-  const pieces = chars ? split.chars : split.words
-  tl.from(pieces, {
+/**
+ * Título que sobe palavra por palavra por trás de uma máscara. Nunca letra por letra: cada letra
+ * vira um bloco solto, a fonte perde o kerning e o título "pula" de forma quando a animação acaba.
+ */
+function splitTitle(tl: gsap.core.Timeline, title: Element, at: number) {
+  const split = SplitText.create(title, { type: 'words', mask: 'words' })
+  tl.from(split.words, {
     yPercent: 115,
-    duration: chars ? .7 : .62,
+    duration: .62,
     ease: EASE_TEXT,
-    stagger: chars ? staggerFor(pieces.length, .018, .45) : staggerFor(pieces.length, .045, .25),
+    stagger: staggerFor(split.words.length, .045, .25),
     // O Vue volta a ser dono do texto (o título pode mudar depois).
     onComplete: () => split.revert(),
   }, at)
@@ -181,7 +183,7 @@ export function enterAccess(screen: HTMLElement | null): (() => void) | undefine
     const eyebrow = screen.querySelector('.access-eyebrow')
     if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45 }, .32)
     const title = screen.querySelector('.access-card h1')
-    if (title) splitTitle(tl, title, .36, true)
+    if (title) splitTitle(tl, title, .36)
     const rest = screen.querySelectorAll('.access-description, .access-actions > *')
     if (rest.length) tl.from(rest, { autoAlpha: 0, y: 10, duration: .5, stagger: .07 }, .55)
     const footer = screen.querySelectorAll('.access-footer > *')
