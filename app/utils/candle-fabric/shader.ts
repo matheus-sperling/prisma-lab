@@ -177,10 +177,8 @@ void main() {
   float speed = .55 + .5 * hash(vec2(band, 11.));
   float x = g.x * (uCssHeight / 26.) + t * speed + seed * 13.;
   float i = floor(x), fx = fract(x), hx = abs(fx - .5);
-  float present = step(.18, hash(vec2(band, 7.)));
-  // Trechos do gráfico surgem e somem ao longo do comprimento, e rolam junto com ele.
-  float gate = smoothstep(.2, .48, noise1(x * .035, seed + 2.)) * smoothstep(.04, .14, fy) * smoothstep(.96, .86, fy);
-  float patchMask = smoothstep(.22, .5, fbm(d * 1.4 + vec2(3.1, t * .01)));
+  // Todas as faixas têm gráfico, de ponta a ponta; só a borda de cada faixa esmaece.
+  float gate = smoothstep(.04, .14, fy) * smoothstep(.96, .86, fy);
 
   float open = price(i - 1., seed), close = price(i, seed);
   float top = max(open, close), bottom = min(open, close);
@@ -204,7 +202,7 @@ void main() {
   // Os candles são impressos no tecido: herdam a trama e acendem onde a luz passa.
   // Perto do cartão, com o mouse em cima, os candles acendem como se pegassem a luz dele.
   float nearCard = exp(-outside / .16) * step(0., sd) * hover * presence;
-  float shown = present * gate * mix(patchMask, 1., nearCard * .7) * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
+  float shown = gate * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
@@ -224,7 +222,7 @@ void main() {
     float bandC = floor(gc.y * bands);
     float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
     float xC = gc.x * (uCssHeight / 26.) + t * (.55 + .5 * hash(vec2(bandC, 11.))) + seedC * 13.;
-    float pick = (1. - step(.5, abs(band - bandC))) * (1. - step(.5, abs(i - floor(xC)))) * present * aim;
+    float pick = (1. - step(.5, abs(band - bandC))) * (1. - step(.5, abs(i - floor(xC)))) * aim;
     float outer = (1. - smoothstep(.27 + 2. * ax, .27 + 3. * ax, hx)) * (1. - smoothstep(2. * ay, 3. * ay, abs(py - mid) - bodyHalf));
     float outline = max(outer - body, 0.);
     col += tone * candle * pick * (.18 + .3 * lit) + mix(vec3(.9), tone, .5) * outline * pick * .35;
