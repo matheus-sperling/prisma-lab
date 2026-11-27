@@ -183,15 +183,11 @@ void main() {
   float open = price(i - 1., seed), close = price(i, seed);
   float top = max(open, close), bottom = min(open, close);
   float mid = .5 * (top + bottom), bodyHalf = max(.5 * (top - bottom), .006);
-  float high = top + .012 + .045 * hash(vec2(i, seed + 1.));
-  float low = bottom - .012 - .045 * hash(vec2(i, seed + 4.));
   // Preço para a altura dentro da faixa, com margem em cima e embaixo.
   float py = (fy - .16) / .68;
   float ax = fwidth(x) + 1e-4, ay = fwidth(py) + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
-  float hw = ax * .6;
-  float wick = (1. - smoothstep(hw, hw + ax, hx)) * (1. - smoothstep(-ay, ay, max(low - py, py - high)));
-  float candle = max(body, wick * .8);
+  float candle = body;
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .15);
 
   // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
@@ -206,8 +202,8 @@ void main() {
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
-  // Mira de gráfico: uma linha tracejada impressa no pano, no eixo do tempo, passando pelo
-  // cursor; o candle debaixo dele ganha brilho e contorno.
+  // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
+  // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
   float aim = uCursor.z * (1. - hover) * I;
   if (aim > .001) {
     vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t);
@@ -215,8 +211,9 @@ void main() {
     vec2 gw = fwidth(g) + 1e-5;
     float reach = exp(-length(p - uCursor.xy) / .45);
     float alongTime = (1. - smoothstep(.5 * px, .5 * px + gw.y, abs(g.y - gc.y))) * step(.5, fract(g.x / (6. * px)));
+    float alongPrice = (1. - smoothstep(.5 * px, .5 * px + gw.x, abs(g.x - gc.x))) * step(.5, fract(g.y / (6. * px)));
     float ring = 1. - smoothstep(.6 * px, .6 * px + max(gw.x, gw.y), abs(length(g - gc) - 4. * px));
-    col += mix(vec3(.82), irid, .2) * (alongTime * reach * .14 + ring * .3) * aim;
+    col += mix(vec3(.82), irid, .2) * (max(alongTime, alongPrice) * reach * .14 + ring * .3) * aim;
 
     float bandC = floor(gc.y * bands);
     float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
