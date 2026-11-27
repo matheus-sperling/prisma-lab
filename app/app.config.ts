@@ -20,6 +20,16 @@ export default defineAppConfig({
       ],
       defaultVariants: { size: 'md' },
     },
+    // Lista aberta dos campos de escolha (AppSelect): mesmo painel elevado dos menus e modais.
+    select: {
+      slots: {
+        content: 'min-w-(--reka-select-trigger-width) w-max max-w-[min(28rem,calc(100vw-2rem))] max-h-[min(18rem,var(--reka-select-content-available-height,18rem))] rounded-[var(--radius-control)] bg-[var(--panel-raised)] ring-[var(--control-line)] shadow-[var(--shadow-pop)] data-[state=open]:animate-[app-select-in_.14s_ease-out] motion-reduce:animate-none!',
+        group: 'p-1.5',
+        item: 'min-h-10 items-center gap-2 px-2.5 py-2 text-sm text-[var(--muted)] cursor-pointer before:rounded-[calc(var(--radius-control)-.25rem)] data-highlighted:not-data-disabled:text-[var(--text)] data-highlighted:not-data-disabled:before:bg-white/[.06] data-[state=checked]:text-[var(--text)]',
+        itemLabel: 'truncate',
+        itemTrailingIcon: 'size-4 text-[var(--accent)]',
+      },
+    },
     modal: {
       slots: {
         content: 'sm:max-w-md rounded-[var(--radius)] bg-[var(--panel)] ring-[var(--line)] shadow-[var(--shadow-pop)] motion-reduce:animate-none!',

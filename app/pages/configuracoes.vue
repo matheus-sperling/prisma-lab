@@ -157,18 +157,11 @@ async function showScheduler() {
             </div>
             <div class="form-group">
               <label for="invite-role">Tipo de acesso</label>
-              <select id="invite-role" v-model="inviteForm.role">
-                <option value="advisor">Orientador</option>
-                <option value="viewer">Avaliador</option>
-              </select>
+              <AppSelect id="invite-role" v-model="inviteForm.role" :options="[{ label: 'Orientador', value: 'advisor' }, { label: 'Avaliador', value: 'viewer' }]" />
             </div>
             <div class="form-group">
               <label for="invite-days">Validade</label>
-              <select id="invite-days" v-model.number="inviteForm.days">
-                <option :value="7">7 dias</option>
-                <option :value="14">14 dias</option>
-                <option :value="30">30 dias</option>
-              </select>
+              <AppSelect id="invite-days" v-model="inviteForm.days" :options="[{ label: '7 dias', value: 7 }, { label: '14 dias', value: 14 }, { label: '30 dias', value: 30 }]" />
             </div>
             <div class="invite-submit"><UButton type="submit" :loading="inviteBusy && !revokeTarget" :disabled="inviteBusy" icon="i-lucide-link">Gerar convite</UButton></div>
           </form>

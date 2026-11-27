@@ -68,18 +68,11 @@ async function openMarket(symbol: string) {
         </div>
         <div class="form-group">
           <label for="coin-category">Categoria</label>
-          <select id="coin-category" v-model="category">
-            <option value="">Todas</option>
-            <option v-for="item in categories" :key="item">{{ item }}</option>
-          </select>
+          <AppSelect id="coin-category" v-model="category" :options="[{ label: 'Todas', value: '' }, ...categories.map(item => ({ label: item, value: item }))]" />
         </div>
         <div class="form-group">
           <label for="coin-sort">Ordenar por</label>
-          <select id="coin-sort" v-model="sort">
-            <option value="rank">Ranking original</option>
-            <option value="change">Variação 24h</option>
-            <option value="volume">Volume atual</option>
-          </select>
+          <AppSelect id="coin-sort" v-model="sort" :options="[{ label: 'Ranking original', value: 'rank' }, { label: 'Variação 24h', value: 'change' }, { label: 'Volume atual', value: 'volume' }]" />
         </div>
       </div>
       <div v-if="filtered.length" class="table-wrap">

@@ -2,6 +2,8 @@
 import type { RuleGroup, SeriesOperand } from '#shared/types/lab'
 import { condition, group, OPERATOR_LABELS } from '#shared/utils/strategy'
 
+const operatorOptions = (Object.entries(OPERATOR_LABELS) as [keyof typeof OPERATOR_LABELS, string][]).map(([value, label]) => ({ label, value }))
+
 const model = defineModel<RuleGroup>({ required: true })
 withDefaults(defineProps<{ depth?: number; canRemove?: boolean }>(), { depth: 0 })
 defineEmits<{ remove: [] }>()
@@ -27,9 +29,7 @@ defineEmits<{ remove: [] }>()
           <OperandEditor :model-value="node.left" label="Indicador à esquerda" @update:model-value="node.left = $event as SeriesOperand" />
           <label class="form-group">
             Operador
-            <select v-model="node.operator">
-              <option v-for="(label, value) in OPERATOR_LABELS" :key="value" :value="value">{{ label }}</option>
-            </select>
+            <AppSelect v-model="node.operator" :options="operatorOptions" />
           </label>
           <OperandEditor v-model="node.right" allow-constant label="Valor ou indicador à direita" />
           <button type="button" class="icon-button remove-condition" :disabled="model.children.length < 2" aria-label="Remover condição" title="Remover condição" @click="model.children.splice(index, 1)">
@@ -62,7 +62,7 @@ defineEmits<{ remove: [] }>()
 .rule-items { display: grid; gap: .7rem; }
 .condition-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, .65fr) minmax(0, 1fr) auto; align-items: start; gap: .65rem .85rem; padding-block: .75rem; border-top: 1px solid var(--line-soft); }
 .condition-line > label { margin: 0; }
-.condition-line > label select { margin-top: .4rem; }
+.condition-line > label :deep(.app-select) { margin-top: .4rem; }
 .remove-condition { margin-top: 1.75rem; }
 .rule-actions { margin-top: .5rem; }
 @container (max-width: 42rem) {

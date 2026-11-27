@@ -12,6 +12,10 @@ const version = ref('')
 const budget = ref(1000)
 const busy = ref(false)
 const filter = ref('')
+const strategyOptions = computed(() => state.value?.strategies.length
+  ? state.value.strategies.map(row => ({ label: `${row.name} · ${row.definition.interval} · v${row.currentVersion}`, value: row.versionId }))
+  : [{ label: 'Nenhuma estratégia disponível', value: '' }])
+const filterOptions = computed(() => [{ label: 'Todos os experimentos', value: '' }, ...(state.value?.experiments ?? []).map(row => ({ label: row.experiment.name, value: row.experiment.id }))])
 const createInput = useTemplateRef<HTMLInputElement>('createInput')
 const confirmation = ref<{ row: ExperimentRow; action: 'pause' | 'resume' | 'close' } | null>(null)
 const confirmations = {
@@ -112,10 +116,7 @@ async function action() {
           </div>
           <div class="form-group">
             <label for="demo-strategy">Estratégia e versão</label>
-            <select id="demo-strategy" v-model="version" :disabled="!state?.strategies.length" required>
-              <option v-if="!state?.strategies.length" value="">Nenhuma estratégia disponível</option>
-              <option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option>
-            </select>
+            <AppSelect id="demo-strategy" v-model="version" :options="strategyOptions" :disabled="!state?.strategies.length" required />
           </div>
           <div class="form-group">
             <label for="demo-budget">Orçamento total (USDT)</label>
@@ -181,10 +182,7 @@ async function action() {
         <h2>Posições abertas</h2>
         <div class="experiment-filter">
           <label for="experiment-filter" class="sr-only">Filtrar posições e ordens por experimento</label>
-          <select id="experiment-filter" v-model="filter">
-            <option value="">Todos os experimentos</option>
-            <option v-for="row in runs" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option>
-          </select>
+          <AppSelect id="experiment-filter" v-model="filter" :options="filterOptions" />
         </div>
       </div>
       <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>

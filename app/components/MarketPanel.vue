@@ -29,7 +29,8 @@ const detailContent = useDialogFocus(() => Boolean(detail.value))
 function inspect(kind: 'fill' | 'order' | 'signal', id: string) { inspected.value = { kind, id } }
 const selectedPosition = computed(() => state.value?.positions.find(position => position.symbol === market.symbol.value && position.experimentId === selectedExperiment.value))
 const averagePrice = computed(() => selectedPosition.value && Number(selectedPosition.value.quantity) > 0 ? Number(selectedPosition.value.costBasis) / Number(selectedPosition.value.quantity) : 0)
-function changeSymbol(event: Event) { market.select((event.target as HTMLSelectElement).value) }
+const symbolOptions = PORTFOLIO.map(item => ({ label: `${item.asset} / USDT`, value: item.symbol }))
+const experimentOptions = computed(() => [{ label: 'Todos os experimentos', value: '' }, ...(state.value?.experiments ?? []).map(row => ({ label: row.experiment.name, value: row.experiment.id }))])
 // Flash curto de verde ou vermelho a cada mudança de preço; a chave reinicia a animação.
 const tick = ref<{ dir: 'up' | 'down'; key: number } | null>(null)
 watch(() => ticker.value?.price, (next, previous) => {
@@ -50,9 +51,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
       <div class="market-ident">
         <CoinAvatar :asset="coin.asset" />
         <div class="market-pair">
-          <select :value="market.symbol.value" aria-label="Selecionar criptomoeda" class="market-symbol-select" @change="changeSymbol">
-            <option v-for="item in PORTFOLIO" :key="item.symbol" :value="item.symbol">{{ item.asset }} / USDT</option>
-          </select>
+          <AppSelect :model-value="market.symbol.value" :options="symbolOptions" aria-label="Selecionar criptomoeda" class="market-symbol-select" @update:model-value="market.select($event)" />
           <small>{{ coin.name }} · Binance Spot</small>
         </div>
       </div>
@@ -91,10 +90,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
           <button type="button" class="indicator-toggle" :aria-pressed="showRsi" @click="showRsi = !showRsi">RSI 14</button>
         </div>
       </div>
-      <select v-model="selectedExperiment" aria-label="Filtrar marcações por experimento" class="chart-experiment-select">
-        <option value="">Todos os experimentos</option>
-        <option v-for="row in state?.experiments" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option>
-      </select>
+      <AppSelect v-model="selectedExperiment" :options="experimentOptions" aria-label="Filtrar marcações por experimento" class="chart-experiment-select" />
     </div>
     <div v-if="chartReady && market.error.value" class="notice error-notice m-4" role="status">
       <UIcon name="i-lucide-wifi-off" aria-hidden="true" />
@@ -160,7 +156,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
 .market-ident { display: flex; align-items: center; gap: .75rem; min-width: 0; }
 .market-pair { min-width: 0; }
 .market-pair small { display: block; margin-top: .3rem; padding-inline-start: .1rem; color: var(--faint); font-size: .75rem; }
-.market-symbol-select { width: auto; max-width: 100%; min-height: 2.5rem; padding-block: .3rem; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
+.market-pair :deep(.market-symbol-select) { width: auto; max-width: 100%; min-height: 2.5rem; padding-block: .3rem; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
 .market-quote { display: grid; justify-items: end; gap: .35rem; }
 .market-price { display: flex; align-items: baseline; gap: .4rem; font-size: 2rem; font-weight: 560; letter-spacing: -.045em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .market-price small { color: var(--faint); font-size: .6875rem; letter-spacing: .06em; font-weight: 560; }
@@ -180,7 +176,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
 .chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .95rem; padding: .65rem var(--panel-padding); border-block: 1px solid var(--line); background: rgb(255 255 255 / .012); }
 .chart-control-groups, .indicator-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .chart-control-groups { gap: .5rem .75rem; }
-.chart-experiment-select { width: auto; max-width: min(100%, 15rem); min-height: 2.5rem; font-size: .8125rem; }
+.chart-toolbar :deep(.chart-experiment-select) { width: auto; max-width: min(100%, 15rem); min-height: 2.5rem; font-size: .8125rem; }
 .indicator-toggle { min-height: 2.75rem; padding: .45rem .7rem; border: 1px solid transparent; border-radius: var(--radius-control); color: var(--muted); font-size: .8125rem; font-weight: 560; transition: background-color .16s, color .16s, border-color .16s; }
 .indicator-toggle:hover { color: var(--text); background: var(--hover); }
 .indicator-toggle[aria-pressed=true] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-surface); }
@@ -204,7 +200,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
   .market-quote { justify-items: start; }
   .market-stats { gap: .7rem 1.5rem; }
   .market-stats > div { padding: 0; border: 0; }
-  .chart-experiment-select { max-width: 100%; }
+  .chart-toolbar :deep(.chart-experiment-select) { max-width: 100%; }
 }
 @container (max-width: 24rem) {
   .market-header { display: grid; }

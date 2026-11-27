@@ -4,6 +4,10 @@ const { state, api, refresh, isAdmin, error } = useLab(), market = useMarket(), 
 const selectedExperiment = useState<string>('selected-experiment', () => '')
 const side = ref<'BUY' | 'SELL'>('BUY'), confirmOpen = ref(false), busy = ref(false)
 const runs = computed(() => state.value?.experiments.filter(row => ['active', 'paused'].includes(row.experiment.status)) ?? [])
+const experimentOptions = computed(() => [
+  { label: runs.value.length ? 'Escolha um teste' : 'Nenhum disponível', value: '' },
+  ...runs.value.map(row => ({ label: row.experiment.name, value: row.experiment.id })),
+])
 const selectedRun = computed(() => runs.value.find(row => row.experiment.id === selectedExperiment.value))
 const bucket = computed(() => state.value?.positions.find(item => item.experimentId === selectedExperiment.value && item.symbol === market.symbol.value))
 const asset = computed(() => market.symbol.value.replace('USDT', ''))
@@ -51,10 +55,7 @@ async function send() {
       </div>
       <div class="form-group">
         <label for="order-experiment">Experimento</label>
-        <select id="order-experiment" v-model="selectedExperiment" :disabled="!runs.length">
-          <option value="">{{ runs.length ? 'Escolha um teste' : 'Nenhum disponível' }}</option>
-          <option v-for="row in runs" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option>
-        </select>
+        <AppSelect id="order-experiment" v-model="selectedExperiment" :options="experimentOptions" :disabled="!runs.length" />
       </div>
       <dl class="detail-list order-summary">
         <div class="detail-row"><dt>Par</dt><dd>{{ asset }} / USDT</dd></div>

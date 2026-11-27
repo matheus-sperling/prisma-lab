@@ -6,6 +6,9 @@ const { state, isAdmin, api, refresh, error } = useLab()
 const route = useRoute()
 const toast = useToast()
 const selectedVersion = ref('')
+const strategyOptions = computed(() => state.value?.strategies.length
+  ? state.value.strategies.map(row => ({ label: `${row.name} · ${row.definition.interval} · v${row.currentVersion}`, value: row.versionId }))
+  : [{ label: 'Nenhuma estratégia disponível', value: '' }])
 const capital = ref(1000)
 const fee = ref(.1)
 const slippage = ref(.05)
@@ -131,10 +134,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
         <div class="backtest-form">
           <div class="bt-strategy">
             <label for="bt-strategy">Estratégia e versão</label>
-            <select id="bt-strategy" v-model="selectedVersion" :disabled="!state?.strategies.length" required>
-              <option v-if="!state?.strategies.length" value="">Nenhuma estratégia disponível</option>
-              <option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option>
-            </select>
+            <AppSelect id="bt-strategy" v-model="selectedVersion" :options="strategyOptions" :disabled="!state?.strategies.length" required />
           </div>
           <div>
             <label for="bt-start">Início (UTC)</label>

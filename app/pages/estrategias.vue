@@ -82,11 +82,7 @@ async function save() {
           </div>
           <div class="form-group">
             <label for="strategy-interval">Intervalo das velas</label>
-            <select id="strategy-interval" v-model="draft.interval">
-              <option value="1h">1 hora</option>
-              <option value="4h">4 horas</option>
-              <option value="1d">1 dia</option>
-            </select>
+            <AppSelect id="strategy-interval" v-model="draft.interval" :options="[{ label: '1 hora', value: '1h' }, { label: '4 horas', value: '4h' }, { label: '1 dia', value: '1d' }]" />
           </div>
         </div>
         <div class="form-group">

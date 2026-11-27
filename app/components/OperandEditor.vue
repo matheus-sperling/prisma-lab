@@ -3,11 +3,15 @@ import type { Operand, SeriesKind } from '#shared/types/lab'
 import { series, SERIES_LABELS } from '#shared/utils/strategy'
 
 const model = defineModel<Operand>({ required: true })
-defineProps<{ allowConstant?: boolean; label: string }>()
+const props = defineProps<{ allowConstant?: boolean; label: string }>()
 const id = useId()
 
-function change(event: Event) {
-  const value = (event.target as HTMLSelectElement).value
+const options = computed(() => [
+  ...(props.allowConstant ? [{ label: 'Valor fixo', value: 'constant' }] : []),
+  ...Object.entries(SERIES_LABELS).map(([value, label]) => ({ label, value })),
+])
+
+function change(value: string) {
   model.value = value === 'constant' ? { kind: 'constant', value: 30 }
     : series(value as SeriesKind, value.startsWith('bb') || value === 'ema' || value === 'sma' ? 20 : 14)
 }
@@ -17,10 +21,7 @@ function change(event: Event) {
   <div class="operand-editor">
     <div>
       <label :for="id">{{ label }}</label>
-      <select :id="id" :value="model.kind === 'constant' ? 'constant' : model.series" @change="change">
-        <option v-if="allowConstant" value="constant">Valor fixo</option>
-        <option v-for="(text, value) in SERIES_LABELS" :key="value" :value="value">{{ text }}</option>
-      </select>
+      <AppSelect :id="id" :model-value="model.kind === 'constant' ? 'constant' : model.series" :options="options" @update:model-value="change" />
     </div>
     <label v-if="model.kind === 'constant'" class="operand-parameter">
       Valor fixo
