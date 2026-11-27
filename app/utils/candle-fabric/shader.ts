@@ -191,17 +191,17 @@ void main() {
   float ax = fwidth(x) + 1e-4, ay = fwidth(by) / .68 + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
   float candle = body;
-  // A onda que sai do cartão tira a cor dos candles quando a frente os alcança; a cor volta logo atrás.
-  float gray = 0.;
+  // A onda que sai do cartão tinge os candles de um azul bem clarinho quando a frente os alcança.
+  float ice = 0.;
   if (uCardState.z >= 0.) {
     float age = uCardState.z, behind = age * .38 - sd;   // >0: a frente já passou por aqui
-    // Fica cinza bem depois que a frente passa e só devolve a cor no fim da onda (de 7 s a 10 s).
-    gray = smoothstep(-.02, .02, behind) * (1. - smoothstep(7., 10., age))
+    // A troca entra aos poucos atrás da frente e a cor volta suavemente no fim da onda (de 7 s a 10 s).
+    ice = smoothstep(0., .3, behind) * (1. - smoothstep(7., 10., age))
          * smoothstep(0., .06, age) * step(0., sd) * presence;
   }
-  const vec3 LUMA = vec3(.2126, .7152, .0722);
+  const vec3 ICE = vec3(.80, .91, 1.);
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .05);
-  tone = mix(tone, vec3(dot(tone, LUMA) * 1.25 + .08), gray);
+  tone = mix(tone, ICE, ice);
 
   // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
   float avg = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
@@ -214,7 +214,7 @@ void main() {
   float shown = gate * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.11 + .40 * lit + .16 * sheen * falloff);
   vec3 avgTone = mix(AVERAGE, irid, .25);
-  avgTone = mix(avgTone, vec3(dot(avgTone, LUMA)), gray);
+  avgTone = mix(avgTone, ICE, ice);
   col += avgTone * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
   // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
