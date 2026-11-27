@@ -76,6 +76,17 @@ export function cursorGlow(previous: number, present: boolean, dt: number): numb
   return stepToward(previous, present ? 1 : 0, dt, present ? 0.25 : 0.6)
 }
 
+// Evento que a tela de acesso dispara ao continuar com o Google: detail = { x, y } em pixels CSS.
+export const SURGE_EVENT = 'candle-fabric:surge'
+export const SURGE_SECONDS = 1.2
+
+// Força da onda de choque (0..1) pela idade em segundos: sobe em 80 ms e cai até zero em 1,2 s.
+export function surgeLevel(age: number): number {
+  if (!(age >= 0) || age >= SURGE_SECONDS) return 0
+  const decay = 1 - age / SURGE_SECONDS
+  return Math.min(age / 0.08, 1) * decay * decay
+}
+
 export interface Box { left: number; top: number; width: number; height: number }
 
 // Um elemento da página no espaço do shader: centro e meia-largura/meia-altura.

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, stepToward, surgeLevel, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
+  it('fires the surge fast and lets it fade out within its lifetime', () => {
+    expect(surgeLevel(0)).toBe(0)
+    expect(surgeLevel(-1)).toBe(0)
+    expect(surgeLevel(0.08)).toBeGreaterThan(0.8)
+    expect(surgeLevel(0.6)).toBeLessThan(surgeLevel(0.2))
+    expect(surgeLevel(SURGE_SECONDS)).toBe(0)
+    expect(surgeLevel(Number.NaN)).toBe(0)
+  })
+
   it('keeps the app background calmer than the access screens', () => {
     expect(intensityFor('access')).toBe(MOOD.access)
     expect(intensityFor('app')).toBeLessThan(intensityFor('access'))

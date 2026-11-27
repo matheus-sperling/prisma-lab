@@ -59,19 +59,21 @@ onBeforeUnmount(() => undo?.())
 .access-card {
   /* --fabric-*: escritas pelo fundo a cada quadro (posição da luz, mouse em cima, inclinação). */
   --hover: var(--fabric-hover, 0);
+  /* Quanto do vidro aparece (1: normal). A saída para o Google leva a 0 e deixa só o botão. */
+  --glass: 1;
   position: relative;
   width: 100%;
   max-width: 26rem;
   display: grid;
   gap: 1.75rem;
   padding: 2.5rem;
-  border: 1px solid rgb(255 255 255 / .07);
+  border: 1px solid rgb(255 255 255 / calc(.07 * var(--glass)));
   border-radius: 1.25rem;
-  background: color-mix(in srgb, #0b0c0f 72%, transparent);
+  background: color-mix(in srgb, #0b0c0f calc(72% * var(--glass)), transparent);
   backdrop-filter: blur(18px) saturate(1.2);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / .05) inset,
-    0 calc(36px + 22px * var(--hover)) calc(110px + 40px * var(--hover)) -20px rgb(0 0 0 / .85);
+    0 1px 0 rgb(255 255 255 / calc(.05 * var(--glass))) inset,
+    0 calc(36px + 22px * var(--hover)) calc(110px + 40px * var(--hover)) -20px rgb(0 0 0 / calc(.85 * var(--glass)));
   transform:
     perspective(1400px)
     rotateX(calc(var(--fabric-tilt-y, 0) * -2.2deg))
@@ -137,6 +139,7 @@ onBeforeUnmount(() => undo?.())
     transparent calc(var(--streak) + 16%)
   );
   mix-blend-mode: plus-lighter;
+  opacity: var(--glass);
   mask-image: radial-gradient(26rem circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%), #000, transparent 75%);
 }
 .access-card > :not(.access-rim) { position: relative; z-index: 1; }

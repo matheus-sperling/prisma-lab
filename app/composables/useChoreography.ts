@@ -7,6 +7,7 @@ import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
 import { EASE_BLOCK, EASE_TEXT, INNER_TARGETS, MAX_ROWS, splitFold, staggerFor } from '../utils/choreography'
+import { SURGE_EVENT } from '../utils/candle-fabric/model'
 
 /** Só as propriedades que a coreografia escreve: as variáveis da borda viva (--sx…) ficam. */
 const CLEAR = 'opacity,visibility,transform,translate,rotate,scale,filter'
@@ -191,4 +192,57 @@ export function enterAccess(screen: HTMLElement | null): (() => void) | undefine
   }, screen)
   releaseChoreography()
   return () => ctx.revert()
+}
+
+export interface AccessExit { done: Promise<void>; revert: () => void }
+
+/**
+ * "Ignição" ao continuar com o Google: o botão afunda, o tecido solta uma onda de choque a partir
+ * do cartão, o conteúdo do cartão sobe e se desfaz, a borda acende e o tecido se fecha numa íris em
+ * volta do botão. `done` resolve quando dá para sair da página (nunca depois de ~1,4 s, mesmo com a
+ * aba oculta); `revert` devolve a tela ao normal (voltar do Google pelo histórico).
+ */
+export function leaveAccess(button: HTMLElement | null): AccessExit {
+  if (!button || !setup()) return { done: Promise.resolve(), revert: () => {} }
+  const screen = button.closest<HTMLElement>('.access-screen')
+  const box = button.getBoundingClientRect()
+  const x = box.left + box.width / 2
+  const y = box.top + box.height / 2
+  window.dispatchEvent(new CustomEvent(SURGE_EVENT, { detail: { x, y } }))
+
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const timer = window.setTimeout(() => finish(), 1400)
+  const ctx = gsap.context(() => {
+    const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK }, onComplete: () => finish() })
+    tl.to(button, { scale: .955, duration: .09, ease: 'power2.out' }, 0)
+      .to(button, { scale: 1, duration: .7, ease: 'elastic.out(1, .4)' }, .09)
+    if (!screen) return
+    const card = screen.querySelector('.access-card')
+    if (card) {
+      tl.to(card, { scale: 1.025, duration: .8, ease: EASE_TEXT }, .08)
+      // O vidro se desfaz junto com a íris: no fim sobra só o botão.
+      tl.to(card, { '--glass': 0, duration: .5, ease: 'power2.in' }, .45)
+    }
+    const content = screen.querySelectorAll('.access-card > .brand, .access-heading > *')
+    if (content.length) tl.to(content, { autoAlpha: 0, y: -14, filter: 'blur(6px)', duration: .42, ease: 'power2.in', stagger: .05 }, .12)
+    const others = Array.from(screen.querySelectorAll<HTMLElement>('.access-actions > *')).filter(item => item !== button && !item.contains(button))
+    if (others.length) tl.to(others, { autoAlpha: 0, duration: .3 }, .15)
+    const rim = screen.querySelector('.access-rim')
+    if (rim) tl.to(rim, { filter: 'brightness(2.4) saturate(1.4)', duration: .25, ease: 'power2.out' }, .12).to(rim, { autoAlpha: 0, duration: .35 }, .6)
+    const footer = screen.querySelectorAll('.access-footer > *')
+    if (footer.length) tl.to(footer, { autoAlpha: 0, y: 6, duration: .3, stagger: .03 }, .3)
+    // Íris: o tecido e o véu se fecham num círculo até o botão, que fica sozinho no escuro.
+    const backdrop = screen.querySelectorAll('.candle-fabric-host, .access-veil')
+    if (backdrop.length) {
+      const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
+      tl.fromTo(backdrop,
+        { clipPath: `circle(${radius.toFixed(0)}px at ${x.toFixed(0)}px ${y.toFixed(0)}px)` },
+        { clipPath: `circle(0px at ${x.toFixed(0)}px ${y.toFixed(0)}px)`, duration: .55, ease: 'power3.in' }, .4)
+    }
+  }, screen ?? button)
+  return {
+    done: done.then(() => window.clearTimeout(timer)),
+    revert: () => { window.clearTimeout(timer); ctx.revert() },
+  }
 }
