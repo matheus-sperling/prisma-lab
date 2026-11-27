@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BacktestDetail, BacktestSummary } from '#shared/types/api'
 import { money, percent } from '../utils/format'
+import { scrollToSection } from '~/composables/useChoreography'
 
 const { state, isAdmin, api, refresh, error } = useLab()
 const route = useRoute()
@@ -72,7 +73,7 @@ async function open(id: string) {
   if (selectedJob.value?.status === 'completed') void loadDetail(id)
   await nextTick()
   resultPanel.value?.focus({ preventScroll: true })
-  resultPanel.value?.scrollIntoView({ block: 'start' })
+  scrollToSection(resultPanel.value)
 }
 
 watch(() => selectedJob.value?.status, status => {

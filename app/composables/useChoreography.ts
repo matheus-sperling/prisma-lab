@@ -6,6 +6,7 @@
 import { nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { ScrollToPlugin } from 'gsap/ScrollToPlugin'
 import { SplitText } from 'gsap/SplitText'
 import { EASE_BLOCK, EASE_TEXT, INNER_TARGETS, MAX_ROWS, splitFold, staggerFor } from '../utils/choreography'
 import { SURGE_EVENT } from '../utils/candle-fabric/model'
@@ -26,7 +27,7 @@ function disconnect() {
 function setup(): boolean {
   if (import.meta.server) return false
   if (!registered) {
-    gsap.registerPlugin(ScrollTrigger, SplitText)
+    gsap.registerPlugin(ScrollTrigger, ScrollToPlugin, SplitText)
     registered = true
   }
   return !prefersReducedMotion()
@@ -93,8 +94,12 @@ function splitTitle(tl: gsap.core.Timeline, title: Element, at: number) {
   }, at)
 }
 
-/** Entrada da página atual dentro de `root` (o <main> do layout). */
-export function enterPage(root: HTMLElement | null) {
+/**
+ * Entrada da página atual dentro de `root` (o <main> do layout). Com `animate: false` (troca de
+ * página pelo menu) nada do que já está na tela some nem reaparece: a página nova surge pronta, e
+ * só o que está abaixo da dobra entra ao rolar.
+ */
+export function enterPage(root: HTMLElement | null, animate = true) {
   page?.revert()
   page = undefined
   disconnect()
@@ -106,20 +111,21 @@ export function enterPage(root: HTMLElement | null) {
   if (!setup()) return
 
   page = gsap.context(() => {
-    const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK } })
-    const heading = root.querySelector('.page-heading')
-    const eyebrow = heading?.querySelector('.page-eyebrow')
-    const title = heading?.querySelector('h1')
-    if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45, clearProps: CLEAR }, 0)
-    if (title) splitTitle(tl, title, .04)
-    const description = heading?.querySelectorAll(':scope > div > p:not(.page-eyebrow)')
-    if (description?.length) tl.from(description, { autoAlpha: 0, y: 8, duration: .45, clearProps: CLEAR }, .16)
-    // Ações do cabeçalho (ex.: "Planilha de origem") só aparecem: deslocar um botão não diz nada.
-    const actions = heading?.querySelectorAll('.page-actions > *')
-    if (actions?.length) tl.from(actions, { autoAlpha: 0, duration: .45, stagger: .05, clearProps: CLEAR }, .2)
-
     const { visible, below } = splitFold(collectBlocks(root), block => block.getBoundingClientRect(), window.innerHeight)
-    addBlocks(tl, visible, .2)
+    if (animate) {
+      const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK } })
+      const heading = root.querySelector('.page-heading')
+      const eyebrow = heading?.querySelector('.page-eyebrow')
+      const title = heading?.querySelector('h1')
+      if (eyebrow) tl.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45, clearProps: CLEAR }, 0)
+      if (title) splitTitle(tl, title, .04)
+      const description = heading?.querySelectorAll(':scope > div > p:not(.page-eyebrow)')
+      if (description?.length) tl.from(description, { autoAlpha: 0, y: 8, duration: .45, clearProps: CLEAR }, .16)
+      // Ações do cabeçalho (ex.: "Planilha de origem") só aparecem: deslocar um botão não diz nada.
+      const actions = heading?.querySelectorAll('.page-actions > *')
+      if (actions?.length) tl.from(actions, { autoAlpha: 0, duration: .45, stagger: .05, clearProps: CLEAR }, .2)
+      addBlocks(tl, visible, .2)
+    }
     // Painéis longos de texto (metodologia): as seções que ficam fora da tela entram ao rolar.
     const sections = splitFold(visible.flatMap(block => Array.from(block.querySelectorAll<HTMLElement>(':scope > section'))), section => section.getBoundingClientRect(), window.innerHeight)
     revealOnScroll(root, [...below, ...sections.below])
@@ -168,6 +174,29 @@ export function revealContent(target: HTMLElement | null) {
 }
 
 /**
+ * Leva a tela até `target` (ex.: "Ver resultado" nos testes históricos) numa rolagem suave, com
+ * duração proporcional à distância, parando logo abaixo do topo fixo; em seguida o painel entra
+ * subindo. Rolar com o dedo ou a roda interrompe a animação. Com "reduzir movimento" é um salto.
+ */
+export function scrollToSection(target: HTMLElement | null) {
+  if (!target) return
+  const topbar = document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0
+  const offset = topbar + 12
+  if (!setup()) {
+    window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset, behavior: 'instant' })
+    return
+  }
+  const distance = Math.abs(target.getBoundingClientRect().top - offset)
+  gsap.to(window, {
+    scrollTo: { y: target, offsetY: offset, autoKill: true },
+    duration: gsap.utils.clamp(.55, 1.1, .45 + distance / 2400),
+    ease: 'power3.inOut',
+    overwrite: true,
+  })
+  gsap.fromTo(target, { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: .6, delay: .2, ease: EASE_BLOCK, overwrite: true, clearProps: CLEAR })
+}
+
+/**
  * Troca de modo dentro da mesma página (ex.: lista → "Nova estratégia"): o conteúdo atual sai
  * rápido, `change` troca o estado e a página entra de novo como numa navegação (título palavra a
  * palavra, blocos em cascata), já no topo.
@@ -186,13 +215,16 @@ export async function switchView(change: () => unknown) {
   enterPage(root)
 }
 
-/** Saída curta da página atual enquanto a próxima carrega. */
+/**
+ * A página atual vai ser trocada: desfaz a coreografia dela, sem esmaecer nada. Esconder a página
+ * antiga antes da nova estar pronta deixava a área de conteúdo vazia por alguns quadros (o "piscar"
+ * ao trocar de página pelo menu).
+ */
 export function leavePage(root: HTMLElement | null) {
   if (!root || !setup()) return
   page?.revert()
   page = undefined
   disconnect()
-  gsap.to(root.querySelectorAll(':scope > :not(.notice)'), { autoAlpha: 0, y: -4, duration: .15, ease: 'power1.in', overwrite: true })
 }
 
 /** Primeiro acesso ao app: barra lateral, topo e rodapé, com a página entrando logo atrás. */
