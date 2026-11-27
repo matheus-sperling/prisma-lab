@@ -185,7 +185,9 @@ void main() {
   float mid = .5 * (top + bottom), bodyHalf = max(.5 * (top - bottom), .006);
   // Preço para a altura dentro da faixa, com margem em cima e embaixo.
   float py = (fy - .16) / .68;
-  float ax = fwidth(x) + 1e-4, ay = fwidth(py) + 1e-4;
+  // Largura do antisserrilhado a partir de coordenadas contínuas: fwidth(py) estoura na borda
+  // da faixa, onde fract() salta de 1 para 0, e o contorno do candle sob o cursor vazava ali.
+  float ax = fwidth(x) + 1e-4, ay = fwidth(by) / .68 + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
   float candle = body;
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .15);
