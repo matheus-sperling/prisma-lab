@@ -91,12 +91,15 @@ void main() {
   float aspect = uResolution.x / uResolution.y, t = uTime, I = uIntensity;
   float px = 1. / uCssHeight;                  // um pixel CSS no espaço do shader
   const float c = ROT_C, s = ROT_S;
-  // Enquanto a onda do cartão dura, o pano inteiro fica liso: some a ondulação e somem as dobras,
-  // rápido no começo e de volta aos poucos no fim (de 7 s a 10 s), junto com a cor dos candles.
+  // Enquanto a onda do cartão dura, o pano inteiro fica liso: some a ondulação e somem as dobras.
+  // O alisamento sai do cartão e chega às bordas da tela cerca de 1 s depois, assenta com
+  // desaceleração (sem tranco no fim) e o pano todo volta a ondular devagar, de 6 s a 10 s.
   float calm = 0.;
   if (uCardState.z >= 0.) {
-    float age = uCardState.z;
-    calm = smoothstep(0., .35, age) * (1. - smoothstep(7., 10., age)) * uCardState.x;
+    float reach = max(sdRoundBox(p - uCard.xy, uCard.zw, 20. * px), 0.);
+    float age = uCardState.z - reach * .9;
+    float settle = 1. - pow(1. - clamp(age / 1.6, 0., 1.), 3.);
+    calm = settle * (1. - smoothstep(6., 10., uCardState.z)) * uCardState.x;
   }
   float wobble = 1. - calm;
   vec2 w = warp(p, t) * wobble;
