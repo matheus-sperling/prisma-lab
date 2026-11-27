@@ -202,15 +202,18 @@ void main() {
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
-  // Mira de gráfico: um anel impresso no pano em volta do cursor; o candle debaixo dele
-  // ganha brilho e contorno.
+  // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
+  // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
   float aim = uCursor.z * (1. - hover) * I;
   if (aim > .001) {
     vec2 cq = uCursor.xy + .32 * warp(uCursor.xy, t);
     vec2 gc = vec2(dot(cq, AXIS), dot(cq, NORMAL));
     vec2 gw = fwidth(g) + 1e-5;
+    float reach = exp(-length(p - uCursor.xy) / .45);
+    float alongTime = (1. - smoothstep(.5 * px, .5 * px + gw.y, abs(g.y - gc.y))) * step(.5, fract(g.x / (6. * px)));
+    float alongPrice = (1. - smoothstep(.5 * px, .5 * px + gw.x, abs(g.x - gc.x))) * step(.5, fract(g.y / (6. * px)));
     float ring = 1. - smoothstep(.6 * px, .6 * px + max(gw.x, gw.y), abs(length(g - gc) - 4. * px));
-    col += mix(vec3(.82), irid, .2) * ring * .3 * aim;
+    col += mix(vec3(.82), irid, .2) * (max(alongTime, alongPrice) * reach * .14 + ring * .3) * aim;
 
     float bandC = floor(gc.y * bands);
     float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
