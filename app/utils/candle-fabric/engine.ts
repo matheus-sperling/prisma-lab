@@ -39,7 +39,11 @@ export class CandleFabric {
   private time = 7
   private last = 0
   private lastDraw = 0
+  // Tamanho do canvas em pixels CSS. Não é innerWidth: com barra de rolagem o fundo fixo é mais
+  // estreito que a janela, e a mira do mouse e o cartão sairiam deslocados.
+  private cssWidth = 0
   private cssHeight = 0
+  private observer: ResizeObserver | null = null
   private mouse: Point | null = null
   private light: Point = orbitLight(7)
   private pointer: Point | null = null
@@ -123,7 +127,7 @@ export class CandleFabric {
 
   private move(e: PointerEvent) {
     if (e.pointerType !== 'mouse') return
-    this.mouse = { x: e.clientX / innerWidth, y: e.clientY / innerHeight }
+    this.mouse = { x: e.clientX / this.viewWidth, y: e.clientY / this.viewHeight }
     this.pointer = { x: e.clientX, y: e.clientY }
   }
 
@@ -131,6 +135,12 @@ export class CandleFabric {
   attach(parent: HTMLElement) {
     if (!this.enabled) return this
     parent.prepend(this.canvas)
+    // A barra de rolagem aparece e some sem disparar `resize` na janela.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer?.disconnect()
+      this.observer = new ResizeObserver(() => this.resize())
+      this.observer.observe(this.canvas)
+    }
     this.resize()
     return this
   }
@@ -156,7 +166,7 @@ export class CandleFabric {
     if (!element) { this.hover = 0; return }
     const box = element.getBoundingClientRect()
     if (!box.width || !box.height) return
-    this.card = boxToFabric(box, innerWidth, innerHeight)
+    this.card = boxToFabric(box, this.viewWidth, this.viewHeight)
     const pointer = this.pointer
     const inside = !!pointer && isInside(box, pointer.x, pointer.y)
     if (inside && !this.inside) this.startRipple()
@@ -168,10 +178,10 @@ export class CandleFabric {
       this.tilt = { x: stepToward(this.tilt.x, aim.x, dt, TILT_TAU), y: stepToward(this.tilt.y, aim.y, dt, TILT_TAU) }
     }
     // A mesma luz do tecido, nas coordenadas do cartão: o vidro e a borda refletem o pano.
-    const lightX = ((this.light.x * innerWidth - box.left) / box.width) * 100
-    const lightY = ((this.light.y * innerHeight - box.top) / box.height) * 100
+    const lightX = ((this.light.x * this.viewWidth - box.left) / box.width) * 100
+    const lightY = ((this.light.y * this.viewHeight - box.top) / box.height) * 100
     // Direção da luz vista do centro do cartão, no referencial do conic-gradient (0° = cima, horário).
-    const angle = Math.atan2(this.light.x * innerWidth - (box.left + box.width / 2), -(this.light.y * innerHeight - (box.top + box.height / 2))) * 180 / Math.PI
+    const angle = Math.atan2(this.light.x * this.viewWidth - (box.left + box.width / 2), -(this.light.y * this.viewHeight - (box.top + box.height / 2))) * 180 / Math.PI
     const vars = `${lightX.toFixed(1)}|${lightY.toFixed(1)}|${angle.toFixed(1)}|${this.hover.toFixed(3)}|${this.tilt.x.toFixed(3)}|${this.tilt.y.toFixed(3)}`
     if (vars === this.cardVars) return
     this.cardVars = vars
@@ -196,7 +206,7 @@ export class CandleFabric {
     if (!this.enabled || this.reduced || !point) return
     this.startRipple()
     this.surgeStart = this.time
-    this.surgeAim = { x: point.x / innerWidth, y: point.y / innerHeight }
+    this.surgeAim = { x: point.x / this.viewWidth, y: point.y / this.viewHeight }
     this.request()
   }
 
@@ -225,8 +235,8 @@ export class CandleFabric {
 
   private resize() {
     if (!this.enabled || this.lost) return
-    const width = innerWidth
-    const height = innerHeight
+    const width = this.canvas.clientWidth || innerWidth
+    const height = this.canvas.clientHeight || innerHeight
     if (!width || !height) return
     const quality = QUALITY[this.level]!
     const size = bufferSize(width, height, devicePixelRatio, quality.scale, quality.maxPixels)
@@ -234,6 +244,7 @@ export class CandleFabric {
       this.canvas.width = size.width
       this.canvas.height = size.height
     }
+    this.cssWidth = width
     this.cssHeight = height
     this.syncCard(0)
     this.canvas.dataset.quality = String(this.level)
@@ -242,6 +253,9 @@ export class CandleFabric {
     this.draw()
     this.request()
   }
+
+  private get viewWidth() { return this.cssWidth || innerWidth }
+  private get viewHeight() { return this.cssHeight || innerHeight }
 
   private request() {
     if (!this.enabled || this.reduced || this.frame || this.lost || this.disposed || document.hidden) return
@@ -269,7 +283,7 @@ export class CandleFabric {
     this.light = { x: stepToward(this.light.x, aim.x, dt, lightTau), y: stepToward(this.light.y, aim.y, dt, lightTau) }
     this.intensity = stepToward(this.intensity, this.target, dt, INTENSITY_TAU)
     this.glow = cursorGlow(this.glow, !!this.pointer, dt)
-    if (this.pointer) this.cursor = toFabricSpace(this.pointer.x, this.pointer.y, innerWidth, innerHeight)
+    if (this.pointer) this.cursor = toFabricSpace(this.pointer.x, this.pointer.y, this.viewWidth, this.viewHeight)
     this.syncCard(dt)
     const interval = QUALITY[this.level]!.interval
     if (!interval || now - this.lastDraw >= interval - 2) { this.lastDraw = now; this.draw() }
@@ -319,6 +333,8 @@ export class CandleFabric {
     this.stop()
     for (const [target, type, handler, options] of this.listeners) target.removeEventListener(type, handler, options)
     this.listeners = []
+    this.observer?.disconnect()
+    this.observer = null
     if (this.focus) this.clearCardVars(this.focus)
     this.focus = null
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext()
