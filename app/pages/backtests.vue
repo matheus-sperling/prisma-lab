@@ -1,24 +1,316 @@
 <script setup lang="ts">
-import type { BacktestDetail } from '#shared/types/api'
-import { dateTime, money, percent } from '../utils/format'
-const { state, isAdmin, api, refresh } = useLab(), route = useRoute(), toast = useToast()
-const selectedVersion = ref(''), capital = ref(1000), fee = ref(.1), slippage = ref(.05), busy = ref(false), detailLoading = ref(false)
+import type { BacktestDetail, BacktestSummary } from '#shared/types/api'
+import { money, percent } from '../utils/format'
+
+const { state, isAdmin, api, refresh, error } = useLab()
+const route = useRoute()
+const toast = useToast()
+const selectedVersion = ref('')
+const capital = ref(1000)
+const fee = ref(.1)
+const slippage = ref(.05)
+const busy = ref(false)
+const dayMs = 86400000
 const day = (time: number) => new Date(time).toISOString().slice(0, 10)
-const today = day(Date.now()), lastDay = day(Date.now() - 86400000)
-const startDate = ref(day(Math.max(Date.UTC(2026, 9, 3), Date.now() - 30 * 86400000))), endDate = ref(lastDay)
-const selectedId = ref(''), details = ref<Record<string, BacktestDetail>>({}), compareIds = ref<string[]>([])
-const selected = computed(() => details.value[selectedId.value])
-watchEffect(() => { if (!selectedVersion.value && state.value?.strategies.length) selectedVersion.value = (state.value.strategies.find(row => row.id === route.query.strategy) ?? state.value.strategies[0])!.versionId })
-async function start() { busy.value = true; try { const result = await api<{ id: string }>('backtests', { strategyVersionId: selectedVersion.value, options: { start: new Date(`${startDate.value}T00:00:00Z`).getTime(), end: new Date(`${endDate.value}T23:59:59.999Z`).getTime(), initialCapital: capital.value, feeRate: fee.value / 100, slippageRate: slippage.value / 100 } }); selectedId.value = result.id; await refresh(); toast.add({ title: 'Backtest adicionado à fila', description: 'O processamento continua mesmo com esta página fechada.', color: 'success' }) } catch { /* Error displayed by API helper. */ } finally { busy.value = false } }
-async function open(id: string) { selectedId.value = id; if (details.value[id]) return; detailLoading.value = true; try { details.value[id] = await api<BacktestDetail>(`backtests/${id}`) } finally { detailLoading.value = false } }
-async function toggleCompare(id: string) { if (compareIds.value.includes(id)) { compareIds.value = compareIds.value.filter(value => value !== id); return } if (compareIds.value.length >= 3) { toast.add({ title: 'Compare até três testes adicionais', color: 'warning' }); return } if (!details.value[id]) details.value[id] = await api<BacktestDetail>(`backtests/${id}`); compareIds.value.push(id) }
-const curves = computed(() => {
-  const result = selected.value?.result
-  if (!result) return []
-  return [{ name: selected.value!.definition.name, color: '#b6e66a', data: result.equity.map(point => [point.time, (point.equity / result.initialCapital - 1) * 100] as [number, number]) }, { name: 'Comprar e manter', color: '#7186a7', dashed: true, data: result.equity.map(point => [point.time, (point.benchmark / result.initialCapital - 1) * 100] as [number, number]) }, ...compareIds.value.filter(id => id !== selectedId.value && details.value[id]?.result).map(id => { const job = details.value[id]!; return { name: `${job.definition.name} · ${job.definition.interval}`, data: job.result!.equity.map(point => [point.time, (point.equity / job.result!.initialCapital - 1) * 100] as [number, number]) } })]
+const testDate = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })
+const lastDay = day(Date.now() - dayMs)
+const startDate = ref(day(Math.max(Date.UTC(2026, 9, 3), Date.now() - 30 * dayMs)))
+const endDate = ref(lastDay)
+const latestEnd = computed(() => startDate.value ? day(Math.min(Date.parse(lastDay), Date.parse(startDate.value) + 179 * dayMs)) : lastDay)
+const selectedId = ref('')
+const details = ref<Record<string, BacktestDetail>>({})
+const compareIds = ref<string[]>([])
+const loadingDetails = reactive(new Set<string>())
+const failedDetails = reactive(new Set<string>())
+const resultPanel = useTemplateRef<HTMLElement>('resultPanel')
+const jobs = computed(() => state.value?.backtests ?? [])
+const selectedJob = computed(() => jobs.value.find(job => job.id === selectedId.value))
+const result = computed(() => details.value[selectedId.value]?.result)
+const coverage = computed(() => result.value?.coverage.filter(row => row.warning) ?? [])
+const retrying = ref('')
+
+watchEffect(() => {
+  if (selectedVersion.value || !state.value?.strategies.length) return
+  selectedVersion.value = (state.value.strategies.find(row => row.id === route.query.strategy) ?? state.value.strategies[0])!.versionId
 })
-watch(() => state.value?.backtests, jobs => { const current = jobs?.find(job => job.id === selectedId.value); if (current?.status === 'completed' && !details.value[current.id]?.result) { delete details.value[current.id]; void open(current.id) } }, { deep: false })
-async function retry(id: string) { await api(`backtests/${id}/retry`, {}); await refresh() }
+
+async function start() {
+  busy.value = true
+  try {
+    const job = await api<{ id: string }>('backtests', {
+      strategyVersionId: selectedVersion.value,
+      options: {
+        start: Date.parse(`${startDate.value}T00:00:00Z`),
+        end: Date.parse(`${endDate.value}T23:59:59.999Z`),
+        initialCapital: capital.value,
+        feeRate: fee.value / 100,
+        slippageRate: slippage.value / 100,
+      },
+    })
+    await refresh()
+    await open(job.id)
+    toast.add({ title: 'Backtest adicionado à fila', description: 'O processamento continua mesmo com esta página fechada.', color: 'success' })
+  } catch { /* The API helper reports errors. */ }
+  finally { busy.value = false }
+}
+
+async function loadDetail(id: string) {
+  if (details.value[id]?.result || loadingDetails.has(id)) return
+  loadingDetails.add(id)
+  failedDetails.delete(id)
+  try { details.value[id] = await api<BacktestDetail>(`backtests/${id}`) }
+  catch { failedDetails.add(id) }
+  finally { loadingDetails.delete(id) }
+}
+
+async function open(id: string) {
+  selectedId.value = id
+  if (selectedJob.value?.status === 'completed') void loadDetail(id)
+  await nextTick()
+  resultPanel.value?.focus({ preventScroll: true })
+  resultPanel.value?.scrollIntoView({ block: 'start' })
+}
+
+watch(() => selectedJob.value?.status, status => {
+  if (status === 'completed' && !failedDetails.has(selectedId.value)) void loadDetail(selectedId.value)
+})
+
+async function toggleCompare(id: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!input.checked) {
+    compareIds.value = compareIds.value.filter(value => value !== id)
+    return
+  }
+  if (compareIds.value.length >= 3) {
+    input.checked = false
+    toast.add({ title: 'Selecione até três testes para comparar', color: 'warning' })
+    return
+  }
+  compareIds.value.push(id)
+  await loadDetail(id)
+  if (!details.value[id]?.result) compareIds.value = compareIds.value.filter(value => value !== id)
+}
+
+const curves = computed(() => {
+  const job = details.value[selectedId.value]
+  if (!job?.result) return []
+  const baseline = job.result
+  return [
+    { id: job.id, name: job.definition.name, color: '#b6e66a', data: baseline.equity.map(point => [point.time, (point.equity / baseline.initialCapital - 1) * 100] as [number, number]) },
+    { id: 'benchmark', name: 'Comprar e manter', color: '#9cb4dd', dashed: true, data: baseline.equity.map(point => [point.time, (point.benchmark / baseline.initialCapital - 1) * 100] as [number, number]) },
+    ...compareIds.value.filter(id => id !== selectedId.value).flatMap(id => {
+      const comparison = details.value[id]
+      if (!comparison?.result) return []
+      const { equity, initialCapital } = comparison.result
+      return [{ id, name: `${comparison.definition.name} · ${testDate.format(comparison.options.start)}`, data: equity.map(point => [point.time, (point.equity / initialCapital - 1) * 100] as [number, number]) }]
+    }),
+  ]
+})
+
+async function retry(id: string) {
+  retrying.value = id
+  try {
+    await api(`backtests/${id}/retry`, {})
+    await refresh()
+  } catch { /* The API helper reports errors. */ }
+  finally { retrying.value = '' }
+}
+
+const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(job.status)
 </script>
-<template><div class="page-heading"><div><div class="eyebrow">EVIDÊNCIAS ANTES DA EXECUÇÃO</div><h1>Testes históricos</h1><p>Compare estratégias com os mesmos dados, custos explícitos e regras reproduzíveis.</p></div><span class="tag">MOTOR v1.0.0</span></div><section class="panel mb-6"><div class="panel-header"><h2>Configurar backtest</h2><span class="tag">40 MOEDAS · PESOS IGUAIS</span></div><form class="panel-body" @submit.prevent="start"><div class="backtest-form"><div><label for="bt-strategy">Estratégia / versão</label><select id="bt-strategy" v-model="selectedVersion"><option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option></select></div><div><label for="bt-start">Início (UTC)</label><input id="bt-start" v-model="startDate" type="date" min="2026-10-03" :max="endDate" required /></div><div><label for="bt-end">Fim (UTC)</label><input id="bt-end" v-model="endDate" type="date" :min="startDate" :max="lastDay" required /></div><div><label for="bt-capital">Capital inicial (USDT)</label><input id="bt-capital" v-model.number="capital" type="number" min="50" max="100000000" step="any" required /></div><div><label for="bt-fee">Taxa por ordem (%)</label><input id="bt-fee" v-model.number="fee" type="number" min="0" max="5" step="0.01" required /></div><div><label for="bt-slippage">Slippage (%)</label><input id="bt-slippage" v-model.number="slippage" type="number" min="0" max="5" step="0.01" required /></div></div><div class="flex justify-between items-center gap-5 mt-6 flex-wrap"><p class="helper max-w-xl">Ordens simuladas na abertura da vela seguinte ao sinal. O período começa após a seleção da carteira, com aquecimento dos indicadores em dados anteriores.</p><UButton type="submit" icon="i-lucide-play" :loading="busy" :disabled="!isAdmin || !selectedVersion">Executar backtest</UButton></div></form></section><section class="panel mb-6"><div class="panel-header"><div><h2>Experimentos históricos</h2><p>Selecione um teste concluído para explorar o resultado. Use as caixas para comparar.</p></div><span class="tag">{{ state?.backtests.length ?? 0 }} TESTES</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Comparar</th><th>Estratégia</th><th>Período</th><th>Status</th><th class="align-right">Retorno líquido</th><th class="align-right">Drawdown</th><th /></tr></thead><tbody><tr v-for="job in state?.backtests" :key="job.id" :class="{ 'selected-test': selectedId === job.id }"><td><input type="checkbox" :aria-label="`Comparar ${job.definition.name}`" :disabled="job.status !== 'completed'" :checked="compareIds.includes(job.id)" @change="toggleCompare(job.id)" /></td><td><button class="text-left" @click="open(job.id)"><strong class="font-medium">{{ job.definition.name }}</strong><small class="block muted text-xs mt-1">{{ job.definition.interval.toUpperCase() }} · {{ money(job.options.initialCapital) }} USDT</small></button></td><td class="muted">{{ dateTime(job.options.start, true) }} — {{ dateTime(job.options.end, true) }}</td><td><StatusBadge :status="job.status" /><div v-if="['queued','running'].includes(job.status)" class="progress-bar mt-2"><i :style="{ width: `${job.progress}%` }" /></div><span v-if="job.error" class="block text-xs negative mt-2 max-w-52 whitespace-normal">{{ job.error }}</span></td><td class="align-right" :class="(job.metrics?.returnPct ?? 0) >= 0 ? 'positive' : 'negative'">{{ percent(job.metrics?.returnPct) }}</td><td class="align-right muted">{{ job.metrics ? `${money(job.metrics.maxDrawdownPct)}%` : '—' }}</td><td><button v-if="job.status === 'failed' && isAdmin" class="text-link" @click="retry(job.id)">Tentar novamente</button><button v-else class="icon-button" :aria-label="`Ver ${job.definition.name}`" @click="open(job.id)"><UIcon name="i-lucide-arrow-up-right" /></button></td></tr></tbody></table><div v-if="!state?.backtests.length" class="empty-state"><div class="empty-icon"><UIcon name="i-lucide-flask-conical" /></div><h3>Qual hipótese você quer testar?</h3><p>Escolha uma das estratégias, defina o período e execute seu primeiro teste nas 40 criptomoedas.</p></div></div></section><div v-if="detailLoading" class="notice"><UIcon name="i-lucide-loader-circle" class="animate-spin" />Carregando o resultado…</div><template v-if="selected?.result"><div class="page-heading mt-8"><div><h2>{{ selected.definition.name }}</h2><p>{{ dateTime(selected.options.start, true) }} a {{ dateTime(selected.options.end, true) }} · {{ selected.definition.interval }} · custos incluídos</p></div><div class="flex gap-2"><a :href="`/api/lab/backtests/${selected.id}/export?format=csv`"><UButton color="neutral" variant="outline" size="sm" icon="i-lucide-download">Operações CSV</UButton></a><a :href="`/api/lab/backtests/${selected.id}/export`"><UButton color="neutral" variant="outline" size="sm" icon="i-lucide-braces">Resultado JSON</UButton></a></div></div><div class="metrics-grid"><div class="metric-card"><div class="metric-top">Retorno líquido</div><div class="metric-value" :class="selected.result.returnPct >= 0 ? 'positive' : 'negative'">{{ percent(selected.result.returnPct) }}</div><div class="metric-foot">{{ money(selected.result.netPnl) }} USDT</div></div><div class="metric-card"><div class="metric-top">Drawdown máximo</div><div class="metric-value">{{ money(selected.result.maxDrawdownPct) }}<small>%</small></div><div class="metric-foot">Maior queda a partir de um pico</div></div><div class="metric-card"><div class="metric-top">Taxa de acerto</div><div class="metric-value">{{ selected.result.winRate === null ? '—' : money(selected.result.winRate) + '%' }}</div><div class="metric-foot">{{ selected.result.closedTrades }} operações encerradas</div></div><div class="metric-card"><div class="metric-top">Comprar e manter</div><div class="metric-value" :class="selected.result.benchmarkReturnPct >= 0 ? 'positive' : 'negative'">{{ percent(selected.result.benchmarkReturnPct) }}</div><div class="metric-foot">Mesma carteira e capital inicial</div></div></div><section class="panel mb-6"><div class="panel-header"><div><h2>Retorno acumulado</h2><p>Curvas normalizadas pelo capital inicial · comparação em %</p></div><span class="tag">{{ curves.length }} CURVAS</span></div><div class="panel-body"><ClientOnly><LineChart :series="curves" percentage :height="340" /></ClientOnly></div></section><section class="panel"><div class="panel-header"><div><h2>Registro e reprodução</h2><p>Taxas simuladas: {{ money(selected.result.totalFees) }} USDT · Fator de lucro: {{ selected.result.profitFactor === null ? 'não definido' : money(selected.result.profitFactor) }}</p></div><a :href="`/api/lab/backtests/${selected.id}/data`" class="text-link">Exportar dados de entrada<UIcon name="i-lucide-download" /></a></div><div class="panel-body"><p class="helper break-all">SHA-256 dos dados: {{ selected.result.dataHash }}<br>Motor {{ selected.result.engineVersion }} · {{ selected.result.coverage.filter(row => row.warning).length }} moeda(s) com observação de cobertura.</p><div v-if="selected.result.coverage.some(row => row.warning)" class="mt-4"><p v-for="row in selected.result.coverage.filter(c => c.warning)" :key="row.symbol" class="helper warning">{{ row.symbol }}: {{ row.warning }}</p></div><p class="helper mt-3">A carteira pode conter posições abertas ao fim do período. Elas são avaliadas pelo último fechamento disponível; o patrimônio inclui o caixa que permaneceu sem posição.</p></div></section></template></template>
-<style scoped>.backtest-form{display:grid;grid-template-columns:2fr 1.25fr 1.25fr 1fr 1fr 1fr;gap:13px}.backtest-form input,.backtest-form select{font-size:1rem}.progress-bar{width:100px;height:3px;background:#253044;border-radius:3px;overflow:hidden}.progress-bar i{display:block;height:100%;background:#b6e66a}.selected-test{background:#b6e66a06}@media(max-width:1250px){.backtest-form{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.backtest-form{grid-template-columns:1fr}.backtest-form>div:first-child{grid-column:auto}}</style>
+
+<template>
+  <PageHeading title="Testes históricos" description="Compare estratégias usando a mesma carteira de 40 ativos, com custos e períodos explícitos.">
+    <NuxtLink to="/metodologia#backtests" class="text-link">Metodologia dos testes <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+  </PageHeading>
+  <div class="page-stack">
+    <section v-if="isAdmin" class="panel">
+      <div class="panel-header"><h2>Configurar backtest</h2></div>
+      <form class="panel-body" @submit.prevent="start">
+        <div class="backtest-form">
+          <div class="bt-strategy">
+            <label for="bt-strategy">Estratégia e versão</label>
+            <select id="bt-strategy" v-model="selectedVersion" :disabled="!state?.strategies.length" required>
+              <option v-if="!state?.strategies.length" value="">Nenhuma estratégia disponível</option>
+              <option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="bt-start">Início (UTC)</label>
+            <input id="bt-start" v-model="startDate" type="date" min="2026-10-03" :max="endDate || lastDay" required />
+          </div>
+          <div>
+            <label for="bt-end">Fim (UTC)</label>
+            <input id="bt-end" v-model="endDate" type="date" :min="startDate" :max="latestEnd" required />
+          </div>
+          <div class="bt-capital">
+            <label for="bt-capital">Capital inicial (USDT)</label>
+            <input id="bt-capital" v-model.number="capital" type="number" min="50" max="100000000" step="any" required />
+          </div>
+          <div>
+            <label for="bt-fee">Taxa por ordem (%)</label>
+            <input id="bt-fee" v-model.number="fee" type="number" min="0" max="5" step="0.01" required />
+          </div>
+          <div>
+            <label for="bt-slippage">Slippage (%)</label>
+            <input id="bt-slippage" v-model.number="slippage" type="number" min="0" max="5" step="0.01" required />
+          </div>
+        </div>
+        <div class="section-actions">
+          <NuxtLink v-if="!state?.strategies.length" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <p v-else class="helper">Escolha até 180 dias completos. As ordens são simuladas na abertura da vela seguinte ao sinal.</p>
+          <UButton type="submit" icon="i-lucide-play" :loading="busy" :disabled="!selectedVersion">Executar backtest</UButton>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Testes registrados</h2>
+          <p>Marque até três testes concluídos para adicionar suas curvas ao resultado aberto.</p>
+        </div>
+        <span v-if="compareIds.length" class="tag">{{ compareIds.length }} selecionado(s)</span>
+      </div>
+      <div v-if="!state" class="loading-line" role="status">{{ error ? 'Testes indisponíveis.' : 'Carregando testes…' }}</div>
+      <div v-else-if="!jobs.length" class="empty-state">
+        <UIcon name="i-lucide-flask-conical" class="empty-icon" aria-hidden="true" />
+        <h3>Nenhum teste histórico</h3>
+        <p>{{ isAdmin ? 'Escolha uma estratégia e um período para executar o primeiro teste.' : 'Os resultados aparecerão aqui quando o laboratório registrar seus primeiros testes.' }}</p>
+      </div>
+      <div v-else class="table-wrap">
+        <table class="data-table responsive-table backtest-table" role="table" aria-label="Testes registrados">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Estratégia</th>
+              <th scope="col" role="columnheader">Período</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader" class="align-right">Retorno líquido</th>
+              <th scope="col" role="columnheader" class="align-right">Drawdown máximo</th>
+              <th scope="col" role="columnheader">Comparar</th>
+              <th scope="col" role="columnheader"><span class="sr-only">Ações do teste</span></th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="job in jobs" :key="job.id" :class="{ 'selected-test': selectedId === job.id }" role="row">
+              <td role="cell" class="table-identity">
+                <strong>{{ job.definition.name }}</strong>
+                <span class="meta-text block mt-1">{{ job.definition.interval }} · {{ money(job.options.initialCapital) }} USDT</span>
+              </td>
+              <td role="cell" class="muted" data-label="Período">
+                <span class="whitespace-nowrap">{{ testDate.format(job.options.start) }}</span> a <span class="whitespace-nowrap">{{ testDate.format(job.options.end) }}</span>
+              </td>
+              <td role="cell" data-label="Status">
+                <StatusBadge :status="job.status" />
+                <progress v-if="isProcessing(job)" class="test-progress" :value="job.progress" max="100" :aria-label="`Progresso de ${job.definition.name}`" />
+                <span v-if="job.error" class="block text-xs negative mt-1 max-w-48">{{ job.error }}</span>
+              </td>
+              <td role="cell" class="align-right" data-label="Retorno líquido" :class="{ positive: (job.metrics?.returnPct ?? 0) > 0, negative: (job.metrics?.returnPct ?? 0) < 0 }">{{ percent(job.metrics?.returnPct) }}</td>
+              <td role="cell" class="align-right muted" data-label="Drawdown máximo">{{ job.metrics ? `${money(job.metrics.maxDrawdownPct)}%` : '—' }}</td>
+              <td role="cell" class="comparison-cell">
+                <label class="compare-check">
+                  <input type="checkbox" :aria-label="`Comparar ${job.definition.name}`" :disabled="job.status !== 'completed' || loadingDetails.has(job.id)" :checked="compareIds.includes(job.id)" @change="toggleCompare(job.id, $event)" />
+                  <span>Comparar</span>
+                </label>
+              </td>
+              <td role="cell" class="table-action align-right">
+                <button v-if="job.status === 'failed' && isAdmin" type="button" class="text-link" :disabled="Boolean(retrying)" @click="retry(job.id)">{{ retrying === job.id ? 'Reenviando…' : 'Tentar novamente' }}</button>
+                <button
+                  v-else
+                  type="button"
+                  class="text-link"
+                  :aria-current="selectedId === job.id ? 'true' : undefined"
+                  @click="open(job.id)"
+                >{{ job.status === 'completed' ? 'Ver resultado' : 'Ver status' }} <span class="sr-only">de {{ job.definition.name }}</span><UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="selectedJob" ref="resultPanel" tabindex="-1" class="result-panel page-stack" aria-label="Resultado selecionado">
+      <div v-if="!result" class="panel">
+        <div class="panel-header"><h2>{{ selectedJob.definition.name }}</h2><StatusBadge :status="selectedJob.status" /></div>
+        <div class="panel-body">
+          <p v-if="failedDetails.has(selectedId)" class="helper" role="alert">Não foi possível carregar o resultado.</p>
+          <p v-else class="helper" role="status">{{ selectedJob.error ?? (selectedJob.status === 'completed' ? 'Carregando resultado…' : 'O resultado estará disponível quando o processamento terminar.') }}</p>
+          <button v-if="failedDetails.has(selectedId)" type="button" class="text-link" @click="loadDetail(selectedId)">Carregar novamente</button>
+        </div>
+      </div>
+      <template v-else>
+        <div class="result-heading">
+          <div>
+            <h2>{{ selectedJob.definition.name }}</h2>
+            <p class="helper">{{ testDate.format(selectedJob.options.start) }} a {{ testDate.format(selectedJob.options.end) }} (UTC) · Velas de {{ selectedJob.definition.interval }} · Custos incluídos</p>
+          </div>
+          <div class="result-exports">
+            <UButton :to="`/api/lab/backtests/${selectedId}/export?format=csv`" external color="neutral" variant="outline" size="sm" icon="i-lucide-download">Operações CSV</UButton>
+            <UButton :to="`/api/lab/backtests/${selectedId}/export`" external color="neutral" variant="outline" size="sm" icon="i-lucide-braces">Resultado JSON</UButton>
+          </div>
+        </div>
+        <dl class="metrics-grid" aria-label="Métricas do resultado">
+          <div class="metric-card"><dt class="metric-top">Retorno líquido</dt><dd class="metric-value" :class="{ positive: result.returnPct > 0, negative: result.returnPct < 0 }">{{ percent(result.returnPct) }}</dd><dd class="metric-foot">{{ money(result.netPnl) }} USDT</dd></div>
+          <div class="metric-card"><dt class="metric-top">Drawdown máximo</dt><dd class="metric-value">{{ money(result.maxDrawdownPct) }}%</dd><dd class="metric-foot">Maior queda a partir de um pico</dd></div>
+          <div class="metric-card"><dt class="metric-top">Taxa de acerto</dt><dd class="metric-value">{{ result.winRate === null ? '—' : money(result.winRate) + '%' }}</dd><dd class="metric-foot">{{ result.closedTrades }} operações encerradas</dd></div>
+          <div class="metric-card"><dt class="metric-top">Comprar e manter</dt><dd class="metric-value" :class="{ positive: result.benchmarkReturnPct > 0, negative: result.benchmarkReturnPct < 0 }">{{ percent(result.benchmarkReturnPct) }}</dd><dd class="metric-foot">Mesma carteira e capital inicial</dd></div>
+        </dl>
+        <section class="panel">
+          <div class="panel-header"><div><h2>Retorno acumulado</h2><p>Variação percentual sobre o capital inicial de cada teste.</p></div></div>
+          <div class="panel-body">
+            <ClientOnly>
+              <LineChart :series="curves" percentage :height="316" />
+              <template #fallback><div class="loading-line" role="status">Preparando gráfico…</div></template>
+            </ClientOnly>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Registro e reprodução</h2>
+            <UButton :to="`/api/lab/backtests/${selectedId}/data`" external color="neutral" variant="outline" size="sm" icon="i-lucide-download">Exportar dados de entrada</UButton>
+          </div>
+          <div class="panel-body reproduction">
+            <dl class="detail-list">
+              <div class="detail-row"><dt>Taxas simuladas</dt><dd>{{ money(result.totalFees) }} USDT</dd></div>
+              <div class="detail-row"><dt>Fator de lucro</dt><dd>{{ result.profitFactor === null ? 'Não definido' : money(result.profitFactor) }}</dd></div>
+              <div class="detail-row"><dt>Versão do motor</dt><dd>{{ result.engineVersion }}</dd></div>
+              <div class="detail-row"><dt>Ativos com observação de cobertura</dt><dd>{{ coverage.length }}</dd></div>
+            </dl>
+            <ul v-if="coverage.length" class="small-info coverage-list">
+              <li v-for="row in coverage" :key="row.symbol"><strong>{{ row.symbol }}</strong> · {{ row.warning }}</li>
+            </ul>
+            <div><p class="field-label">SHA-256 dos dados</p><pre class="code-block">{{ result.dataHash }}</pre></div>
+            <p class="helper">As posições ainda abertas são avaliadas pelo último fechamento disponível. O patrimônio também inclui o saldo em caixa.</p>
+          </div>
+        </section>
+      </template>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.backtest-form { display: grid; grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); gap: .9rem 1rem; }
+.selected-test { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.test-progress { display: block; width: 6rem; max-width: 100%; height: .35rem; margin-top: .55rem; accent-color: var(--accent); }
+.comparison-cell { text-align: center; }
+.compare-check { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; margin: 0; }
+.compare-check span { display: none; }
+.result-heading, .result-exports { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.result-heading { justify-content: space-between; }
+.result-heading h2 { font-size: 1.5rem; margin-bottom: .35rem; }
+.result-panel { padding-top: .45rem; }
+.reproduction { display: grid; gap: 1rem; }
+.coverage-list { display: grid; gap: .35rem; }
+@container (min-width: 42rem) and (max-width: 49rem) {
+  .backtest-table { --table-padding: .45rem; }
+  .backtest-table td { font-size: .8125rem; }
+}
+@container (max-width: 42rem) {
+  .compare-check span { display: inline; }
+  .backtest-table .comparison-cell, .backtest-table .table-action { align-self: end; }
+}
+@media (max-width: 42rem) {
+  .backtest-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  .bt-strategy, .bt-capital { grid-column: 1 / -1; }
+}
+</style>

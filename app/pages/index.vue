@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { PORTFOLIO } from '#shared/data/portfolio'
 import { compact, dateTime, money, percent, price } from '../utils/format'
-const { state, isAdmin } = useLab(), market = useMarket()
+
+const { state, isAdmin, error } = useLab()
+const market = useMarket()
 const active = computed(() => state.value?.experiments.filter(row => row.experiment.status !== 'closed') ?? [])
 const buckets = computed(() => state.value?.positions.filter(position => active.value.some(row => row.experiment.id === position.experimentId)) ?? [])
 const equity = computed(() => buckets.value.reduce((sum, p) => sum + Number(p.cash) + Number(p.quantity) * (market.quotes.value[p.symbol]?.price ?? Number(p.markPrice)), 0))
@@ -10,12 +12,126 @@ const pnl = computed(() => equity.value - budget.value)
 const openPositions = computed(() => buckets.value.filter(p => Number(p.quantity) > 0).length)
 const completed = computed(() => state.value?.backtests.filter(job => job.status === 'completed') ?? [])
 const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
+const watchlist = computed(() => PORTFOLIO.slice(0, 6).map(coin => ({ ...coin, quote: market.quotes.value[coin.symbol] })))
+async function openMarket(symbol: string) {
+  market.select(symbol)
+  await navigateTo('/mercado')
+}
 </script>
+
 <template>
-  <div class="page-heading"><div><div class="eyebrow">SEU LABORATÓRIO, EM MOVIMENTO</div><h1>Visão geral</h1><p>Mercado ao vivo, estratégias em teste e cada decisão no seu lugar.</p></div><NuxtLink to="/backtests"><UButton icon="i-lucide-plus" :disabled="!isAdmin">Novo experimento</UButton></NuxtLink></div>
-  <div class="metrics-grid"><div class="metric-card"><div class="metric-top"><span>Patrimônio em teste</span><UIcon name="i-lucide-wallet" /></div><div class="metric-value">{{ state ? money(equity) : '—' }}<small>USDT</small></div><div class="metric-foot">{{ active.length ? `${active.length} experimento(s) com capital reservado` : 'Aguardando o primeiro experimento demo' }}</div></div><div class="metric-card"><div class="metric-top"><span>Resultado dos experimentos</span><UIcon name="i-lucide-trending-up" /></div><div class="metric-value" :class="pnl >= 0 ? 'positive' : 'negative'">{{ state ? `${pnl > 0 ? '+' : ''}${money(pnl)}` : '—' }}<small>USDT</small></div><div class="metric-foot"><span v-if="budget" :class="pnl >= 0 ? 'positive' : 'negative'">{{ percent(pnl / budget * 100) }}</span><span v-else>Resultado de operações demo confirmadas</span></div></div><div class="metric-card"><div class="metric-top"><span>Posições abertas</span><UIcon name="i-lucide-chart-no-axes-combined" /></div><div class="metric-value">{{ state ? openPositions : '—' }}<small>posições</small></div><div class="metric-foot">Carteira fixa de 40 pares Spot / USDT</div></div><div class="metric-card"><div class="metric-top"><span>Testes históricos</span><UIcon name="i-lucide-flask-conical" /></div><div class="metric-value">{{ state ? completed.length : '—' }}<small>concluídos</small></div><div class="metric-foot">{{ state?.backtests.some(job => job.status === 'running') ? 'Há um teste em processamento' : 'Compare indicadores com o mesmo histórico' }}</div></div></div>
-  <div class="chart-layout"><MarketPanel /><OrderPanel /></div>
-  <section class="panel mb-6"><div class="panel-header"><div><h2>Últimas operações</h2><p>Ordens e execuções da sua conta Binance Demo</p></div><NuxtLink to="/operacoes" class="text-link">Ver todas<UIcon name="i-lucide-arrow-up-right" /></NuxtLink></div><OrdersTable :limit="5" /></section>
-  <div class="lower-grid"><section class="panel"><div class="panel-header"><div><h2>Carteira de pesquisa</h2><p>Seleção por liquidez e recorrência · 40 criptomoedas</p></div><NuxtLink to="/carteira" class="text-link">Explorar<UIcon name="i-lucide-arrow-up-right" /></NuxtLink></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Ativo</th><th class="align-right">Preço (USDT)</th><th class="align-right">24h</th><th class="align-right">Volume 24h</th></tr></thead><tbody><tr v-for="coin in PORTFOLIO.slice(0, 6)" :key="coin.symbol" class="cursor-pointer" @click="market.select(coin.symbol)"><td><div class="table-coin"><CoinAvatar :asset="coin.asset" small /><div><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></div></div></td><td class="align-right">{{ market.quotes.value[coin.symbol] ? price(market.quotes.value[coin.symbol]!.price) : '—' }}</td><td class="align-right" :class="(market.quotes.value[coin.symbol]?.changePct ?? 0) >= 0 ? 'positive' : 'negative'">{{ percent(market.quotes.value[coin.symbol]?.changePct) }}</td><td class="align-right muted">{{ market.quotes.value[coin.symbol] ? compact(market.quotes.value[coin.symbol]!.quoteVolume) : '—' }}</td></tr></tbody></table></div><div class="table-footer"><span>Clique em um ativo para abrir seu gráfico</span><span>Fonte: Binance Spot</span></div></section><section class="panel"><div class="panel-header"><div><h2>Atividade do laboratório</h2><p>Sinais calculados após o fechamento das velas</p></div><UIcon name="i-lucide-radio" class="text-slate-500" /></div><div v-if="state?.signals.length" class="activity-list"><div v-for="signal in state.signals.slice(0, 6)" :key="signal.id" class="activity-item"><span class="activity-icon" :class="signal.decision === 'BUY' ? 'positive' : signal.decision === 'SELL' ? 'negative' : 'muted'"><UIcon :name="signal.decision === 'HOLD' ? 'i-lucide-scan-line' : 'i-lucide-arrow-left-right'" /></span><div><strong>{{ signal.symbol.replace('USDT', ' / USDT') }} <span class="muted font-normal">· {{ experimentName(signal.experimentId) }}</span></strong><p>{{ signal.reason }}</p><small>{{ dateTime(signal.createdAt) }}</small></div></div></div><div v-else class="empty-state"><div class="empty-icon"><UIcon name="i-lucide-radio" /></div><h3>Pronto para observar o mercado.</h3><p>Crie uma estratégia, compare seu histórico e ative um experimento. Os sinais e seus motivos serão registrados aqui.</p><NuxtLink to="/estrategias" class="text-link">Conhecer as estratégias <UIcon name="i-lucide-arrow-right" /></NuxtLink></div><div class="table-footer"><span>Motor {{ state?.settings.tradingEnabled ? 'habilitado' : 'aguardando ativação' }}</span><span>{{ state?.settings.lastWorkerAt ? dateTime(state.settings.lastWorkerAt) : 'Sem processamento ainda' }}</span></div></section></div>
+  <PageHeading title="Visão geral" description="Acompanhe o capital em teste, as cotações e as últimas operações do laboratório.">
+    <UButton v-if="isAdmin" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
+  </PageHeading>
+  <div class="page-stack">
+    <dl class="metrics-grid" aria-label="Resumo do laboratório">
+      <div class="metric-card">
+        <dt class="metric-top"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
+        <dd class="metric-value">{{ state ? money(equity) : '—' }}<small>USDT</small></dd>
+        <dd class="metric-foot">{{ state ? `${active.length} ${active.length === 1 ? 'experimento aberto' : 'experimentos abertos'}` : 'Capital dos experimentos demo' }}</dd>
+      </div>
+      <div class="metric-card">
+        <dt class="metric-top"><UIcon name="i-lucide-trending-up" aria-hidden="true" /> Resultado demo</dt>
+        <dd class="metric-value" :class="{ positive: state && pnl > 0, negative: state && pnl < 0 }">
+          {{ state ? `${pnl > 0 ? '+' : ''}${money(pnl)}` : '—' }}<small>USDT</small>
+        </dd>
+        <dd class="metric-foot">{{ budget ? `${percent(pnl / budget * 100)} sobre o capital inicial` : 'Patrimônio menos capital inicial' }}</dd>
+      </div>
+      <div class="metric-card">
+        <dt class="metric-top"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
+        <dd class="metric-value">{{ state ? openPositions : '—' }}</dd>
+        <dd class="metric-foot">Carteira de 40 pares Spot / USDT</dd>
+      </div>
+      <div class="metric-card">
+        <dt class="metric-top"><UIcon name="i-lucide-flask-conical" aria-hidden="true" /> Testes concluídos</dt>
+        <dd class="metric-value">{{ state ? completed.length : '—' }}</dd>
+        <dd class="metric-foot">{{ state?.backtests.some(job => job.status === 'running') ? 'Há um teste em processamento' : 'Testes históricos finalizados' }}</dd>
+      </div>
+    </dl>
+    <div class="chart-layout">
+      <MarketPanel />
+      <OrderPanel />
+    </div>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Últimas ordens demo</h2>
+        <NuxtLink to="/operacoes#historico" class="text-link">Ver histórico <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+      </div>
+      <OrdersTable :limit="5" />
+    </section>
+    <div class="lower-grid">
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Carteira de pesquisa</h2>
+            <p>Primeiros ativos da seleção por liquidez e frequência.</p>
+          </div>
+          <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Ativo</th>
+                <th scope="col" role="columnheader" class="align-right">Preço (USDT)</th>
+                <th scope="col" role="columnheader" class="align-right">Variação 24h</th>
+                <th scope="col" role="columnheader" class="align-right">Volume 24h</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr v-for="coin in watchlist" :key="coin.symbol" role="row">
+                <td role="cell" class="table-identity">
+                  <button type="button" class="table-coin asset-button" @click="openMarket(coin.symbol)">
+                    <CoinAvatar :asset="coin.asset" small />
+                    <span class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></span>
+                    <span class="sr-only">Abrir gráfico</span>
+                  </button>
+                </td>
+                <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
+                <td role="cell" class="align-right" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }" data-label="Variação 24h">{{ percent(coin.quote?.changePct) }}</td>
+                <td role="cell" class="align-right muted" data-label="Volume 24h">{{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-footer"><span>Fonte das cotações · Binance Spot</span></div>
+      </section>
+      <section class="panel">
+        <div class="panel-header">
+          <div><h2>Sinais recentes</h2><p>Decisões calculadas no fechamento das velas.</p></div>
+        </div>
+        <div v-if="!state" class="loading-line" role="status">{{ error ? 'Sinais indisponíveis.' : 'Carregando sinais…' }}</div>
+        <ul v-else-if="state.signals.length" class="activity-list">
+          <li v-for="signal in state.signals.slice(0, 6)" :key="signal.id" class="activity-item">
+            <StatusBadge :status="signal.decision" />
+            <div>
+              <strong>{{ signal.symbol.replace('USDT', ' / USDT') }}</strong>
+              <p class="helper">{{ signal.reason }}</p>
+              <div class="meta-text mt-1">{{ experimentName(signal.experimentId) }} · {{ dateTime(signal.createdAt) }}</div>
+            </div>
+          </li>
+        </ul>
+        <div v-else class="empty-state">
+          <UIcon name="i-lucide-radio" class="empty-icon" aria-hidden="true" />
+          <h3>Nenhum sinal registrado</h3>
+          <p>Os sinais e seus motivos aparecem quando um experimento começa a avaliar as regras da estratégia.</p>
+          <NuxtLink to="/estrategias" class="text-link">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+        </div>
+        <div v-if="state" class="table-footer">
+          <span>{{ state?.settings.tradingEnabled ? 'Envio demo habilitado' : 'Envio demo suspenso' }}</span>
+          <span>{{ state?.settings.lastWorkerAt ? dateTime(state.settings.lastWorkerAt) : 'Sem processamento recente' }}</span>
+        </div>
+      </section>
+    </div>
+  </div>
 </template>
-<style scoped>.activity-list{padding:3px 20px}.activity-item{display:flex;gap:11px;padding:15px 0;border-bottom:1px solid #222a37}.activity-item:last-child{border:0}.activity-icon{background:#202936;border:1px solid #2e3849;display:flex;align-items:center;justify-content:center;width:29px;height:29px;border-radius:7px;flex-shrink:0}.activity-item strong{font-size:0.8125rem;display:block}.activity-item p{font-size:0.8125rem;line-height:1.7;color:#8495ac;margin-top:5px}.activity-item small{font-size:0.75rem;color:#566b86;display:block;margin-top:6px}</style>
+
+<style scoped>
+.asset-button { min-height: 2.75rem; }
+.asset-button:hover strong { color: var(--accent); }
+.activity-list { padding-inline: var(--panel-padding); }
+.activity-item { display: flex; align-items: start; gap: .65rem; padding: .85rem 0; overflow-wrap: anywhere; }
+.activity-item + .activity-item { border-top: 1px solid var(--line); }
+.activity-item .status-badge { flex: none; margin-top: .12rem; }
+.activity-item strong { font-size: .875rem; }
+</style>

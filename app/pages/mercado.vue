@@ -1,26 +1,31 @@
 <script setup lang="ts">
 const market = useMarket()
 const { state } = useLab()
+const symbolLabel = computed(() => market.symbol.value.replace('USDT', ' / USDT'))
+const symbolOrders = computed(() => state.value?.orders.filter(order => order.symbol === market.symbol.value).length)
 </script>
 <template>
   <div class="live-market-page">
-    <div class="page-heading">
-      <div>
-        <h1>Mercado ao vivo</h1>
-        <p>Acompanhe os preços, os indicadores e as operações demo no gráfico.</p>
+    <PageHeading title="Mercado ao vivo" description="Acompanhe preços da Binance Spot, indicadores e execuções da conta Demo." />
+    <div class="page-stack">
+      <div class="chart-layout">
+        <MarketPanel />
+        <OrderPanel />
       </div>
-    </div>
-    <div class="chart-layout"><MarketPanel /><OrderPanel standalone /></div>
-    <section class="panel">
-      <div class="panel-header">
-        <div>
-          <h2>Operações de {{ market.symbol.value.replace('USDT', ' / USDT') }}</h2>
-          <p>As marcações no gráfico usam os preços das execuções confirmadas na Binance Demo.</p>
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Ordens de {{ symbolLabel }}</h2>
+            <p>As marcações de compra e venda usam os preços confirmados na Binance Demo.</p>
+          </div>
+          <span v-if="symbolOrders !== undefined" class="meta-text">{{ symbolOrders }} {{ symbolOrders === 1 ? 'ordem' : 'ordens' }}</span>
         </div>
-        <span class="tag">{{ state?.orders.filter(order => order.symbol === market.symbol.value).length ?? 0 }} ordens</span>
-      </div>
-      <OrdersTable :symbol="market.symbol.value" :limit="20" />
-    </section>
+        <OrdersTable :symbol="market.symbol.value" :limit="20" />
+      </section>
+    </div>
   </div>
 </template>
-<style scoped>.live-market-page :deep(.market-chart){height:520px}@media(max-width:760px){.live-market-page :deep(.market-chart){height:400px}}</style>
+
+<style scoped>
+.live-market-page { --chart-height: 27rem; --mobile-chart-height: 21rem; }
+</style>

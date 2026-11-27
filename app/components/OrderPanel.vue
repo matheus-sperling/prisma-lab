@@ -1,12 +1,26 @@
 <script setup lang="ts">
 import { money, price } from '../utils/format'
-const props = defineProps<{ standalone?: boolean }>()
-const { state, api, refresh, isAdmin } = useLab(), market = useMarket(), toast = useToast()
+const { state, api, refresh, isAdmin, error } = useLab(), market = useMarket(), toast = useToast()
 const selectedExperiment = useState<string>('selected-experiment', () => '')
 const side = ref<'BUY' | 'SELL'>('BUY'), confirmOpen = ref(false), busy = ref(false)
 const runs = computed(() => state.value?.experiments.filter(row => ['active', 'paused'].includes(row.experiment.status)) ?? [])
+const selectedRun = computed(() => runs.value.find(row => row.experiment.id === selectedExperiment.value))
 const bucket = computed(() => state.value?.positions.find(item => item.experimentId === selectedExperiment.value && item.symbol === market.symbol.value))
-const allowed = computed(() => isAdmin.value && !!bucket.value && !!state.value?.settings.tradingEnabled && !!state.value?.settings.environmentAllowsTrading && (side.value === 'BUY' ? Number(bucket.value?.cash) > 0 && Number(bucket.value?.quantity) === 0 && runs.value.find(row => row.experiment.id === selectedExperiment.value)?.experiment.status === 'active' : Number(bucket.value?.quantity) > 0))
+const asset = computed(() => market.symbol.value.replace('USDT', ''))
+const ticker = computed(() => market.quotes.value[market.symbol.value])
+const blocked = computed(() => {
+  const settings = state.value?.settings
+  if (!settings?.credentialsReady) return 'Configure a conexão com a Binance Demo para enviar ordens.'
+  if (!settings.environmentAllowsTrading || !settings.tradingEnabled) return 'O envio de ordens demo está suspenso nas configurações.'
+  if (!runs.value.length) return 'Crie um experimento demo para reservar capital.'
+  if (!selectedRun.value) return 'Selecione um experimento ativo ou pausado.'
+  if (!bucket.value) return 'Não há reserva deste ativo no experimento.'
+  if (side.value === 'SELL') return Number(bucket.value.quantity) > 0 ? '' : 'Este experimento não tem posição para vender.'
+  if (selectedRun.value.experiment.status === 'paused') return 'As novas compras estão pausadas neste experimento.'
+  if (Number(bucket.value.quantity) > 0) return 'Já existe uma posição aberta neste ativo.'
+  return Number(bucket.value.cash) > 0 ? '' : 'O caixa reservado para este ativo está zerado.'
+})
+const allowed = computed(() => isAdmin.value && !blocked.value)
 const requestId = ref('')
 function confirm() { requestId.value = crypto.randomUUID(); confirmOpen.value = true }
 async function send() {
@@ -14,5 +28,88 @@ async function send() {
   try { const order = await api<{ status: string; lastError: string | null }>('orders/manual', { experimentId: selectedExperiment.value, symbol: market.symbol.value, side: side.value, requestId: requestId.value }); toast.add({ title: order.status === 'FILLED' ? 'Operação demo executada' : 'Ordem registrada', description: order.lastError ?? 'O estado confirmado está no histórico de operações.', color: order.status === 'REJECTED' ? 'error' : 'success' }); confirmOpen.value = false; await refresh() } catch { /* The error toast comes from the API helper. Keep the same request ID for retry. */ } finally { busy.value = false }
 }
 </script>
-<template><section class="panel order-panel" :class="{ standalone: props.standalone }"><div class="panel-header"><h2>Ordem demo</h2><span class="tag">SPOT</span></div><div class="order-form"><div class="order-side"><button class="buy" :class="{ active: side === 'BUY' }" :aria-pressed="side === 'BUY'" @click="side = 'BUY'">Comprar</button><button class="sell" :class="{ active: side === 'SELL' }" :aria-pressed="side === 'SELL'" @click="side = 'SELL'">Vender</button></div><div class="form-group"><label for="order-experiment">Experimento</label><select id="order-experiment" v-model="selectedExperiment"><option value="">Selecione um experimento</option><option v-for="row in runs" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option></select></div><div class="form-group"><label>Tipo de ordem</label><div class="order-type">A mercado <span>MARKET</span></div></div><div class="order-summary"><div class="detail-row"><span>Par</span><strong>{{ market.symbol.value.replace('USDT', ' / USDT') }}</strong></div><div class="detail-row"><span>Preço de referência</span><span>{{ market.quotes.value[market.symbol.value] ? price(market.quotes.value[market.symbol.value]!.price) : '—' }}</span></div><div class="detail-row"><span>Caixa reservado</span><span>{{ bucket ? money(bucket.cash) : '—' }} <span class="muted">USDT</span></span></div><div class="detail-row"><span>Posição do teste</span><span>{{ bucket ? price(bucket.quantity) : '—' }} <span class="muted">{{ market.symbol.value.replace('USDT', '') }}</span></span></div></div><UButton block :color="side === 'BUY' ? 'success' : 'error'" :disabled="!allowed" :icon="side === 'BUY' ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'" @click="confirm">{{ side === 'BUY' ? 'Comprar' : 'Vender' }} {{ market.symbol.value.replace('USDT', '') }}</UButton><p class="order-note">A operação usa a reserva desta moeda no experimento. Intervenções manuais ficam identificadas na pesquisa.</p><div v-if="!state?.settings.credentialsReady" class="small-info mt-5"><UIcon name="i-lucide-unplug" class="shrink-0 mt-0.5" /><div>Conecte sua conta Binance Demo para habilitar as operações.<NuxtLink v-if="isAdmin" to="/configuracoes" class="text-link block mt-2">Configurar conexão <UIcon name="i-lucide-arrow-right" /></NuxtLink></div></div><div v-else-if="!isAdmin" class="small-info mt-5">Seu acesso permite acompanhar os resultados. Os controles de operação são do administrador.</div></div><ConfirmDialog :open="confirmOpen" :busy="busy" :title="`${side === 'BUY' ? 'Comprar' : 'Vender'} ${market.symbol.value.replace('USDT', '')} na Demo?`" :description="side === 'BUY' ? `Usar até ${money(Number(bucket?.cash ?? 0) / 1.01)} USDT da reserva deste experimento. A execução será a mercado, com preço confirmado pela Binance Demo.` : `Vender a posição de ${price(bucket?.quantity)} pertencente a este experimento. A operação será registrada como intervenção manual.`" confirm-label="Enviar ordem demo" @close="confirmOpen = false" @confirm="send" /></section></template>
-<style scoped>.order-type{padding:11px;border:1px solid #2d3747;border-radius:7px;font-size:0.875rem;display:flex;justify-content:space-between}.order-type span{color:#6a7c93;font-size:0.75rem}</style>
+
+<template>
+  <section id="ordem-demo" class="panel order-panel">
+    <div class="panel-header">
+      <h2>Ordem demo</h2>
+      <UIcon name="i-lucide-flask-conical" class="meta-text text-lg" aria-hidden="true" />
+    </div>
+    <div v-if="!state" class="loading-line" role="status">{{ error ? 'Ordem demo indisponível.' : 'Aguardando dados do laboratório…' }}</div>
+    <div v-else-if="!isAdmin" class="panel-body">
+      <p class="helper">Seu acesso é de leitura. Acompanhe as execuções no histórico de ordens.</p>
+      <NuxtLink to="/operacoes" class="text-link">Ver operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+    </div>
+    <div v-else class="panel-body order-form">
+      <div class="segment-control order-side" role="group" aria-label="Tipo de operação">
+        <button type="button" class="buy" :aria-pressed="side === 'BUY'" @click="side = 'BUY'">
+          <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /> Comprar
+        </button>
+        <button type="button" class="sell" :aria-pressed="side === 'SELL'" @click="side = 'SELL'">
+          <UIcon name="i-lucide-arrow-down-right" aria-hidden="true" /> Vender
+        </button>
+      </div>
+      <div class="form-group">
+        <label for="order-experiment">Experimento</label>
+        <select id="order-experiment" v-model="selectedExperiment" :disabled="!runs.length">
+          <option value="">{{ runs.length ? 'Escolha um teste' : 'Nenhum disponível' }}</option>
+          <option v-for="row in runs" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option>
+        </select>
+      </div>
+      <dl class="detail-list order-summary">
+        <div class="detail-row"><dt>Par</dt><dd>{{ asset }} / USDT</dd></div>
+        <div class="detail-row"><dt>Tipo de ordem</dt><dd>A mercado</dd></div>
+        <div class="detail-row"><dt>Preço de referência</dt><dd>{{ ticker ? price(ticker.price) : '—' }}</dd></div>
+        <div class="detail-row"><dt>Caixa reservado</dt><dd>{{ bucket ? money(bucket.cash) : '—' }} <span class="muted">USDT</span></dd></div>
+        <div class="detail-row"><dt>Posição do teste</dt><dd>{{ bucket ? price(bucket.quantity) : '—' }} <span class="muted">{{ asset }}</span></dd></div>
+      </dl>
+      <UButton
+        block
+        class="order-submit"
+        :color="side === 'BUY' ? 'success' : 'error'"
+        :disabled="!allowed"
+        :icon="side === 'BUY' ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'"
+        @click="confirm"
+      >{{ side === 'BUY' ? 'Comprar' : 'Vender' }} {{ asset }}</UButton>
+      <div v-if="blocked" class="small-info">
+        <UIcon name="i-lucide-info" aria-hidden="true" />
+        <div>
+          <p>{{ blocked }}</p>
+          <NuxtLink
+            v-if="!state.settings.credentialsReady || !state.settings.environmentAllowsTrading || !state.settings.tradingEnabled"
+            :to="state.settings.credentialsReady ? '/configuracoes#execucao' : '/configuracoes#conexao'"
+            class="text-link"
+          >
+            Abrir configurações <UIcon name="i-lucide-arrow-right" aria-hidden="true" />
+          </NuxtLink>
+          <NuxtLink v-else-if="!runs.length" to="/operacoes" class="text-link">
+            Abrir operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" />
+          </NuxtLink>
+        </div>
+      </div>
+      <p v-else class="helper">A operação usa a reserva desta moeda. A intervenção manual fica registrada na pesquisa.</p>
+    </div>
+    <ConfirmDialog
+      :open="confirmOpen"
+      :busy="busy"
+      :title="`${side === 'BUY' ? 'Comprar' : 'Vender'} ${asset} na Demo?`"
+      :description="side === 'BUY'
+        ? `Usar até ${money(Number(bucket?.cash ?? 0) / 1.01)} USDT da reserva deste experimento. A execução será a mercado, com preço confirmado pela Binance Demo.`
+        : `Vender a posição de ${price(bucket?.quantity)} pertencente a este experimento. A operação será registrada como intervenção manual.`"
+      confirm-label="Enviar ordem demo"
+      @close="confirmOpen = false"
+      @confirm="send"
+    />
+  </section>
+</template>
+
+<style scoped>
+.order-form { display: grid; gap: .9rem; }
+.order-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.order-side button { display: flex; align-items: center; justify-content: center; gap: .3rem; padding-inline: .4rem; }
+.order-side .buy[aria-pressed=true] { color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--field)); }
+.order-side .sell[aria-pressed=true] { color: var(--red); background: color-mix(in srgb, var(--red) 14%, var(--field)); }
+.order-summary { border-block: 1px solid var(--line); }
+.order-submit:disabled { opacity: 1; background: var(--panel-raised); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.small-info .text-link { margin-block: 0 -.5rem; }
+</style>

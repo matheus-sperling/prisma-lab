@@ -1,15 +1,257 @@
 <script setup lang="ts">
 import type { ExperimentRow } from '#shared/types/api'
 import { dateTime, money, percent, price } from '../utils/format'
-const { state, isAdmin, api, refresh } = useLab(), market = useMarket(), toast = useToast()
-const showCreate = ref(false), name = ref(''), version = ref(''), budget = ref(1000), busy = ref(false), filter = ref('')
+
+const { state, isAdmin, api, refresh, error } = useLab()
+const market = useMarket()
+const toast = useToast()
+const route = useRoute()
+const showCreate = ref(route.query.novo === '1')
+const name = ref('')
+const version = ref('')
+const budget = ref(1000)
+const busy = ref(false)
+const filter = ref('')
+const createInput = useTemplateRef<HTMLInputElement>('createInput')
 const confirmation = ref<{ row: ExperimentRow; action: 'pause' | 'resume' | 'close' } | null>(null)
-watchEffect(() => { if (!version.value && state.value?.strategies.length) version.value = state.value.strategies[0]!.versionId })
-const positions = computed(() => state.value?.positions.filter(row => Number(row.quantity) > 0 && (!filter.value || row.experimentId === filter.value)) ?? [])
-const activeRuns = computed(() => state.value?.experiments.filter(row => row.experiment.status !== 'closed') ?? [])
-function summary(id: string) { const buckets = state.value?.positions.filter(p => p.experimentId === id) ?? []; const capital = Number(state.value?.experiments.find(row => row.experiment.id === id)?.experiment.budget ?? 0); const equity = buckets.reduce((sum, p) => sum + Number(p.cash) + Number(p.quantity) * (market.quotes.value[p.symbol]?.price ?? Number(p.markPrice)), 0); return { capital, equity, cash: buckets.reduce((sum, p) => sum + Number(p.cash), 0), pnl: equity - capital, open: buckets.filter(p => Number(p.quantity) > 0).length } }
-async function create() { busy.value = true; try { const definition = state.value?.strategies.find(row => row.versionId === version.value); await api('experiments', { name: name.value || `${definition?.name ?? 'Experimento'} · ${definition?.definition.interval ?? '1h'}`, strategyVersionId: version.value, budget: budget.value }); await refresh(); showCreate.value = false; toast.add({ title: 'Experimento demo criado', description: 'O orçamento foi reservado separadamente das outras estratégias.', color: 'success' }) } catch { /* API helper surfaces errors. */ } finally { busy.value = false } }
-async function action() { if (!confirmation.value) return; busy.value = true; try { await api(`experiments/${confirmation.value.row.experiment.id}/action`, { action: confirmation.value.action }); confirmation.value = null; await refresh() } catch { /* Keep the review dialog available. */ } finally { busy.value = false } }
+const confirmations = {
+  pause: { title: 'Pausar novas entradas?', description: 'O experimento deixa de comprar. As saídas pelas regras continuam sendo avaliadas para as posições abertas.', label: 'Pausar entradas' },
+  resume: { title: 'Retomar entradas?', description: 'O experimento voltará a avaliar novas compras nos próximos fechamentos de vela.', label: 'Retomar entradas' },
+  close: { title: 'Encerrar este experimento?', description: 'As posições deste experimento serão vendidas a mercado na conta demo. Resíduos abaixo do mínimo da Binance serão identificados no resultado.', label: 'Encerrar experimento' },
+}
+const confirmationCopy = computed(() => confirmation.value ? confirmations[confirmation.value.action] : null)
+
+watchEffect(() => {
+  if (!version.value && state.value?.strategies.length) version.value = state.value.strategies[0]!.versionId
+})
+
+const pricedPositions = computed(() => state.value?.positions.map(row => {
+  const quantity = Number(row.quantity)
+  const value = quantity * (market.quotes.value[row.symbol]?.price ?? Number(row.markPrice))
+  return { ...row, quantity, value, pnl: value - Number(row.costBasis) }
+}) ?? [])
+const positions = computed(() => pricedPositions.value.filter(row => row.quantity > 0 && (!filter.value || row.experimentId === filter.value)))
+const runs = computed(() => {
+  const records = state.value?.experiments ?? []
+  const summaries = new Map(records.map(row => [row.experiment.id, { equity: 0, open: 0 }]))
+  for (const position of pricedPositions.value) {
+    const metrics = summaries.get(position.experimentId)
+    if (!metrics) continue
+    metrics.equity += Number(position.cash) + position.value
+    if (position.quantity > 0) metrics.open++
+  }
+  return records.map(row => {
+    const { equity, open } = summaries.get(row.experiment.id)!
+    const capital = Number(row.experiment.budget)
+    return { ...row, equity, open, returnPct: capital ? (equity - capital) / capital * 100 : null }
+  })
+})
+const activeCount = computed(() => runs.value.filter(row => row.experiment.status !== 'closed').length)
+const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
+
+async function toggleCreate() {
+  showCreate.value = !showCreate.value
+  if (showCreate.value) {
+    await nextTick()
+    createInput.value?.focus()
+  }
+}
+
+async function create() {
+  busy.value = true
+  try {
+    const definition = state.value?.strategies.find(row => row.versionId === version.value)
+    await api('experiments', {
+      name: name.value.trim() || `${definition?.name ?? 'Experimento'} · ${definition?.definition.interval ?? '1h'}`,
+      strategyVersionId: version.value,
+      budget: budget.value,
+    })
+    await refresh()
+    showCreate.value = false
+    toast.add({ title: 'Experimento demo criado', description: 'O orçamento foi reservado separadamente das outras estratégias.', color: 'success' })
+  } catch { /* The API helper reports errors. */ }
+  finally { busy.value = false }
+}
+
+async function action() {
+  if (!confirmation.value) return
+  busy.value = true
+  try {
+    await api(`experiments/${confirmation.value.row.experiment.id}/action`, { action: confirmation.value.action })
+    confirmation.value = null
+    await refresh()
+  } catch { /* Allow retry in the same dialog. */ }
+  finally { busy.value = false }
+}
 </script>
-<template><div class="page-heading"><div><div class="eyebrow">EXECUÇÃO COM SALDO VIRTUAL</div><h1>Operações demo</h1><p>Vários testes, uma conta demo e um livro de posições separado para cada experimento.</p></div><UButton v-if="isAdmin" icon="i-lucide-plus" @click="showCreate = !showCreate">Novo experimento demo</UButton></div><div v-if="state && !state.settings.credentialsReady" class="notice"><UIcon name="i-lucide-unplug" /><span>A conexão com sua conta Binance Demo ainda precisa ser configurada para enviar ordens.</span><NuxtLink v-if="isAdmin" to="/configuracoes">Configurar conexão</NuxtLink></div><div v-if="state?.settings.lastWorkerError" class="notice error-notice"><UIcon name="i-lucide-triangle-alert" /><span>{{ state.settings.lastWorkerError }}</span></div><section v-if="showCreate && isAdmin" class="panel mb-6"><div class="panel-header"><h2>Novo experimento demo</h2><button class="icon-button" aria-label="Fechar formulário" @click="showCreate = false"><UIcon name="i-lucide-x" /></button></div><form class="panel-body" @submit.prevent="create"><div class="form-grid"><div class="form-group"><label for="demo-name">Nome do experimento</label><input id="demo-name" v-model="name" placeholder="Ex.: RSI 1h · novembro" maxlength="90" /></div><div class="form-group"><label for="demo-strategy">Estratégia</label><select id="demo-strategy" v-model="version"><option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option></select></div><div class="form-group"><label for="demo-budget">Orçamento total (USDT)</label><input id="demo-budget" v-model.number="budget" type="number" min="200" max="100000000" step="any" required /><small>Capital separado dos demais testes e reservado sobre o saldo USDT disponível na conta demo.</small></div><div class="allocation-preview"><span>Divisão inicial</span><strong>{{ money(budget / 40) }} <small>USDT / moeda</small></strong><p>40 partes iguais · Sem alavancagem</p></div></div><div class="flex justify-between gap-5 items-center flex-wrap"><p class="helper">O envio depende do controle geral habilitado. Até cinco experimentos demo podem permanecer abertos.</p><UButton type="submit" :loading="busy" :disabled="!state?.settings.credentialsReady || !state.settings.environmentAllowsTrading" icon="i-lucide-play">Reservar capital e iniciar</UButton></div></form></section><div class="strategy-grid mb-6"><section v-for="row in state?.experiments" :key="row.experiment.id" class="panel strategy-card"><div class="flex justify-between gap-3 items-start"><div><h2>{{ row.experiment.name }}</h2><p class="!min-h-0 !mb-3">{{ row.definition.name }} · {{ row.definition.interval }} · {{ dateTime(row.experiment.createdAt, true) }}</p></div><StatusBadge :status="row.experiment.status" /></div><div class="run-metrics"><div><label>Patrimônio</label><strong>{{ money(summary(row.experiment.id).equity) }} <small>USDT</small></strong></div><div><label>Resultado</label><strong :class="summary(row.experiment.id).pnl >= 0 ? 'positive' : 'negative'">{{ percent(summary(row.experiment.id).capital ? summary(row.experiment.id).pnl / summary(row.experiment.id).capital * 100 : null) }}</strong></div><div><label>Posições</label><strong>{{ summary(row.experiment.id).open }}</strong></div></div><p v-if="row.experiment.reason" class="helper !min-h-0 !my-4">{{ row.experiment.reason }}</p><span v-if="row.experiment.manualInterventions" class="tag">{{ row.experiment.manualInterventions }} intervenção(ões) manual(is)</span><div class="flex justify-between items-center gap-3 pt-4 mt-5 border-t border-slate-800"><span class="text-xs muted">{{ row.experiment.lastProcessedAt ? 'Verificado ' + dateTime(row.experiment.lastProcessedAt) : 'Aguardando processamento' }}</span><div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex gap-2"><UButton color="neutral" variant="ghost" size="xs" @click="confirmation = { row, action: row.experiment.status === 'paused' ? 'resume' : 'pause' }">{{ row.experiment.status === 'paused' ? 'Retomar' : 'Pausar entradas' }}</UButton><UButton color="error" variant="ghost" size="xs" @click="confirmation = { row, action: 'close' }">Encerrar</UButton></div></div></section></div><section v-if="!state?.experiments.length" class="panel mb-6"><div class="empty-state"><div class="empty-icon"><UIcon name="i-lucide-flask-conical" /></div><h3>Sua conta demo, organizada por experimento.</h3><p>Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste recebe seu próprio orçamento e acompanha as 40 moedas.</p><NuxtLink to="/backtests" class="text-link">Explorar testes históricos<UIcon name="i-lucide-arrow-right" /></NuxtLink></div></section><section class="panel mb-6"><div class="panel-header"><h2>Posições dos experimentos</h2><select v-model="filter" aria-label="Filtrar por experimento" class="!w-auto !text-sm !py-2"><option value="">Todos os experimentos</option><option v-for="row in state?.experiments" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option></select></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Ativo</th><th>Experimento</th><th class="align-right">Quantidade</th><th class="align-right">Preço médio</th><th class="align-right">Valor atual (USDT)</th><th class="align-right">Resultado aberto</th></tr></thead><tbody><tr v-for="position in positions" :key="position.experimentId + position.symbol"><td><div class="table-coin"><CoinAvatar :asset="position.symbol.replace('USDT', '')" small /><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong></div></td><td class="muted">{{ state?.experiments.find(row => row.experiment.id === position.experimentId)?.experiment.name }}</td><td class="align-right">{{ money(position.quantity, 8) }}</td><td class="align-right">{{ price(Number(position.costBasis) / Number(position.quantity)) }}</td><td class="align-right">{{ money(Number(position.quantity) * (market.quotes.value[position.symbol]?.price ?? Number(position.markPrice))) }}</td><td class="align-right" :class="Number(position.quantity) * (market.quotes.value[position.symbol]?.price ?? Number(position.markPrice)) >= Number(position.costBasis) ? 'positive' : 'negative'">{{ money(Number(position.quantity) * (market.quotes.value[position.symbol]?.price ?? Number(position.markPrice)) - Number(position.costBasis)) }}</td></tr></tbody></table><div v-if="!positions.length" class="empty-state !py-8"><p class="!mb-0">Nenhuma posição aberta neste filtro.</p></div></div></section><section class="panel"><div class="panel-header"><h2>Histórico de ordens</h2><span class="tag">BINANCE SPOT DEMO</span></div><OrdersTable :experiment-id="filter" /></section><ConfirmDialog :open="!!confirmation" :busy="busy" :danger="confirmation?.action === 'close'" :title="confirmation?.action === 'close' ? 'Encerrar este experimento?' : confirmation?.action === 'pause' ? 'Pausar novas entradas?' : 'Retomar entradas?'" :description="confirmation?.action === 'close' ? 'As posições deste experimento serão vendidas a mercado na conta demo. Resíduos abaixo do mínimo da Binance serão identificados no resultado.' : confirmation?.action === 'pause' ? 'O experimento deixa de comprar. As saídas pelas regras continuam sendo avaliadas para as posições abertas.' : 'O experimento voltará a avaliar novas compras nos próximos fechamentos de vela.'" @close="confirmation = null" @confirm="action" /></template>
-<style scoped>.allocation-preview{border:1px dashed #3a4a35;background:#b6e66a05;border-radius:8px;padding:16px;align-self:start;margin-top:21px}.allocation-preview>span{font-size:0.8125rem;color:#91a77f}.allocation-preview strong{display:block;font-size:1.75rem;color:#c4dfa7;margin:8px 0}.allocation-preview small{font-size:0.875rem;font-weight:400}.allocation-preview p{font-size:0.8125rem;color:#798f6d}.run-metrics{display:grid;grid-template-columns:1.5fr 1fr .7fr;gap:15px;margin-top:20px}.run-metrics label{font-size:0.75rem;font-weight:400;color:#7c8da6}.run-metrics strong{font-size:1.5rem;font-weight:500}.run-metrics small{font-size:0.8125rem;color:#7788a0;font-weight:400}</style>
+
+<template>
+  <PageHeading title="Operações demo" description="Acompanhe seus experimentos com saldo virtual, posições e histórico de ordens.">
+    <UButton v-if="isAdmin" icon="i-lucide-plus" :aria-expanded="showCreate" :aria-controls="showCreate ? 'novo-experimento' : undefined" @click="toggleCreate">Novo experimento demo</UButton>
+  </PageHeading>
+  <div class="page-stack">
+    <div v-if="state && !state.settings.credentialsReady" class="notice">
+      <UIcon name="i-lucide-unplug" aria-hidden="true" />
+      <span class="notice-message">A conta Binance Demo precisa estar conectada para enviar ordens.</span>
+      <NuxtLink v-if="isAdmin" to="/configuracoes#conexao" class="text-link">Configurar conexão <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+    </div>
+    <div v-if="state?.settings.lastWorkerError" class="notice error-notice" role="status">
+      <UIcon name="i-lucide-triangle-alert" aria-hidden="true" />
+      <span class="notice-message">{{ state.settings.lastWorkerError }}</span>
+    </div>
+    <section v-if="showCreate && isAdmin" id="novo-experimento" class="panel">
+      <div class="panel-header">
+        <h2>Novo experimento demo</h2>
+        <button type="button" class="icon-button" aria-label="Fechar formulário" :disabled="busy" @click="showCreate = false"><UIcon name="i-lucide-x" aria-hidden="true" /></button>
+      </div>
+      <form class="panel-body" @submit.prevent="create">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="demo-name">Nome do experimento <span class="meta-text">(opcional)</span></label>
+            <input id="demo-name" ref="createInput" v-model="name" placeholder="RSI 1h · novembro" minlength="3" maxlength="90" />
+          </div>
+          <div class="form-group">
+            <label for="demo-strategy">Estratégia e versão</label>
+            <select id="demo-strategy" v-model="version" :disabled="!state?.strategies.length" required>
+              <option v-if="!state?.strategies.length" value="">Nenhuma estratégia disponível</option>
+              <option v-for="row in state?.strategies" :key="row.versionId" :value="row.versionId">{{ row.name }} · {{ row.definition.interval }} · v{{ row.currentVersion }}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="demo-budget">Orçamento total (USDT)</label>
+            <input id="demo-budget" v-model.number="budget" type="number" min="200" max="100000000" step="any" required aria-describedby="budget-helper" />
+            <small id="budget-helper">O valor é reservado no saldo disponível da conta Demo e pertence a este experimento.</small>
+          </div>
+          <div class="allocation-preview">
+            <div><span>Reserva por ativo</span><strong>{{ money(Number(budget) / 40) }} <small>USDT</small></strong></div>
+            <p>40 partes iguais · Sem alavancagem</p>
+          </div>
+        </div>
+        <div class="section-actions">
+          <NuxtLink v-if="!version" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <p v-else class="helper">{{ activeCount >= 5 ? 'O limite de cinco experimentos abertos foi atingido.' : 'O controle geral de execução precisa estar habilitado para enviar ordens.' }}</p>
+          <UButton type="submit" :loading="busy" :disabled="!version || !state?.settings.credentialsReady || !state.settings.environmentAllowsTrading || activeCount >= 5" icon="i-lucide-play">Reservar capital e iniciar</UButton>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="experimentos-heading" class="experiment-section">
+      <div class="experiment-heading">
+        <h2 id="experimentos-heading">Experimentos</h2>
+        <span v-if="state" class="meta-text">{{ activeCount }} de 5 abertos</span>
+      </div>
+      <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Experimentos indisponíveis.' : 'Carregando experimentos…' }}</div>
+      <div v-else-if="runs.length" class="experiment-grid">
+        <article v-for="row in runs" :key="row.experiment.id" class="panel experiment-card">
+          <div class="experiment-card-heading">
+            <div>
+              <h3>{{ row.experiment.name }}</h3>
+              <p class="meta-text">{{ row.definition.name }} · {{ row.definition.interval }} · {{ dateTime(row.experiment.createdAt, true) }}</p>
+            </div>
+            <StatusBadge :status="row.experiment.status" />
+          </div>
+          <dl class="run-metrics">
+            <div><dt>Patrimônio</dt><dd>{{ money(row.equity) }} <small>USDT</small></dd></div>
+            <div><dt>Retorno</dt><dd :class="{ positive: (row.returnPct ?? 0) > 0, negative: (row.returnPct ?? 0) < 0 }">{{ percent(row.returnPct) }}</dd></div>
+            <div><dt>Posições</dt><dd>{{ row.open }}</dd></div>
+          </dl>
+          <p v-if="row.experiment.reason" class="helper experiment-reason">{{ row.experiment.reason }}</p>
+          <div class="experiment-card-actions">
+            <div class="meta-text">
+              <p>{{ row.experiment.lastProcessedAt ? 'Verificado ' + dateTime(row.experiment.lastProcessedAt) : 'Aguardando processamento' }}</p>
+              <p v-if="row.experiment.manualInterventions">{{ row.experiment.manualInterventions }} {{ row.experiment.manualInterventions === 1 ? 'intervenção manual' : 'intervenções manuais' }}</p>
+            </div>
+            <div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
+              <UButton color="neutral" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: row.experiment.status === 'paused' ? 'resume' : 'pause' }">{{ row.experiment.status === 'paused' ? 'Retomar' : 'Pausar entradas' }}</UButton>
+              <UButton color="error" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: 'close' }">Encerrar</UButton>
+            </div>
+          </div>
+        </article>
+      </div>
+      <div v-else class="panel empty-state">
+        <UIcon name="i-lucide-flask-conical" class="empty-icon" aria-hidden="true" />
+        <h3>Nenhum experimento demo</h3>
+        <p>{{ isAdmin ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
+        <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header positions-heading">
+        <h2>Posições abertas</h2>
+        <div class="experiment-filter">
+          <label for="experiment-filter" class="sr-only">Filtrar posições e ordens por experimento</label>
+          <select id="experiment-filter" v-model="filter">
+            <option value="">Todos os experimentos</option>
+            <option v-for="row in runs" :key="row.experiment.id" :value="row.experiment.id">{{ row.experiment.name }}</option>
+          </select>
+        </div>
+      </div>
+      <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>
+      <div v-else-if="!positions.length" class="empty-state"><p>{{ filter ? 'Nenhuma posição aberta neste experimento.' : 'Nenhuma posição aberta nos experimentos demo.' }}</p></div>
+      <div v-else class="table-wrap">
+        <table class="data-table responsive-table" role="table" aria-label="Posições abertas">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Ativo</th>
+              <th scope="col" role="columnheader">Experimento</th>
+              <th scope="col" role="columnheader" class="align-right">Quantidade</th>
+              <th scope="col" role="columnheader" class="align-right">Preço médio (USDT)</th>
+              <th scope="col" role="columnheader" class="align-right">Valor atual (USDT)</th>
+              <th scope="col" role="columnheader" class="align-right">Resultado aberto (USDT)</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="position in positions" :key="`${position.experimentId}-${position.symbol}`" role="row">
+              <td role="cell" class="table-identity"><div class="table-coin"><CoinAvatar :asset="position.symbol.replace('USDT', '')" small /><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong></div></td>
+              <td role="cell" class="muted table-name" data-label="Experimento">{{ experimentName(position.experimentId) }}</td>
+              <td role="cell" class="align-right" data-label="Quantidade">{{ money(position.quantity, 8) }}</td>
+              <td role="cell" class="align-right" data-label="Preço médio (USDT)">{{ price(Number(position.costBasis) / position.quantity) }}</td>
+              <td role="cell" class="align-right" data-label="Valor atual (USDT)">{{ money(position.value) }}</td>
+              <td role="cell" class="align-right" :class="{ positive: position.pnl > 0, negative: position.pnl < 0 }" data-label="Resultado aberto (USDT)">{{ money(position.pnl) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section id="historico" class="panel">
+      <div class="panel-header"><h2>Histórico de ordens</h2><span class="meta-text">{{ filter ? experimentName(filter) : 'Binance Spot Demo' }}</span></div>
+      <OrdersTable :experiment-id="filter" />
+    </section>
+  </div>
+
+  <ConfirmDialog
+    :open="Boolean(confirmation)"
+    :busy="busy"
+    :danger="confirmation?.action === 'close'"
+    :title="confirmationCopy?.title ?? ''"
+    :description="confirmationCopy?.description ?? ''"
+    :confirm-label="confirmationCopy?.label"
+    @close="confirmation = null"
+    @confirm="action"
+  />
+</template>
+
+<style scoped>
+.allocation-preview { display: grid; align-content: center; gap: .25rem; padding: .75rem .95rem; border: 1px solid var(--line); border-radius: .625rem; background: var(--field); }
+.allocation-preview > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .2rem .6rem; align-items: baseline; }
+.allocation-preview span, .allocation-preview p { color: var(--muted); font-size: .8125rem; }
+.allocation-preview strong { font-size: 1.375rem; font-variant-numeric: tabular-nums; }
+.allocation-preview small { color: var(--faint); font-size: .75rem; }
+.experiment-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; align-items: baseline; margin-bottom: .75rem; }
+.experiment-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.experiment-card { display: flex; flex-direction: column; min-width: 0; padding: var(--panel-padding); }
+.experiment-card-heading, .experiment-card-actions { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .6rem .75rem; }
+.experiment-card-heading > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.experiment-card-heading h3 { font-size: 1.125rem; }
+.experiment-card-heading p { margin-top: .35rem; }
+.run-metrics { display: grid; grid-template-columns: 1.3fr 1fr .6fr; gap: .5rem; padding-block: .85rem; margin-top: .75rem; border-top: 1px solid var(--line); }
+.run-metrics > div { min-width: 0; }
+.run-metrics dt { color: var(--muted); font-size: .8125rem; }
+.run-metrics dd { font-size: 1.1875rem; font-weight: 620; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.run-metrics dd small { color: var(--faint); font-size: .75rem; font-weight: 480; }
+.experiment-reason { padding-bottom: .75rem; }
+.experiment-card-actions { margin-top: auto; padding-top: .65rem; border-top: 1px solid var(--line); align-items: center; }
+.experiment-filter { width: min(100%, 16rem); }
+@media (max-width: 62rem) { .experiment-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>

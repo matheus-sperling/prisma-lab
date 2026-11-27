@@ -1,9 +1,167 @@
 <script setup lang="ts">
 import { PORTFOLIO, PORTFOLIO_SOURCE } from '#shared/data/portfolio'
-import { compact, money, percent, price } from '../utils/format'
-const market = useMarket(), search = ref(''), category = ref(''), sort = ref('rank')
+import { compact, percent, price } from '../utils/format'
+
+const market = useMarket()
+const search = ref('')
+const category = ref('')
+const sort = ref('rank')
+const sourceUrl = `https://docs.google.com/spreadsheets/d/${PORTFOLIO_SOURCE.sheetId}/edit#gid=170850356`
+const portfolioVersion = PORTFOLIO_SOURCE.version
+const portfolioSize = PORTFOLIO.length
 const categories = [...new Set(PORTFOLIO.map(coin => coin.category))].sort()
-const filtered = computed(() => [...PORTFOLIO].filter(coin => `${coin.name} ${coin.asset}`.toLowerCase().includes(search.value.toLowerCase()) && (!category.value || coin.category === category.value)).sort((a, b) => sort.value === 'change' ? (market.quotes.value[b.symbol]?.changePct ?? -Infinity) - (market.quotes.value[a.symbol]?.changePct ?? -Infinity) : sort.value === 'volume' ? (market.quotes.value[b.symbol]?.quoteVolume ?? 0) - (market.quotes.value[a.symbol]?.quoteVolume ?? 0) : a.rank - b.rank))
-async function open(symbol: string) { market.select(symbol); await navigateTo('/mercado') }
+const normalize = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()
+const filtered = computed(() => {
+  const term = normalize(search.value)
+  return PORTFOLIO
+    .filter(coin => normalize(`${coin.name} ${coin.asset} ${coin.symbol}`).includes(term) && (!category.value || coin.category === category.value))
+    .map(coin => ({ ...coin, quote: market.quotes.value[coin.symbol] }))
+    .sort((a, b) => {
+      if (sort.value === 'change') return ((b.quote?.changePct ?? -Infinity) - (a.quote?.changePct ?? -Infinity)) || a.rank - b.rank
+      if (sort.value === 'volume') return ((b.quote?.quoteVolume ?? -Infinity) - (a.quote?.quoteVolume ?? -Infinity)) || a.rank - b.rank
+      return a.rank - b.rank
+    })
+})
+
+function reset() {
+  search.value = ''
+  category.value = ''
+  sort.value = 'rank'
+}
+async function openMarket(symbol: string) {
+  market.select(symbol)
+  await navigateTo('/mercado')
+}
 </script>
-<template><div class="page-heading"><div><div class="eyebrow">UNIVERSO FIXO · {{ PORTFOLIO_SOURCE.version }}</div><h1>Carteira de pesquisa</h1><p>40 criptomoedas selecionadas por volume negociado e frequência no ranking da Binance.</p></div><a :href="`https://docs.google.com/spreadsheets/d/${PORTFOLIO_SOURCE.sheetId}/edit#gid=170850356`" target="_blank" rel="noopener noreferrer"><UButton color="neutral" variant="outline" icon="i-lucide-table-2">Planilha de origem</UButton></a></div><div class="notice"><UIcon name="i-lucide-info" /><span>Seleção de 26/09 a 02/10/2026, incluindo stablecoins. A composição permanece fixa durante os experimentos; as cotações abaixo acompanham o mercado atual.</span></div><section class="panel"><div class="panel-header flex-wrap"><h2>{{ filtered.length }} ativos na seleção</h2><div class="flex gap-3 flex-wrap"><input v-model="search" aria-label="Buscar moeda" placeholder="Buscar moeda ou símbolo…" class="!w-56 !text-xs" /><select v-model="category" aria-label="Filtrar categoria" class="!w-48 !text-xs"><option value="">Todas as categorias</option><option v-for="item in categories" :key="item">{{ item }}</option></select><select v-model="sort" aria-label="Ordenar ativos" class="!w-40 !text-xs"><option value="rank">Ranking da pesquisa</option><option value="change">Variação 24h</option><option value="volume">Volume atual</option></select></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>#</th><th>Criptomoeda</th><th>Categoria</th><th class="align-right">Preço (USDT)</th><th class="align-right">Variação 24h</th><th class="align-right">Volume atual 24h</th><th class="align-right">Aparições</th><th /></tr></thead><tbody><tr v-for="coin in filtered" :key="coin.symbol"><td class="muted">{{ String(coin.rank).padStart(2, '0') }}</td><td><div class="table-coin"><CoinAvatar :asset="coin.asset" /><div><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></div></div></td><td class="muted" :title="coin.description">{{ coin.category }}</td><td class="align-right">{{ market.quotes.value[coin.symbol] ? price(market.quotes.value[coin.symbol]!.price) : '—' }}</td><td class="align-right" :class="(market.quotes.value[coin.symbol]?.changePct ?? 0) >= 0 ? 'positive' : 'negative'">{{ percent(market.quotes.value[coin.symbol]?.changePct) }}</td><td class="align-right">{{ market.quotes.value[coin.symbol] ? compact(market.quotes.value[coin.symbol]!.quoteVolume) : '—' }} <span class="muted text-xs">USDT</span></td><td class="align-right muted">{{ coin.appearances }} / 7 dias</td><td><button class="icon-button" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="open(coin.symbol)"><UIcon name="i-lucide-chart-candlestick" /></button></td></tr></tbody></table><div v-if="!filtered.length" class="empty-state"><h3>Nenhum ativo com este filtro.</h3><p>Altere a busca ou a categoria para visualizar a seleção.</p></div></div><div class="table-footer"><span>Ranking original: volume acumulado × aparições ÷ 7</span><span>Fonte atual: Binance Spot / USDT</span></div></section></template>
+
+<template>
+  <PageHeading title="Carteira de pesquisa" description="Quarenta criptomoedas selecionadas por volume negociado e frequência no ranking da Binance.">
+    <UButton
+      :to="sourceUrl"
+      target="_blank"
+      rel="noopener noreferrer"
+      color="neutral"
+      variant="outline"
+      trailing-icon="i-lucide-external-link"
+    >Planilha de origem</UButton>
+  </PageHeading>
+  <div class="page-stack">
+    <div class="portfolio-source">
+      <UIcon name="i-lucide-calendar-range" aria-hidden="true" />
+      <p><strong>Seleção de 26/09 a 02/10/2026</strong><br>Composição fixa, incluindo stablecoins. As cotações acompanham o mercado da Binance Spot.</p>
+      <span class="meta-text">Versão {{ portfolioVersion }}</span>
+    </div>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Ativos da seleção</h2>
+        <span class="meta-text" role="status">{{ filtered.length }} de {{ portfolioSize }} ativos</span>
+      </div>
+      <div class="portfolio-filters">
+        <div class="form-group">
+          <label for="coin-search">Buscar ativo</label>
+          <div class="portfolio-search">
+            <UIcon name="i-lucide-search" aria-hidden="true" />
+            <input id="coin-search" v-model="search" type="search" placeholder="Nome ou símbolo" autocomplete="off" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="coin-category">Categoria</label>
+          <select id="coin-category" v-model="category">
+            <option value="">Todas</option>
+            <option v-for="item in categories" :key="item">{{ item }}</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="coin-sort">Ordenar por</label>
+          <select id="coin-sort" v-model="sort">
+            <option value="rank">Ranking original</option>
+            <option value="change">Variação 24h</option>
+            <option value="volume">Volume atual</option>
+          </select>
+        </div>
+      </div>
+      <div v-if="filtered.length" class="table-wrap">
+        <table class="data-table responsive-table portfolio-table" role="table" aria-label="Carteira de pesquisa">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Ranking</th>
+              <th scope="col" role="columnheader">Criptomoeda</th>
+              <th scope="col" role="columnheader">Categoria</th>
+              <th scope="col" role="columnheader" class="align-right">Preço (USDT)</th>
+              <th scope="col" role="columnheader" class="align-right">Variação 24h</th>
+              <th scope="col" role="columnheader" class="align-right">Volume 24h (USDT)</th>
+              <th scope="col" role="columnheader" class="align-right">Aparições</th>
+              <th scope="col" role="columnheader"><span class="sr-only">Gráfico</span></th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="coin in filtered" :key="coin.symbol" role="row">
+              <td role="cell" class="muted" data-label="Ranking">{{ coin.rank }}</td>
+              <td role="cell" class="table-identity">
+                <div class="table-coin">
+                  <CoinAvatar :asset="coin.asset" small />
+                  <div class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></div>
+                </div>
+              </td>
+              <td role="cell" class="muted" data-label="Categoria" :title="coin.description">{{ coin.category }}</td>
+              <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
+              <td
+                role="cell"
+                class="align-right"
+                :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }"
+                data-label="Variação 24h"
+              >{{ percent(coin.quote?.changePct) }}</td>
+              <td role="cell" class="align-right" data-label="Volume 24h (USDT)">{{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}</td>
+              <td role="cell" class="align-right muted" data-label="Aparições">{{ coin.appearances }} / 7 dias</td>
+              <td role="cell" class="table-action align-right">
+                <button type="button" class="icon-button portfolio-open" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="openMarket(coin.symbol)">
+                  <UIcon name="i-lucide-chart-candlestick" aria-hidden="true" /><span>Gráfico</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="empty-state">
+        <UIcon name="i-lucide-search-x" class="empty-icon" aria-hidden="true" />
+        <h3>Nenhum ativo encontrado</h3>
+        <p>Use outro termo ou selecione uma categoria diferente.</p>
+        <button type="button" class="text-link" @click="reset">Limpar filtros</button>
+      </div>
+      <div class="table-footer">
+        <span>Ranking da pesquisa · Volume acumulado × aparições ÷ 7</span>
+        <NuxtLink to="/metodologia#universo" class="text-link">Como a carteira foi selecionada <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.portfolio-source { display: flex; flex-wrap: wrap; align-items: start; gap: .55rem .75rem; color: var(--muted); font-size: .875rem; }
+.portfolio-source > .iconify { flex: none; margin-top: .18rem; color: var(--faint); font-size: 1.1rem; }
+.portfolio-source p { flex: 1 1 22rem; }
+.portfolio-source strong { color: var(--text); font-weight: 610; }
+.portfolio-source .meta-text { padding-top: .12rem; }
+.portfolio-filters { display: grid; grid-template-columns: minmax(12rem, 1.4fr) repeat(2, minmax(0, 1fr)); gap: .85rem; padding: .9rem var(--panel-padding) 1rem; border-bottom: 1px solid var(--line); }
+.portfolio-search { position: relative; }
+.portfolio-search .iconify { position: absolute; inset-inline-start: .75rem; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+.portfolio-search input { padding-inline-start: 2.2rem; }
+.portfolio-open span:not(.iconify) { display: none; }
+@container (min-width: 42rem) and (max-width: 49rem) {
+  .portfolio-table { --table-padding: .45rem; }
+  .portfolio-table td { font-size: .8125rem; }
+}
+@container (max-width: 42rem) {
+  .portfolio-table .table-identity { grid-row: 1; }
+  .portfolio-open { display: inline-flex; align-items: center; gap: .3rem; padding-inline: .55rem; color: var(--accent); }
+  .portfolio-open span:not(.iconify) { display: inline; font-size: .8125rem; }
+}
+@media (max-width: 42rem) {
+  .portfolio-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .portfolio-filters > :first-child { grid-column: 1 / -1; }
+  .portfolio-source .meta-text { padding-inline-start: 1.85rem; }
+}
+@media (max-width: 22rem) {
+  .portfolio-filters { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

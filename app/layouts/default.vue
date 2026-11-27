@@ -1,51 +1,135 @@
 <script setup lang="ts">
 const { state, loading, error, refresh } = useLab()
 const market = useMarket()
-const { user, clear } = useUserSession()
+const { clear } = useUserSession()
 const route = useRoute()
 const sidebarOpen = ref(false)
-const roleLabel = computed(() => {
-  if (user.value?.role === 'admin') return 'Administrador'
-  return user.value?.role === 'advisor' ? 'Orientador · leitura' : 'Avaliador · leitura'
-})
-const links = [
-  { to: '/', label: 'Visão geral', icon: 'i-lucide-layout-dashboard' },
-  { to: '/mercado', label: 'Mercado ao vivo', icon: 'i-lucide-chart-candlestick' },
-  { to: '/carteira', label: 'Carteira de pesquisa', icon: 'i-lucide-layers' },
-  { to: '/estrategias', label: 'Estratégias', icon: 'i-lucide-workflow' },
-  { to: '/backtests', label: 'Testes históricos', icon: 'i-lucide-flask-conical' },
-  { to: '/operacoes', label: 'Operações demo', icon: 'i-lucide-arrow-left-right' },
-  { to: '/metodologia', label: 'Metodologia', icon: 'i-lucide-book-open' },
+const groups = [
+  {
+    title: 'Acompanhamento',
+    links: [
+      { to: '/', label: 'Visão geral', icon: 'i-lucide-layout-dashboard' },
+      { to: '/mercado', label: 'Mercado ao vivo', icon: 'i-lucide-chart-candlestick' },
+      { to: '/operacoes', label: 'Operações demo', icon: 'i-lucide-arrow-left-right' },
+    ],
+  },
+  {
+    title: 'Pesquisa',
+    links: [
+      { to: '/carteira', label: 'Carteira de pesquisa', icon: 'i-lucide-layers' },
+      { to: '/estrategias', label: 'Estratégias', icon: 'i-lucide-workflow' },
+      { to: '/backtests', label: 'Testes históricos', icon: 'i-lucide-flask-conical' },
+      { to: '/metodologia', label: 'Metodologia', icon: 'i-lucide-book-open' },
+    ],
+  },
 ]
-const activeLabel = computed(() => [...links, { to: '/configuracoes', label: 'Configurações' }].find(link => link.to === route.path)?.label ?? 'Laboratório')
+const pageTitle = computed(() => groups.flatMap(group => group.links).find(link => link.to === route.path)?.label ?? 'Configurações')
+useHead({ title: () => `${pageTitle.value} · Prisma Lab` })
+
+const statusLabel = computed(() => ({
+  live: 'Mercado conectado',
+  connecting: 'Conectando',
+  reconnecting: 'Reconectando',
+  offline: 'Mercado desconectado',
+})[market.status.value])
+
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => { void refresh(); market.start(); timer = setInterval(() => { if (document.visibilityState === 'visible' && (state.value?.experiments.some(row => ['active', 'closing'].includes(row.experiment.status)) || state.value?.backtests.some(job => ['queued', 'running'].includes(job.status)))) void refresh() }, 15000) })
-onBeforeUnmount(() => { clearInterval(timer); market.stop() })
+let docked: MediaQueryList | undefined
+function syncMenu() { if (docked?.matches) sidebarOpen.value = false }
+onMounted(() => {
+  void refresh()
+  market.start()
+  docked = window.matchMedia('(width > 64rem)')
+  docked.addEventListener('change', syncMenu)
+  timer = setInterval(() => {
+    const processing = state.value?.experiments.some(row => ['active', 'closing'].includes(row.experiment.status))
+      || state.value?.backtests.some(job => ['queued', 'running'].includes(job.status))
+    if (document.visibilityState === 'visible' && processing) void refresh()
+  }, 15000)
+})
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  docked?.removeEventListener('change', syncMenu)
+  market.stop()
+})
 watch(() => route.path, () => { sidebarOpen.value = false })
-async function logout() { await clear(); state.value = null; await navigateTo('/login') }
+async function logout() {
+  await clear()
+  sidebarOpen.value = false
+  state.value = null
+  await navigateTo('/login')
+}
 </script>
+
 <template>
   <div class="app-shell">
-    <div v-if="sidebarOpen" class="sidebar-scrim" @click="sidebarOpen = false" />
-    <aside class="sidebar" :class="{ 'is-open': sidebarOpen }">
-      <NuxtLink to="/" class="brand"><span class="brand-mark"><UIcon name="i-lucide-triangle" /></span><span>prisma<span class="brand-light">lab</span><small>CRYPTO RESEARCH</small></span></NuxtLink>
-      <div class="workspace-label">WORKSPACE <span>TCC / 2026</span></div>
-      <nav class="nav-list" aria-label="Navegação principal"><NuxtLink v-for="link in links" :key="link.to" :to="link.to" :class="{ selected: route.path === link.to }"><UIcon :name="link.icon" /><span>{{ link.label }}</span><span v-if="link.to === '/carteira'" class="nav-count">40</span><span v-if="link.to === '/mercado'" class="nav-live" /></NuxtLink></nav>
-      <div class="sidebar-bottom">
-        <div class="environment-card"><div class="flex items-center gap-2"><span class="status-dot positive" /><strong>Binance Spot Demo</strong></div><span>Operações com saldo virtual</span></div>
-        <NuxtLink v-if="user?.role === 'admin'" to="/configuracoes" class="settings-link" :class="{ selected: route.path === '/configuracoes' }"><UIcon name="i-lucide-settings-2" />Configurações</NuxtLink>
-        <div class="user-row"><UserAvatar :name="user?.name" :avatar-url="user?.avatarUrl" /><div class="user-details"><strong :title="user?.name">{{ user?.name }}</strong><small>{{ roleLabel }}</small></div><button class="icon-button ml-auto shrink-0" aria-label="Sair" @click="logout"><UIcon name="i-lucide-log-out" /></button></div>
-      </div>
+    <CandleFabricBackground mood="app" />
+    <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+    <aside class="sidebar">
+      <LabNavigation :groups="groups" @logout="logout" />
     </aside>
     <div class="main-shell">
-      <header class="topbar"><div class="flex items-center gap-3"><button class="icon-button mobile-menu" aria-label="Abrir navegação" @click="sidebarOpen = !sidebarOpen"><UIcon name="i-lucide-menu" /></button><span class="breadcrumb-root">Laboratório</span><UIcon name="i-lucide-chevron-right" class="breadcrumb-chevron" /><span>{{ activeLabel }}</span></div><div class="flex items-center gap-4"><span class="live-pill" :class="{ connected: market.status.value === 'live' }"><span class="status-dot" />{{ market.status.value === 'live' ? 'Binance conectada' : market.status.value === 'reconnecting' ? 'Reconectando' : 'Conectando mercado' }}</span><button class="icon-button" aria-label="Atualizar dados do laboratório" :disabled="loading" @click="refresh"><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': loading }" /></button></div></header>
-      <main class="page-content"><div v-if="error" class="notice error-notice"><UIcon name="i-lucide-circle-alert" /><span>{{ error }}</span><button @click="refresh">Tentar novamente</button></div><slot /></main>
-      <footer class="app-footer"><span><span class="status-dot positive" /> Prisma Lab · Pesquisa com dados Binance</span><span>America/Cuiaba · USDT</span></footer>
+      <header class="topbar">
+        <div class="topbar-group mobile-controls">
+          <USlideover
+            v-model:open="sidebarOpen"
+            side="left"
+            title="Menu do laboratório"
+            :ui="{
+              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] motion-reduce:animate-none!',
+              body: 'flex flex-col p-0 sm:p-0',
+              header: 'min-h-0 px-4 py-3 sm:px-4',
+              close: 'top-1 end-1',
+              overlay: 'bg-black/70 motion-reduce:animate-none!',
+            }"
+          >
+            <button type="button" class="icon-button" aria-label="Abrir navegação">
+              <UIcon name="i-lucide-menu" aria-hidden="true" />
+            </button>
+            <template #body>
+              <LabNavigation :groups="groups" @navigate="sidebarOpen = false" @logout="logout" />
+            </template>
+          </USlideover>
+          <LabBrand to="/" />
+        </div>
+        <div class="environment-label">
+          <UIcon name="i-lucide-flask-conical" aria-hidden="true" />
+          <strong>Binance Spot Demo</strong>
+          <span>· Saldo virtual</span>
+        </div>
+        <div class="topbar-group">
+          <span
+            class="market-status"
+            :class="{ connected: market.status.value === 'live', offline: market.status.value === 'offline' }"
+            role="status"
+          ><span class="status-dot" aria-hidden="true" />{{ statusLabel }}</span>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Atualizar dados do laboratório"
+            :disabled="loading"
+            @click="refresh"
+          ><UIcon name="i-lucide-refresh-cw" :class="{ 'motion-safe:animate-spin': loading }" aria-hidden="true" /></button>
+        </div>
+      </header>
+      <main id="conteudo" class="page-content" tabindex="-1">
+        <div v-if="error" class="notice error-notice mb-5" role="alert">
+          <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
+          <span class="notice-message">{{ error }}</span>
+          <button type="button" class="text-link" :disabled="loading" @click="refresh">Tentar novamente</button>
+        </div>
+        <slot />
+      </main>
+      <footer class="app-footer">
+        <span>Prisma Lab · Pesquisa com dados Binance</span>
+        <span>Horário de Cuiabá · USDT</span>
+      </footer>
     </div>
   </div>
 </template>
 
 <style scoped>
-.user-details { flex: 1; min-width: 0; }
-.user-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 23rem) {
+  .market-status { white-space: normal; line-height: 1.2; }
+}
 </style>

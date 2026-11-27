@@ -1,0 +1,72 @@
+// Regras puras do fundo de candles: intensidade por tela, deslizamento da luz e da intensidade,
+// e redução de resolução em máquinas lentas. Portado do tecido holográfico do slides-prova.
+
+export type CandleFabricMood = 'access' | 'app'
+
+// Telas de acesso mostram o tecido inteiro; atrás dos painéis do app ele fica contido.
+export const MOOD: Record<CandleFabricMood, number> = { access: 0.72, app: 0.3 }
+
+export function intensityFor(mood: CandleFabricMood): number {
+  return MOOD[mood] ?? MOOD.app
+}
+
+// Aproximação exponencial: independe da taxa de quadros e nunca passa do alvo.
+export function stepToward(current: number, target: number, dt: number, tau: number): number {
+  if (!(tau > 0) || !(dt > 0)) return dt > 0 ? target : current
+  return target + (current - target) * Math.exp(-dt / tau)
+}
+
+export interface Point { x: number; y: number }
+
+// Onde a luz descansa sem mouse: uma elipse lenta na metade de cima, para o brilho continuar
+// varrendo as dobras. Coordenadas 0..1, y para baixo.
+export function orbitLight(seconds: number): Point {
+  const t = seconds * 0.11
+  return {
+    x: 0.5 + 0.34 * Math.cos(t) + 0.06 * Math.cos(t * 2.3 + 1.2),
+    y: 0.36 + 0.2 * Math.sin(t * 0.8) + 0.05 * Math.sin(t * 1.7 + 0.4),
+  }
+}
+
+export interface QualityLevel { scale: number; maxPixels: number; interval: number }
+
+// Resolução cheia primeiro; máquinas mais lentas descem a partir daí.
+export const QUALITY: readonly QualityLevel[] = [
+  { scale: 1, maxPixels: 2.4e6, interval: 0 },
+  { scale: 0.75, maxPixels: 1.6e6, interval: 0 },
+  { scale: 0.6, maxPixels: 1.6e6, interval: 0 },
+  { scale: 0.5, maxPixels: 1.6e6, interval: 0 },
+  { scale: 0.5, maxPixels: 1.6e6, interval: 1000 / 30 },
+]
+
+// Cada janela de quadros é julgada uma vez: janelas lentas descem um nível. O nível nunca volta a
+// subir na sessão, para a imagem não pulsar entre tamanhos.
+export function nextQuality(level: number, averageFrameMs: number, slowMs = 24): number {
+  if (!(averageFrameMs > slowMs)) return level
+  return Math.min(level + 1, QUALITY.length - 1)
+}
+
+// Tamanho do buffer de desenho: uma fração dos pixels CSS, nunca acima de `maxPixels`.
+export function bufferSize(width: number, height: number, devicePixelRatio: number, scale: number, maxPixels = 1.6e6) {
+  const ratio = Math.min(devicePixelRatio || 1, 1.5) * scale
+  let w = Math.max(1, Math.round(width * ratio))
+  let h = Math.max(1, Math.round(height * ratio))
+  const over = (w * h) / maxPixels
+  if (over > 1) {
+    const k = 1 / Math.sqrt(over)
+    w = Math.max(1, Math.round(w * k))
+    h = Math.max(1, Math.round(h * k))
+  }
+  return { width: w, height: h }
+}
+
+// Pixels CSS (y para baixo) para o espaço do shader: centrado, y para cima, uma unidade = altura da tela.
+export function toFabricSpace(x: number, y: number, width: number, height: number): Point {
+  return { x: (x - width / 2) / height, y: (height / 2 - y) / height }
+}
+
+// Quanto o cursor afunda o tecido: sobe rápido com a velocidade e relaxa quando ele para.
+export function pressStrength(previous: number, speed: number, dt: number): number {
+  const target = Math.min(1, Math.max(0, speed / 1400))
+  return stepToward(previous, target, dt, target > previous ? 0.08 : 0.5)
+}

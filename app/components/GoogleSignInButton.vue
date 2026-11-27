@@ -15,7 +15,7 @@ defineProps<{ to: string }>()
   align-items: center;
   justify-content: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: 48px;
   max-width: 100%;
   padding: 9px 16px;
   border: 1px solid #747775;

@@ -9,19 +9,29 @@ const emit = defineEmits<{ inspect: [kind: 'fill' | 'order' | 'signal', id: stri
 const market = useMarket(), element = ref<HTMLDivElement>()
 let chart: ECharts | undefined, observer: ResizeObserver | undefined, updateTimer: ReturnType<typeof setTimeout> | undefined
 let zoom = { start: 55, end: 100 }
+let compactChart = false
+const compactTime = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+function timeLabel(time: string) {
+  if (market.interval.value === '1d') return dateTime(Number(time), true)
+  return compactChart ? compactTime.format(Number(time)) : dateTime(Number(time))
+}
+
 function render() {
   if (!chart || !market.candles.value.length) return
   const candles = market.candles.value, times = candles.map(c => String(c.openTime)), closes = candles.map(c => c.close)
   const priceGridBottom = props.showRsi ? '40%' : '25%'
-  const categories = (showLabels: boolean) => ({ type: 'category' as const, data: times, boundaryGap: true, axisLine: { lineStyle: { color: '#293140' } }, axisTick: { show: false }, axisLabel: { show: showLabels, color: '#738199', fontSize: 12, hideOverlap: true, formatter: (value: string) => dateTime(Number(value), market.interval.value === '1d') }, splitLine: { show: false }, min: 'dataMin', max: 'dataMax' })
-  const yAxis = (index: number, show = true) => ({ gridIndex: index, scale: true, position: 'right' as const, splitNumber: 4, axisLabel: { show, color: '#748198', fontSize: 12, formatter: (value: number) => price(value) }, splitLine: { show: index === 0, lineStyle: { color: '#222936', type: 'dashed' as const } } })
-  const grids: Record<string, unknown>[] = [{ left: 16, right: 96, top: 20, bottom: priceGridBottom }, { left: 16, right: 96, top: props.showRsi ? '64%' : '80%', height: props.showRsi ? '12%' : '10%' }]
+  const axisColor = '#9ba8bd'
+  const xLabelSize = compactChart ? 10 : 12
+  const chartInset = { left: compactChart ? 10 : 18, right: compactChart ? 76 : 92 }
+  const categories = (showLabels: boolean) => ({ type: 'category' as const, data: times, boundaryGap: true, axisLine: { lineStyle: { color: '#313a49' } }, axisTick: { show: false }, axisLabel: { show: showLabels, color: axisColor, fontSize: xLabelSize, hideOverlap: true, formatter: timeLabel }, splitLine: { show: false }, min: 'dataMin', max: 'dataMax' })
+  const yAxis = (index: number, show = true) => ({ gridIndex: index, scale: true, position: 'right' as const, splitNumber: 4, axisLabel: { show, color: axisColor, fontSize: xLabelSize, formatter: (value: number) => price(value) }, splitLine: { show: index === 0, lineStyle: { color: '#2b3341', type: 'dashed' as const } } })
+  const grids: Record<string, unknown>[] = [{ ...chartInset, top: 20, bottom: priceGridBottom }, { ...chartInset, top: props.showRsi ? '64%' : '80%', height: props.showRsi ? '12%' : '10%' }]
   const axes: Record<string, unknown>[] = [{ ...categories(false), gridIndex: 0 }, { ...categories(!props.showRsi), gridIndex: 1 }]
   const ys: Record<string, unknown>[] = [yAxis(0), yAxis(1, false)]
-  if (props.showRsi) { grids.push({ left: 16, right: 96, top: '81%', height: '12%' }); axes.push({ ...categories(true), gridIndex: 2 }); ys.push({ ...yAxis(2), min: 0, max: 100, axisLabel: { color: '#748198', fontSize: 12 } }) }
+  if (props.showRsi) { grids.push({ ...chartInset, top: '81%', height: '12%' }); axes.push({ ...categories(true), gridIndex: 2 }); ys.push({ ...yAxis(2), min: 0, max: 100, axisLabel: { color: axisColor, fontSize: xLabelSize } }) }
   const series: Record<string, unknown>[] = [{ name: 'Preço', type: 'candlestick', data: candles.map(c => [c.open, c.close, c.low, c.high]), itemStyle: { color: '#61c99b', color0: '#e47282', borderColor: '#61c99b', borderColor0: '#e47282' }, barMaxWidth: 10, markLine: props.averagePrice > 0 ? { symbol: 'none', silent: true, label: { formatter: 'Preço médio', color: '#86a9e9', position: 'insideStartTop', fontSize: 12 }, lineStyle: { color: '#7399dc', type: 'dashed' }, data: [{ yAxis: props.averagePrice }] } : undefined }]
   if (props.showEma) {
-    for (const [period, color] of [[9, '#d7b66c'], [21, '#9689cf']] as const) series.push({ name: `EMA ${period}`, type: 'line', data: ema(closes, period).map(value => value ?? '-'), showSymbol: false, lineStyle: { width: 1.2, color }, itemStyle: { color }, connectNulls: false })
+    for (const [period, color] of [[9, '#ebc480'], [21, '#bdadf0']] as const) series.push({ name: `EMA ${period}`, type: 'line', data: ema(closes, period).map(value => value ?? '-'), showSymbol: false, lineStyle: { width: 1.2, color }, itemStyle: { color }, connectNulls: false })
   }
   const groupedTime = (time: number) => String(Math.floor(time / INTERVAL_MS[market.interval.value]) * INTERVAL_MS[market.interval.value])
   for (const side of ['BUY', 'SELL'] as const) {
@@ -33,7 +43,7 @@ function render() {
   series.push({ name: 'Sinal', type: 'scatter', symbol: 'circle', symbolSize: 7, z: 8, data: props.signals.filter(signal => signal.decision !== 'HOLD' && times.includes(groupedTime(signal.candleTime))).map(signal => ({ value: [groupedTime(signal.candleTime), candles.find(c => String(c.openTime) === groupedTime(signal.candleTime))?.close], name: `Sinal de ${signal.decision === 'BUY' ? 'compra' : 'venda'} · ${signal.reason}`, kind: 'signal', id: signal.id, itemStyle: { color: '#11151d', borderWidth: 1.5, borderColor: signal.decision === 'BUY' ? '#64d7a2' : '#f27e8b' } })), tooltip: { formatter: (params: unknown) => (params as { name: string }).name } })
   series.push({ name: 'Volume', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: candles.map(c => ({ value: c.volume, itemStyle: { color: c.close >= c.open ? '#61c99b48' : '#e4728248' } })), barMaxWidth: 10 })
   if (props.showRsi) series.push({ name: 'RSI 14', type: 'line', xAxisIndex: 2, yAxisIndex: 2, data: rsi(closes, 14).map(v => v ?? '-'), showSymbol: false, lineStyle: { color: '#a993d9', width: 1.2 }, itemStyle: { color: '#a993d9' }, markLine: { symbol: 'none', silent: true, label: { show: false }, lineStyle: { color: '#66567d', type: 'dashed', opacity: .5 }, data: [{ yAxis: 30 }, { yAxis: 70 }] } })
-  chart.setOption({ animation: false, backgroundColor: 'transparent', textStyle: { fontFamily: 'Segoe UI, sans-serif' }, grid: grids, xAxis: axes, yAxis: ys, axisPointer: { link: [{ xAxisIndex: 'all' }] }, tooltip: { trigger: 'axis', renderMode: 'richText', backgroundColor: '#1b2330', borderColor: '#3b495e', textStyle: { color: '#d5deec', fontSize: 14 }, axisPointer: { type: 'cross', lineStyle: { color: '#4c5c74', type: 'dashed' }, label: { backgroundColor: '#334156', precision: 4 } } }, dataZoom: [{ type: 'inside', xAxisIndex: props.showRsi ? [0, 1, 2] : [0, 1], ...zoom, filterMode: 'filter', zoomOnMouseWheel: true }], series } as EChartsOption, { notMerge: true, lazyUpdate: true })
+  chart.setOption({ animation: false, backgroundColor: 'transparent', textStyle: { fontFamily: 'Inter, Segoe UI, sans-serif' }, grid: grids, xAxis: axes, yAxis: ys, axisPointer: { link: [{ xAxisIndex: 'all' }] }, tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, backgroundColor: '#1d232d', borderColor: '#424e60', textStyle: { color: '#f0f2f6', fontSize: compactChart ? 11 : 13 }, axisPointer: { type: 'cross', lineStyle: { color: '#546277', type: 'dashed' }, label: { backgroundColor: '#334156', precision: 4 } } }, dataZoom: [{ type: 'inside', xAxisIndex: props.showRsi ? [0, 1, 2] : [0, 1], ...zoom, filterMode: 'filter', zoomOnMouseWheel: 'ctrl', preventDefaultMouseMove: false }], series } as EChartsOption, { notMerge: true, lazyUpdate: true })
 }
 function scheduleRender() { clearTimeout(updateTimer); updateTimer = setTimeout(render, 180) }
 onMounted(async () => {
@@ -41,9 +51,19 @@ onMounted(async () => {
   if (!element.value) return
   core.use([charts.CandlestickChart, charts.LineChart, charts.BarChart, charts.ScatterChart, components.GridComponent, components.TooltipComponent, components.DataZoomComponent, components.MarkLineComponent, renderers.CanvasRenderer])
   chart = core.init(element.value, undefined, { renderer: 'canvas' })
+  compactChart = chart.getWidth() < 500
   chart.on('datazoom', event => { const e = event as { start?: number; end?: number; batch?: { start: number; end: number }[] }; const values = e.batch?.[0] ?? e; zoom = { start: values.start ?? zoom.start, end: values.end ?? zoom.end } })
   chart.on('click', event => { const data = (event as { data?: { kind?: 'fill' | 'order' | 'signal'; id?: string } }).data; if (data?.kind && data.id) emit('inspect', data.kind, data.id) })
-  observer = new ResizeObserver(() => chart?.resize()); observer.observe(element.value)
+  observer = new ResizeObserver(() => {
+    if (!chart) return
+    chart.resize()
+    const compact = chart.getWidth() < 500
+    if (compact !== compactChart) {
+      compactChart = compact
+      render()
+    }
+  })
+  observer.observe(element.value)
   render()
 })
 watch(() => [market.candles.value, props.fills, props.orders, props.signals, props.showRsi, props.showEma, props.averagePrice], scheduleRender, { deep: false })

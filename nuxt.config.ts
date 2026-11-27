@@ -6,6 +6,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-11-05',
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
   css: ['~/assets/css/main.css'],
+  icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue'] } } },
   devtools: { enabled: false },
   app: {
     head: {
