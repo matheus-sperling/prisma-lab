@@ -24,7 +24,7 @@ export async function authenticateGoogleAdmin({ googleSubject, name, email, avat
     if (!canBind) return false
   }
 
-  const details = { name, email, avatarUrl }
+  const details = { name: name || 'Conta do Google', email, avatarUrl }
   const [saved] = await db.insert(userProfiles).values({ id: ADMIN_PROFILE_ID, googleSubject, ...details })
     .onConflictDoUpdate({
       target: userProfiles.id,

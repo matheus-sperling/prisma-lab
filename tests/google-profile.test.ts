@@ -91,8 +91,17 @@ describe('Entrada no laboratório pelo Google', () => {
     expect(mocks.invite).toHaveBeenCalledWith(parsed, 'invitation-hash')
     expect(mocks.deleteCookie).toHaveBeenCalledWith(event, 'prisma-google-invite', { path: '/api/auth/google' })
     expect(mocks.replaceSession).toHaveBeenCalledWith(event, expect.objectContaining({
-      user: { id: 'invitation-id', role: 'advisor', name: 'Professora', email: profile.email, avatarUrl: profile.picture },
+      user: { id: 'invitation-id', role: 'advisor', name: profile.name, email: profile.email, avatarUrl: profile.picture },
       secure: { googleSubject: profile.sub },
+    }), { maxAge: 3600 })
+  })
+
+  it('usa o nome do convite só quando a Conta do Google não tem nome', async () => {
+    mocks.oauth.mockImplementation(event => callbacks.onSuccess(event, { user: { ...profile, name: undefined }, tokens: {} }))
+    mocks.invite.mockResolvedValue({ id: 'invitation-id', role: 'advisor', name: 'Professora', expiresAt: new Date(Date.now() + 3600_000) })
+    await googleLogin(event)
+    expect(mocks.replaceSession).toHaveBeenCalledWith(event, expect.objectContaining({
+      user: expect.objectContaining({ name: 'Professora' }),
     }), { maxAge: 3600 })
   })
 

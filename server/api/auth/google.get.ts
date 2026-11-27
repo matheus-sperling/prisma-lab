@@ -13,7 +13,7 @@ const google = defineOAuthGoogleEventHandler({
     const inviteHash = getCookie(event, inviteCookie)
     if (inviteHash) deleteCookie(event, inviteCookie, cookiePath)
 
-    const profile = parseGoogleProfile(googleUser, 'Conta do Google')
+    const profile = parseGoogleProfile(googleUser, '')
     const isAdmin = await authenticateGoogleAdmin(profile)
     const invite = isAdmin ? undefined : await authenticateGoogleInvite(profile, inviteHash)
     if (!isAdmin && !invite) return sendRedirect(event, inviteHash ? '/login?google=invite' : '/login?google=denied')
@@ -26,7 +26,8 @@ const google = defineOAuthGoogleEventHandler({
       user: {
         id: invite?.id ?? ADMIN_PROFILE_ID,
         role: invite?.role ?? 'admin',
-        name: invite?.name ?? profile.name,
+        // O nome mostrado é sempre o da Conta do Google; o do convite só cobre contas sem nome.
+        name: profile.name || invite?.name || 'Conta do Google',
         email: profile.email,
         avatarUrl: profile.avatarUrl ?? undefined,
       },
