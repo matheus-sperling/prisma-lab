@@ -78,7 +78,6 @@ float price(float i, float seed) {
 const vec3 BG = vec3(.018, .019, .022);      // preto fosco
 const vec3 GREEN = vec3(.47, .855, .69);      // --green #78dab0
 const vec3 RED = vec3(1., .604, .651);        // --red #ff9aa6
-const vec3 AVERAGE = vec3(.92, .77, .5);      // --ema-fast #ebc480
 // Inclinação dos gráficos: o eixo do tempo desce da esquerda para a direita, em "\".
 const float CHART_TILT = -.55;                // radianos (~32°)
 const vec2 AXIS = vec2(cos(CHART_TILT), sin(CHART_TILT));
@@ -190,17 +189,11 @@ void main() {
   float candle = body;
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .15);
 
-  // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
-  float avg = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
-  float dv = py - avg;
-  float average = 1. - smoothstep(0., fwidth(dv) * 1.3 + 1e-4, abs(dv));
-
   // Os candles são impressos no tecido: herdam a trama e acendem onde a luz passa.
   // Perto do cartão, com o mouse em cima, os candles acendem como se pegassem a luz dele.
   float nearCard = exp(-outside / .16) * step(0., sd) * hover * presence;
   float shown = gate * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
-  col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
   // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
   // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
