@@ -1,9 +1,9 @@
 // Tecido holográfico com gráficos de candles atrás do app, em WebGL2 puro (sem three.js).
-// O mouse move a luz e afunda o tecido; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
+// O mouse move a luz, arrasta um vinco no tecido e acende os candles por perto; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
+import { QUALITY, boxToFabric, bufferSize, cursorGlow, dragDirection, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
@@ -43,6 +43,9 @@ export class CandleFabric {
   private pointer: { x: number; y: number; stamp: number } | null = null
   private speed = 0
   private press = { x: 0, y: 0, strength: 0 }
+  private drag: Point = { x: 1, y: 0 }
+  private cursor: Point = { x: 0, y: 0 }
+  private glow = 0
   private focus: HTMLElement | null = null
   private card = { x: 0, y: 0, halfWidth: 0, halfHeight: 0 }
   private presence = 0
@@ -119,6 +122,7 @@ export class CandleFabric {
     if (previous) {
       const seconds = Math.max(now - previous.stamp, 4) / 1000
       this.speed += (Math.hypot(e.clientX - previous.x, e.clientY - previous.y) / seconds - this.speed) * 0.35
+      this.drag = dragDirection(this.drag, e.clientX - previous.x, e.clientY - previous.y)
     }
     this.pointer = { x: e.clientX, y: e.clientY, stamp: now }
   }
@@ -247,8 +251,10 @@ export class CandleFabric {
     this.intensity = stepToward(this.intensity, this.target, dt, INTENSITY_TAU)
     this.speed *= Math.exp(-dt * 6)
     this.press.strength = pressStrength(this.press.strength, this.pointer ? this.speed : 0, dt)
+    this.glow = cursorGlow(this.glow, !!this.pointer, dt)
     if (this.pointer) {
       const at = toFabricSpace(this.pointer.x, this.pointer.y, innerWidth, innerHeight)
+      this.cursor = at
       const follow = 1 - Math.exp(-dt / 0.06)
       if (this.press.strength < 0.01) Object.assign(this.press, at)
       this.press.x += (at.x - this.press.x) * follow
@@ -284,6 +290,8 @@ export class CandleFabric {
     gl.uniform1f(u.uTime, this.time)
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
     gl.uniform3f(u.uPress, this.press.x, this.press.y, this.press.strength)
+    gl.uniform2f(u.uDrag, this.drag.x, this.drag.y)
+    gl.uniform3f(u.uCursor, this.cursor.x, this.cursor.y, this.glow)
     gl.uniform1f(u.uIntensity, this.intensity)
     gl.uniform1f(u.uSpot, this.spot ? 1 : 0)
     const age = this.time - this.rippleStart

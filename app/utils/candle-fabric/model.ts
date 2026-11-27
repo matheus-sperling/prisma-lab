@@ -77,6 +77,23 @@ export function pressStrength(previous: number, speed: number, dt: number): numb
   return stepToward(previous, target, dt, target > previous ? 0.08 : 0.5)
 }
 
+// Direção em que o cursor arrasta o tecido, no espaço do shader (y para cima), unitária. Cada
+// deslocamento novo entra com peso `weight`, para a dobra não tremer a cada evento.
+export function dragDirection(previous: Point, dx: number, dy: number, weight = 0.35): Point {
+  const length = Math.hypot(dx, dy)
+  if (!(length > 0.5)) return previous
+  const x = previous.x * (1 - weight) + (dx / length) * weight
+  const y = previous.y * (1 - weight) - (dy / length) * weight
+  const size = Math.hypot(x, y)
+  return size > 1e-6 ? { x: x / size, y: y / size } : { x: dx / length, y: -dy / length }
+}
+
+// Quanto os candles em volta do cursor acendem: sobe rápido com o mouse na janela e apaga
+// devagar quando ele sai.
+export function cursorGlow(previous: number, present: boolean, dt: number): number {
+  return stepToward(previous, present ? 1 : 0, dt, present ? 0.25 : 0.6)
+}
+
 export interface Box { left: number; top: number; width: number; height: number }
 
 // Um elemento da página no espaço do shader: centro e meia-largura/meia-altura.
