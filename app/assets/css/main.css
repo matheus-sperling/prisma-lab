@@ -36,6 +36,8 @@
   --accent: #b6e66a;
   --accent-surface: rgb(182 230 106 / .1);
   --accent-line: rgb(182 230 106 / .28);
+  /* Paleta do prisma (borda holográfica, onda do clique): use dentro de um gradiente "in oklab". */
+  --prism: #b6ec86, #7fe0bb, #86d8f0, #8fa4ff, #b99cf5, #f0a0b4, #f2cf8a, #b6ec86;
   --green: #78dab0;
   --red: #ff9aa6;
   --amber: #ebc480;
@@ -777,7 +779,8 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 }
 .segment-control[data-ready] button[aria-pressed=true] { background: transparent; box-shadow: none; }
 
-/* Onda do clique (plugins/press-feedback.client.ts): nasce no ponto tocado e some. */
+/* Onda do clique (plugins/press-feedback.client.ts): nasce no ponto tocado com o espectro do prisma
+   em volta, gira um pouco e some. */
 .press-ripple {
   position: absolute;
   inset: 0;
@@ -788,7 +791,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .press-ripple > span {
   position: absolute;
   border-radius: 50%;
-  background: currentColor;
+  background: conic-gradient(from var(--press-angle, 0deg) in oklab, var(--prism));
   opacity: 0;
 }
 .code-block {

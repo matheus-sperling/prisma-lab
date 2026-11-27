@@ -105,10 +105,7 @@ onBeforeUnmount(() => undo?.())
       rgb(255 255 255 / calc(.5 + .3 * var(--hover))), transparent 70%
     ),
     /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. */
-    conic-gradient(
-      from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab,
-      #b6ec86, #7fe0bb, #86d8f0, #8fa4ff, #b99cf5, #f0a0b4, #f2cf8a, #b6ec86
-    );
+    conic-gradient(from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab, var(--prism));
   opacity: calc(.7 + .3 * var(--hover));
   /* Só o anel: a área do conteúdo é recortada. A sintaxe padrão vem por último e vale onde existir. */
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);

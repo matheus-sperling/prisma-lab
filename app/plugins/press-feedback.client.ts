@@ -61,10 +61,12 @@ export default defineNuxtPlugin(() => {
     host.setAttribute('aria-hidden', 'true')
     const wave = document.createElement('span')
     Object.assign(wave.style, { width: `${size}px`, height: `${size}px`, left: `${left}px`, top: `${top}px` })
+    // Cada clique começa o espectro do prisma numa cor diferente.
+    wave.style.setProperty('--press-angle', `${Math.round(Math.random() * 360)}deg`)
     host.append(wave)
     element.append(host)
     wave.animate(
-      [{ transform: 'scale(.12)', opacity: .26 }, { transform: 'scale(1)', opacity: 0 }],
+      [{ transform: 'scale(.12) rotate(0deg)', opacity: .32 }, { transform: 'scale(1) rotate(60deg)', opacity: 0 }],
       { duration: RIPPLE_MS, easing: 'cubic-bezier(.2, .7, .3, 1)' },
     ).finished.finally(() => {
       host.remove()
