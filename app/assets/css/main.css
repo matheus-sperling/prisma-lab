@@ -417,7 +417,9 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   mask-clip: content-box, border-box;
   mask-composite: exclude;
 }
-/* Um brilho muito leve na superfície, sob o conteúdo. */
+/* Raio-X de gráfico: perto do cursor o painel vira vidro e mostra, sob o conteúdo, uma grade com
+   candles. A máscara recorta só a volta do cursor e o gráfico desliza um pouco contra o mouse,
+   como se estivesse atrás do vidro. */
 .panel::after, .metrics-grid::after, [data-surface]::after {
   position: absolute;
   inset: 0;
@@ -425,8 +427,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   border-radius: inherit;
   content: '';
   pointer-events: none;
-  background: radial-gradient(28rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .03), transparent 70%);
-  opacity: var(--sl, 0);
+  background:
+    radial-gradient(22rem circle at var(--sx, -100vmax) var(--sy, -100vmax), rgb(255 255 255 / .05), transparent 70%),
+    url('../textures/chart-xray.svg') calc(var(--sx, 0px) * -.06) calc(var(--sy, 0px) * -.06) / 288px 160px repeat;
+  -webkit-mask-image: radial-gradient(18rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000, rgb(0 0 0 / .45) 45%, transparent 75%);
+  mask-image: radial-gradient(18rem circle at var(--sx, -100vmax) var(--sy, -100vmax), #000, rgb(0 0 0 / .45) 45%, transparent 75%);
+  opacity: calc(var(--sl, 0) * .6);
   transition: opacity .35s ease;
 }
 @supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {

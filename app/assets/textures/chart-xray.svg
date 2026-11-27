@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="288" height="160" viewBox="0 0 288 160">
+  <g stroke="#fff" stroke-opacity=".16" stroke-dasharray="2 4" shape-rendering="crispEdges">
+    <path d="M0 .5H288M0 32.5H288M0 64.5H288M0 96.5H288M0 128.5H288"/>
+    <path d="M.5 0V160M32.5 0V160M64.5 0V160M96.5 0V160M128.5 0V160M160.5 0V160M192.5 0V160M224.5 0V160M256.5 0V160"/>
+  </g>
+  <path d="M0 124L16 120L48 108L80 102L112 96L144 94L176 104L208 118L240 126L272 126L288 124" fill="none" stroke="#ebc480" stroke-opacity=".4" stroke-width="1.25" stroke-linejoin="round"/>
+  <g shape-rendering="crispEdges" fill-opacity=".55" stroke-opacity=".55">
+    <g fill="#78dab0" stroke="#78dab0">
+      <path d="M16.5 102V136M48.5 88V120M112.5 76V114M240.5 118V142"/>
+      <rect x="12" y="112" width="9" height="16"/>
+      <rect x="44" y="96" width="9" height="16"/>
+      <rect x="108" y="84" width="9" height="24"/>
+      <rect x="236" y="124" width="9" height="12"/>
+    </g>
+    <g fill="#ff9aa6" stroke="#ff9aa6">
+      <path d="M80.5 86V116M144.5 72V100M176.5 88V130M208.5 114V146M272.5 116V134"/>
+      <rect x="76" y="96" width="9" height="12"/>
+      <rect x="140" y="84" width="9" height="8"/>
+      <rect x="172" y="92" width="9" height="28"/>
+      <rect x="204" y="120" width="9" height="16"/>
+      <rect x="268" y="124" width="9" height="4"/>
+    </g>
+  </g>
+</svg>
