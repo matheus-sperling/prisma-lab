@@ -3,7 +3,7 @@
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY, boxToFabric, bufferSize, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
+import { QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
@@ -51,10 +51,12 @@ export class CandleFabric {
   private inside = false
   private rippleStart = -Infinity
   private cardVars = ''
+  private spot: boolean
 
   constructor({ mood = 'app', reduced = false }: { mood?: CandleFabricMood; reduced?: boolean } = {}) {
     this.reduced = reduced
     this.intensity = this.target = intensityFor(mood)
+    this.spot = hasSpotlight(mood)
     this.canvas = document.createElement('canvas')
     this.canvas.className = 'candle-fabric'
     this.canvas.setAttribute('aria-hidden', 'true')
@@ -186,6 +188,7 @@ export class CandleFabric {
   setMood(mood: CandleFabricMood, { instant = false } = {}) {
     if (!this.enabled) return
     this.target = intensityFor(mood)
+    this.spot = hasSpotlight(mood)
     this.canvas.dataset.mood = mood
     if (instant || this.reduced) this.intensity = this.target
     if (this.reduced) this.draw()
@@ -239,7 +242,7 @@ export class CandleFabric {
     this.measure(now, elapsed)
     const dt = Math.min(elapsed / 1000, 1 / 20)
     this.time += dt
-    const aim = this.mouse ?? orbitLight(this.time)
+    const aim = (this.spot && this.mouse) || orbitLight(this.time)
     this.light = { x: stepToward(this.light.x, aim.x, dt, LIGHT_TAU), y: stepToward(this.light.y, aim.y, dt, LIGHT_TAU) }
     this.intensity = stepToward(this.intensity, this.target, dt, INTENSITY_TAU)
     this.speed *= Math.exp(-dt * 6)
@@ -282,6 +285,7 @@ export class CandleFabric {
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
     gl.uniform3f(u.uPress, this.press.x, this.press.y, this.press.strength)
     gl.uniform1f(u.uIntensity, this.intensity)
+    gl.uniform1f(u.uSpot, this.spot ? 1 : 0)
     const age = this.time - this.rippleStart
     gl.uniform4f(u.uCard, this.card.x, this.card.y, this.card.halfWidth, this.card.halfHeight)
     gl.uniform3f(u.uCardState, this.presence, this.hover, age < RIPPLE_SECONDS ? age : -1)

@@ -48,6 +48,7 @@ uniform float uCssHeight;
 uniform float uTime;
 uniform vec2 uLight;
 uniform float uIntensity;
+uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difusa e uniforme
 uniform vec3 uPress;          // centro.xy, força
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
@@ -137,7 +138,7 @@ void main() {
   vec3 L = normalize(vec3((uLight - .5) * vec2(1.25, -1.25), 1.));
   vec3 H = normalize(L + vec3(0., 0., 1.));
   float ndh = max(dot(N, H), 0.), ndl = max(dot(N, L), 0.);
-  float falloff = .4 + .6 / (1. + 1.4 * dot(toLight, toLight));
+  float falloff = mix(.7, .4 + .6 / (1. + 1.4 * dot(toLight, toLight)), uSpot);
   float sheen = pow(ndh, 34.), spec = pow(ndh, 160.);
   float lit = clamp(pow(ndh, 10.) * falloff * 1.2, 0., 1.);
 
@@ -224,4 +225,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uPress', 'uCard', 'uCardState'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uPress', 'uCard', 'uCardState'] as const

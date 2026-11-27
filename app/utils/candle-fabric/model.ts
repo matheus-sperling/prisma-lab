@@ -10,6 +10,12 @@ export function intensityFor(mood: CandleFabricMood): number {
   return MOOD[mood] ?? MOOD.app
 }
 
+// Só a tela de acesso tem o "holofote" que segue o mouse; no app a luz fica difusa e orbita
+// sozinha, para não aparecer como um borrão através dos painéis.
+export function hasSpotlight(mood: CandleFabricMood): boolean {
+  return mood === 'access'
+}
+
 // Aproximação exponencial: independe da taxa de quadros e nunca passa do alvo.
 export function stepToward(current: number, target: number, dt: number, tau: number): number {
   if (!(tau > 0) || !(dt > 0)) return dt > 0 ? target : current

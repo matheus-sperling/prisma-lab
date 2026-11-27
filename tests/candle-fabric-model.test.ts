@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, boxToFabric, bufferSize, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the app background calmer than the access screens', () => {
@@ -65,5 +65,12 @@ describe('candle fabric model', () => {
     expect(tiltToward(box, 200, 150)).toEqual({ x: 0, y: 0 })
     expect(tiltToward(box, 300, 100)).toEqual({ x: 1, y: -1 })
     expect(tiltToward(box, 900, 900)).toEqual({ x: 1, y: 1 })
+  })
+})
+
+describe('spotlight', () => {
+  it('only follows the mouse on the access screen', () => {
+    expect(hasSpotlight('access')).toBe(true)
+    expect(hasSpotlight('app')).toBe(false)
   })
 })
