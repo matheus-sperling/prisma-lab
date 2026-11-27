@@ -1,5 +1,5 @@
 // Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
-// reflexo estreito, vinco arrastado pelo mouse), com gráficos de candles impressos no lugar do halftone, das
+// reflexo estreito que segue o mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
 // Cores de filme fino vistas no tecido, em ordem ao longo do ciclo (de holo-spectrum.js).
@@ -50,8 +50,6 @@ uniform vec2 uLight;
 uniform float uIntensity;
 uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difusa e uniforme
 uniform vec3 uPress;          // centro.xy, força
-uniform vec2 uDrag;           // direção unitária em que o cursor arrasta o pano
-uniform vec3 uCursor;         // cursor.xy, quanto os candles em volta acendem
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
 out vec4 outColor;
@@ -103,17 +101,12 @@ void main() {
   vec2 gq = vec2(folds(d + vec2(.004, 0.), t) - h, folds(d + vec2(0., .004), t) - h) / .004;
   vec2 gp = vec2(c * gq.x - s * gq.y, s * gq.x + c * gq.y);
 
-  // O cursor em movimento puxa o pano como um dedo arrastando: uma dobra alta e estreita, curta
-  // à frente e longa atrás, alinhada com o movimento. Sobe em vez de afundar, então pega a luz.
+  // O cursor em movimento afunda uma covinha rasa nas dobras.
   if (uPress.z > .001) {
-    vec2 v = p - uPress.xy, side = vec2(-uDrag.y, uDrag.x);
-    float a = dot(v, uDrag), b = dot(v, side);
-    float len = a < 0. ? .24 : .05;
-    float wid = .03 + .015 * clamp(-a / .24, 0., 1.);
-    float amp = .1 * uPress.z;
-    float r = exp(-b * b / (wid * wid) - a * a / (len * len)) * amp;
-    h += r;
-    gp += r * (uDrag * (-2. * a / (len * len)) + side * (-2. * b / (wid * wid)));
+    vec2 v = p - uPress.xy;
+    float sg = .08, e = exp(-dot(v, v) / (sg * sg)) * uPress.z;
+    h -= e * .5;
+    gp += 2. * .19 * e * v / (sg * sg);
   }
 
   // O cartão está pousado sobre o pano: as dobras afundam num vinco que contorna a borda e,
@@ -218,11 +211,7 @@ void main() {
   // Os candles são impressos no tecido: herdam a trama e acendem onde a luz passa.
   // Perto do cartão, com o mouse em cima, os candles acendem como se pegassem a luz dele.
   float nearCard = exp(-outside / .16) * step(0., sd) * hover * presence;
-  // Em volta do cursor os candles também acendem, como uma lanterna só sobre o gráfico.
-  vec2 cv = p - uCursor.xy;
-  float lantern = exp(-dot(cv, cv) / (.16 * .16)) * uCursor.z;
-  float near = max(nearCard, lantern);
-  float shown = present * gate * mix(patchMask, 1., near * .7) * I * (.8 + .35 * weave) * (1. + 1.3 * near);
+  float shown = present * gate * mix(patchMask, 1., nearCard * .7) * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.08 + .34 * lit + .16 * sheen * falloff);
   col += mix(AVERAGE, irid, .25) * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
@@ -236,4 +225,4 @@ void main() {
   outColor = vec4(col, 1.);
 }`
 
-export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uPress', 'uDrag', 'uCursor', 'uCard', 'uCardState'] as const
+export const UNIFORMS = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpot', 'uPress', 'uCard', 'uCardState'] as const

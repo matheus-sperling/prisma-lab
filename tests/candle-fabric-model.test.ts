@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, boxToFabric, bufferSize, cursorGlow, dragDirection, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, pressStrength, stepToward, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the app background calmer than the access screens', () => {
@@ -72,34 +72,5 @@ describe('spotlight', () => {
   it('only follows the mouse on the access screen', () => {
     expect(hasSpotlight('access')).toBe(true)
     expect(hasSpotlight('app')).toBe(false)
-  })
-
-  it('follows the drag direction smoothly, in shader space', () => {
-    const right = dragDirection({ x: 1, y: 0 }, 10, 0)
-    expect(right.x).toBeCloseTo(1)
-    // Descer na tela é y negativo no shader.
-    let dir = { x: 1, y: 0 }
-    dir = dragDirection(dir, 0, 20)
-    expect(dir.y).toBeLessThan(0)
-    expect(dir.x).toBeGreaterThan(0)
-    expect(Math.hypot(dir.x, dir.y)).toBeCloseTo(1)
-    for (let i = 0; i < 40; i++) dir = dragDirection(dir, 0, 20)
-    expect(dir.y).toBeCloseTo(-1)
-    expect(dragDirection(dir, 0, 0)).toBe(dir)
-    const reversed = dragDirection({ x: 1, y: 0 }, -10, 0, 1)
-    expect(reversed.x).toBeCloseTo(-1)
-  })
-
-  it('lights the candles near the cursor while it is in the window', () => {
-    let glow = 0
-    for (let i = 0; i < 60; i++) glow = cursorGlow(glow, true, 1 / 60)
-    expect(glow).toBeGreaterThan(0.95)
-    expect(glow).toBeLessThanOrEqual(1)
-    const lit = glow
-    glow = cursorGlow(glow, false, 1 / 60)
-    expect(glow).toBeLessThan(lit)
-    for (let i = 0; i < 300; i++) glow = cursorGlow(glow, false, 1 / 60)
-    expect(glow).toBeGreaterThanOrEqual(0)
-    expect(glow).toBeLessThan(0.01)
   })
 })
