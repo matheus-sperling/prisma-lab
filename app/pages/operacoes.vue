@@ -205,12 +205,20 @@ async function action() {
           </thead>
           <tbody role="rowgroup">
             <tr v-for="position in positions" :key="`${position.experimentId}-${position.symbol}`" role="row">
-              <td role="cell" class="table-identity"><div class="table-coin"><CoinAvatar :asset="position.symbol.replace('USDT', '')" small /><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong></div></td>
-              <td role="cell" class="muted table-name" data-label="Experimento">{{ experimentName(position.experimentId) }}</td>
-              <td role="cell" class="align-right" data-label="Quantidade">{{ money(position.quantity, 8) }}</td>
-              <td role="cell" class="align-right" data-label="Preço médio (USDT)">{{ price(Number(position.costBasis) / position.quantity) }}</td>
-              <td role="cell" class="align-right" data-label="Valor atual (USDT)">{{ money(position.value) }}</td>
-              <td role="cell" class="align-right" :class="{ positive: position.pnl > 0, negative: position.pnl < 0 }" data-label="Resultado aberto (USDT)">{{ money(position.pnl) }}</td>
+              <td role="cell" class="table-identity">
+                <div class="table-coin">
+                  <CoinAvatar :asset="position.symbol.replace('USDT', '')" small />
+                  <div class="table-name"><strong>{{ position.symbol.replace('USDT', ' / USDT') }}</strong><small class="mobile-only">{{ experimentName(position.experimentId) }}</small></div>
+                </div>
+              </td>
+              <td role="cell" class="muted table-name cell-desktop" data-label="Experimento">{{ experimentName(position.experimentId) }}</td>
+              <td role="cell" class="align-right" data-label="Qtd.">{{ money(position.quantity, 8) }}</td>
+              <td role="cell" class="align-right" data-label="Preço médio">{{ price(Number(position.costBasis) / position.quantity) }}</td>
+              <td role="cell" class="align-right" data-label="Valor atual">{{ money(position.value) }}</td>
+              <td role="cell" class="align-right cell-primary" :class="{ positive: position.pnl > 0, negative: position.pnl < 0 }" data-label="Resultado aberto (USDT)">
+                {{ money(position.pnl) }}
+                <span class="mobile-only meta-text">resultado aberto</span>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -256,4 +264,14 @@ async function action() {
 .experiment-card-actions { margin-top: auto; padding-top: .65rem; border-top: 1px solid var(--line); align-items: center; }
 .experiment-filter { width: min(100%, 16rem); }
 @media (max-width: 62rem) { .experiment-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Celular: data de verificação em cima e os botões do experimento grandes, dividindo a largura;
+   o filtro de posições desce para baixo do título. */
+@media (max-width: 35rem) {
+  .experiment-card-heading h3 { font-size: 1.0625rem; }
+  .run-metrics dd { font-size: 1.0625rem; }
+  .experiment-card-actions { display: grid; gap: .6rem; }
+  .experiment-card-actions > .flex { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .experiment-card-actions > .flex > * { width: 100%; justify-content: center; min-height: 2.75rem; font-size: .875rem; border: 1px solid var(--line); }
+  .positions-heading .experiment-filter { width: 100%; }
+}
 </style>

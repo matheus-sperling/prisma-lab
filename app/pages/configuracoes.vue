@@ -205,7 +205,7 @@ async function showScheduler() {
                   </td>
                   <td role="cell" data-label="Tipo de acesso">{{ invitation.role === 'advisor' ? 'Orientador' : 'Avaliador' }}</td>
                   <td role="cell" class="muted" data-label="Validade">{{ dateTime(invitation.expiresAt) }}</td>
-                  <td role="cell" data-label="Status"><span class="status-badge" :class="invitation.status.color">{{ invitation.status.label }}</span></td>
+                  <td role="cell" class="cell-primary"><span class="status-badge" :class="invitation.status.color">{{ invitation.status.label }}</span></td>
                   <td role="cell" class="table-action align-right">
                     <UButton v-if="!invitation.revokedAt" color="error" variant="ghost" size="xs" :disabled="inviteBusy" @click="revokeTarget = invitation">Revogar</UButton>
                   </td>

@@ -70,7 +70,10 @@ html {
   scroll-padding-top: 5rem;
   scrollbar-color: #2a2e36 transparent;
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
+/* Toque: sem o atraso de duplo toque para zoom em controles. */
+:is(a, button, label, summary, [role=button]) { touch-action: manipulation; }
 
 body {
   margin: 0;
@@ -222,6 +225,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .brand-wordmark { color: var(--text); font-size: 1.3125rem; line-height: 1; letter-spacing: -.04em; font-weight: 650; }
 .brand-wordmark span { margin-inline-start: .18em; color: var(--muted); font-weight: 420; }
 .sidebar-inner > .brand { margin-inline: .5rem; }
+/* Menu do celular: respeita o notch e a barra de gestos. */
+[data-slot=body] > .sidebar-inner {
+  padding-top: calc(1.375rem + env(safe-area-inset-top));
+  padding-bottom: calc(.75rem + env(safe-area-inset-bottom));
+  padding-inline-start: calc(.75rem + env(safe-area-inset-left));
+}
 .nav-list { display: grid; gap: 1.5rem; }
 .nav-group { display: grid; gap: .125rem; }
 .nav-group-title {
@@ -566,7 +575,8 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .coin-avatar.small { width: 2rem; height: 2rem; padding: .25rem; font-size: .8125rem; }
 
 /* ───────────────────────── Tabelas ───────────────────────── */
-.table-wrap { container-type: inline-size; overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+/* position: relative prende os elementos sr-only dos cabeçalhos dentro da rolagem (senão alargam a página). */
+.table-wrap { position: relative; container-type: inline-size; overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
 .data-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .data-table th, .data-table td { padding: .75rem var(--table-padding, .95rem); border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
 .data-table th {
@@ -748,37 +758,59 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   align-items: start;
 }
 
+/* Só no celular (a tabela vira lista): conteúdo extra da linha. */
+.mobile-only, .data-table .mobile-only { display: none; }
+
+/* Tabela estreita vira lista, como num app de corretora: na 1ª linha, a identidade à esquerda e o
+   valor principal (.cell-primary) à direita; abaixo, os demais campos numa linha de detalhes
+   ("RÓTULO valor"); a ação fecha a linha. Colunas .cell-desktop somem. */
 @container (max-width: 42rem) {
   .responsive-table { display: block; position: relative; }
   .responsive-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .responsive-table tbody { display: block; }
   .responsive-table tbody tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .55rem .9rem;
-    padding: .875rem var(--panel-padding);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem 1rem;
+    padding: .8rem var(--panel-padding);
   }
+  /* Quebra a linha entre o topo (identidade + valor) e os detalhes. */
+  .responsive-table tbody tr::before { order: 2; flex-basis: 100%; height: 0; content: ''; }
   .responsive-table tbody tr + tr { border-top: 1px solid var(--line-soft); }
-  .responsive-table td, .responsive-table td:first-child, .responsive-table td:last-child {
+  .responsive-table td, .responsive-table td:first-child, .responsive-table td:last-child,
+  .responsive-table td.align-right {
+    order: 3;
     min-width: 0;
     padding: 0;
     border: 0;
     text-align: start;
     white-space: normal;
     overflow-wrap: anywhere;
+    font-size: .8125rem;
   }
   .responsive-table td[data-label]::before {
     content: attr(data-label);
-    display: block;
-    margin-bottom: .12rem;
+    margin-inline-end: .4em;
     color: var(--faint);
     font-family: var(--font-sans);
-    font-size: .6875rem;
-    letter-spacing: .06em;
+    font-size: .625rem;
+    font-weight: 600;
+    letter-spacing: .07em;
     text-transform: uppercase;
   }
-  .responsive-table .table-identity { grid-column: 1 / -1; margin-bottom: .15rem; }
-  .responsive-table .table-action { align-self: end; }
+  .responsive-table td.table-identity { order: 0; flex: 1 1 0; font-size: .875rem; }
+  .responsive-table td.cell-primary { order: 1; flex: none; max-width: 55%; margin-inline-start: auto; text-align: end; font-size: .875rem; }
+  .responsive-table td.cell-primary::before { display: none; }
+  .responsive-table td.table-action { order: 4; margin-inline-start: auto; }
+  .responsive-table td.table-action .text-link { min-height: 2.25rem; }
+  .responsive-table .cell-desktop { display: none; }
+  .responsive-table .mobile-only { display: block; }
+  .responsive-table .cell-primary .mobile-only { margin-top: .15rem; font-family: var(--font-sans); font-size: .75rem; letter-spacing: 0; }
+  .responsive-table .cell-primary .chip.mobile-only { margin-inline-start: auto; font-family: var(--font-mono); letter-spacing: -.01em; }
+  /* Tabelas sem linha de detalhes: sem a quebra (e o espaço) depois do topo. */
+  .responsive-table[data-rows=simple] tbody tr::before { display: none; }
+  .responsive-table .table-coin { gap: .65rem; }
 }
 
 @media (max-width: 77rem) {
@@ -792,7 +824,11 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   .app-shell { display: block; }
   .sidebar, .environment-label { display: none; }
   .mobile-controls { display: flex; }
-  .topbar { min-height: 3.5rem; padding-inline: max(.65rem, calc(var(--page-gutter) - .45rem)); }
+  .topbar {
+    min-height: 3.5rem;
+    padding-top: max(.4rem, env(safe-area-inset-top));
+    padding-inline: max(.65rem, calc(var(--page-gutter) - .45rem), env(safe-area-inset-left)) max(.65rem, calc(var(--page-gutter) - .45rem), env(safe-area-inset-right));
+  }
   .topbar .brand-wordmark { font-size: 1.125rem; }
   .topbar .brand img { width: 1.875rem; height: 1.875rem; }
   .market-updated { display: none; }
@@ -804,18 +840,38 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   .page-content { padding-top: 1.5rem; }
   .page-heading { margin-bottom: 1.25rem; }
   .detail-layout { grid-template-columns: minmax(0, 1fr); }
-  .market-chart { height: var(--mobile-chart-height, 20rem); }
+  .market-chart { height: var(--mobile-chart-height, 22rem); }
+  .page-content { padding-inline: max(var(--page-gutter), env(safe-area-inset-left)) max(var(--page-gutter), env(safe-area-inset-right)); }
+  .app-footer {
+    flex-direction: column;
+    align-items: center;
+    gap: .2rem;
+    padding-bottom: max(.9rem, env(safe-area-inset-bottom));
+    text-align: center;
+  }
 }
 
 @media (max-width: 35rem) {
   :root, .dark { --page-gutter: 1rem; }
+  h1 { font-size: 1.75rem; }
+  .page-heading { gap: .9rem; }
+  .page-heading p:not(.page-eyebrow) { font-size: .875rem; }
+  /* Ação principal do título: largura total, fácil de alcançar com o polegar. */
+  .page-actions, .page-actions > :is(a, button) { width: 100%; }
+  .page-actions > :is(a, button):not(.text-link) { justify-content: center; min-height: 2.75rem; }
   .topbar-group { gap: .3rem; }
   .market-status { font-size: .75rem; padding-inline: .6rem; }
-  .metric-card { padding-inline: .875rem; }
-  .metric-value { font-size: 1.375rem; }
+  .metric-card { padding: .9rem .875rem 1rem; }
+  .metric-top { gap: .4rem; font-size: .625rem; letter-spacing: .05em; }
+  .metric-top .iconify { font-size: .8125rem; }
+  .metric-value { margin-top: .45rem; font-size: 1.3125rem; }
+  .metric-foot { margin-top: .4rem; font-size: .75rem; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .section-actions { gap: .6rem; }
   .section-actions > .helper { flex-basis: 100%; }
-  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 1rem; }
+  .section-actions > :is(a, button):not(.text-link) { flex: 1 1 100%; justify-content: center; min-height: 2.75rem; }
+  .panel-header { padding-block: .9rem; }
+  input:not([type=checkbox]):not([type=radio]), select, textarea, .app-select { font-size: 1rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -76,7 +76,7 @@ async function openMarket(symbol: string) {
         </div>
       </div>
       <div v-if="filtered.length" class="table-wrap">
-        <table class="data-table responsive-table portfolio-table" role="table" aria-label="Carteira de pesquisa">
+        <table class="data-table responsive-table portfolio-table" role="table" aria-label="Carteira de pesquisa" data-rows="simple">
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">Ranking</th>
@@ -91,26 +91,33 @@ async function openMarket(symbol: string) {
           </thead>
           <tbody role="rowgroup">
             <tr v-for="coin in filtered" :key="coin.symbol" role="row">
-              <td role="cell" data-label="Ranking"><span class="rank" :class="{ top: coin.rank <= 3 }">{{ String(coin.rank).padStart(2, '0') }}</span></td>
+              <td role="cell" class="cell-desktop" data-label="Ranking"><span class="rank" :class="{ top: coin.rank <= 3 }">{{ String(coin.rank).padStart(2, '0') }}</span></td>
               <td role="cell" class="table-identity">
                 <div class="table-coin">
                   <CoinAvatar :asset="coin.asset" small />
-                  <div class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></div>
+                  <div class="table-name">
+                    <strong>{{ coin.name }}</strong>
+                    <small class="cell-desktop">{{ coin.asset }} / USDT</small>
+                    <small class="mobile-only"><span class="rank-inline" :class="{ top: coin.rank <= 3 }">{{ String(coin.rank).padStart(2, '0') }}</span> {{ coin.asset }} · {{ coin.category }}</small>
+                  </div>
                 </div>
               </td>
-              <td role="cell" data-label="Categoria" :title="coin.description"><span class="tag">{{ coin.category }}</span></td>
-              <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
-              <td role="cell" class="align-right" data-label="Variação 24h">
+              <td role="cell" class="cell-desktop" data-label="Categoria" :title="coin.description"><span class="tag">{{ coin.category }}</span></td>
+              <td role="cell" class="align-right cell-primary" data-label="Preço (USDT)">
+                {{ coin.quote ? price(coin.quote.price) : '—' }}
+                <span v-if="coin.quote" class="chip mobile-only" :class="{ positive: coin.quote.changePct > 0, negative: coin.quote.changePct < 0 }">{{ percent(coin.quote.changePct) }}</span>
+              </td>
+              <td role="cell" class="align-right cell-desktop" data-label="Variação 24h">
                 <span v-if="coin.quote" class="chip" :class="{ positive: coin.quote.changePct > 0, negative: coin.quote.changePct < 0 }">{{ percent(coin.quote.changePct) }}</span>
                 <span v-else class="muted">—</span>
               </td>
-              <td role="cell" class="align-right" data-label="Volume 24h (USDT)">
+              <td role="cell" class="align-right cell-desktop" data-label="Volume 24h (USDT)">
                 <span class="volume-cell">
                   {{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}
                   <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.quote ? Math.max(3, coin.quote.quoteVolume / topVolume * 100) : 0}%` }" /></span>
                 </span>
               </td>
-              <td role="cell" class="align-right muted" data-label="Aparições">{{ coin.appearances }} / 7 dias</td>
+              <td role="cell" class="align-right muted cell-desktop" data-label="Aparições">{{ coin.appearances }} / 7 dias</td>
               <td role="cell" class="table-action align-right">
                 <button type="button" class="icon-button portfolio-open" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="openMarket(coin.symbol)">
                   <UIcon name="i-lucide-chart-candlestick" aria-hidden="true" /><span>Gráfico</span>
@@ -155,10 +162,17 @@ async function openMarket(symbol: string) {
   .portfolio-table { --table-padding: .45rem; }
   .portfolio-table td { font-size: .8125rem; }
 }
+.rank-inline { color: var(--faint); font-family: var(--font-mono); font-size: .6875rem; }
+.rank-inline.top { color: var(--accent); }
 @container (max-width: 42rem) {
-  .portfolio-table .table-identity { grid-row: 1; }
-  .portfolio-open { display: inline-flex; align-items: center; gap: .3rem; padding-inline: .55rem; color: var(--accent); }
-  .portfolio-open span:not(.iconify) { display: inline; font-size: .8125rem; }
+  /* A linha inteira abre o gráfico: o botão cobre a linha, sem aparecer. */
+  .portfolio-table tbody tr { position: relative; min-height: 4rem; }
+  .portfolio-table td.table-action { display: contents; }
+  .portfolio-open { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; border-radius: 0; }
+  .portfolio-open > * { display: none; }
+  .portfolio-open:hover:not(:disabled) { background: var(--hover); }
+  .portfolio-open:focus-visible { outline-offset: -2px; }
+  .portfolio-table td.cell-primary .chip { margin-top: .2rem; }
 }
 @media (max-width: 42rem) {
   .portfolio-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

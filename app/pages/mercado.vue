@@ -27,5 +27,5 @@ const symbolOrders = computed(() => state.value?.orders.filter(order => order.sy
 </template>
 
 <style scoped>
-.live-market-page { --chart-height: 27rem; --mobile-chart-height: 21rem; }
+.live-market-page { --chart-height: 27rem; --mobile-chart-height: 23rem; }
 </style>

@@ -170,9 +170,45 @@ onBeforeUnmount(() => undo?.())
   letter-spacing: .02em;
 }
 
+/* Celular: o cartão vira uma folha presa embaixo da tela, na altura do polegar, e o tecido de candles
+   fica livre em cima, com a marca grande. A folha continua no rodapé, que leva a margem da barra de
+   gestos; svh mantém tudo visível com a barra do navegador aberta. */
 @media (max-width: 30rem) {
-  .access-card { padding: 1.75rem 1.5rem; gap: 1.5rem; }
-  .access-card h1 { font-size: 1.75rem; }
+  .access-screen {
+    min-height: 100vh;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: calc(env(safe-area-inset-top) + 8.5rem) 0 0;
+  }
+  .access-veil { background: linear-gradient(to top, rgb(0 0 0 / .7), rgb(0 0 0 / .25) 55%, transparent 80%); }
+  .access-card {
+    max-width: none;
+    gap: 1.6rem;
+    padding: 2rem max(1.5rem, env(safe-area-inset-right)) 1.25rem max(1.5rem, env(safe-area-inset-left));
+    border-width: 1px 0 0;
+    border-radius: 1.75rem 1.75rem 0 0;
+    box-shadow: 0 1px 0 rgb(255 255 255 / calc(.05 * var(--glass))) inset, 0 -24px 60px -20px rgb(0 0 0 / calc(.8 * var(--glass)));
+  }
+  /* A marca sai da folha e fica sobre o tecido, centralizada e maior. */
+  .access-card > .brand {
+    position: absolute;
+    bottom: calc(100% + 2.75rem);
+    left: 50%;
+    translate: -50% 0;
+    scale: 1.3;
+  }
+  .access-heading { gap: .65rem; }
+  .access-card h1 { font-size: 2rem; }
+  .access-description { max-width: none; font-size: 1rem; line-height: 1.5; }
+  .access-actions { gap: .85rem; }
+  .access-actions :deep(.google-sign-in) { min-height: 3.25rem; font-size: 1rem; }
+  .access-footer {
+    padding: .35rem 1.5rem calc(1.1rem + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, #0b0c0f 72%, transparent);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

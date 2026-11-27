@@ -47,18 +47,24 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
               </div>
             </div>
           </td>
-          <td role="cell" data-label="Operação">
+          <td role="cell" class="cell-desktop" data-label="Operação">
             <span class="order-direction" :class="order.side === 'BUY' ? 'positive' : 'negative'">
               <UIcon :name="order.side === 'BUY' ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'" aria-hidden="true" />
               {{ sideLabel(order.side) }}
             </span>
           </td>
-          <td role="cell" class="align-right" data-label="Preço (USDT)">{{ Number(order.executedQty) > 0 ? price(Number(order.executedQuote) / Number(order.executedQty)) : '—' }}</td>
-          <td role="cell" class="align-right" data-label="Quantidade">{{ Number(order.executedQty) > 0 ? money(order.executedQty, 6) : '—' }}</td>
-          <td role="cell" data-label="Status"><StatusBadge :status="order.status" /></td>
-          <td role="cell" class="muted" data-label="Horário">{{ dateTime(order.createdAt) }}</td>
+          <td role="cell" class="align-right cell-primary" data-label="Preço (USDT)">
+            {{ Number(order.executedQty) > 0 ? price(Number(order.executedQuote) / Number(order.executedQty)) : '—' }}
+            <span class="mobile-only order-direction" :class="order.side === 'BUY' ? 'positive' : 'negative'">
+              <UIcon :name="order.side === 'BUY' ? 'i-lucide-arrow-up-right' : 'i-lucide-arrow-down-right'" aria-hidden="true" />
+              {{ sideLabel(order.side) }}
+            </span>
+          </td>
+          <td role="cell" class="align-right" data-label="Qtd.">{{ Number(order.executedQty) > 0 ? money(order.executedQty, 6) : '—' }}</td>
+          <td role="cell"><StatusBadge :status="order.status" /></td>
+          <td role="cell" class="muted">{{ dateTime(order.createdAt) }}</td>
           <td role="cell" class="table-action align-right">
-            <button type="button" class="text-link" @click="inspected = order">Ver motivo</button>
+            <button type="button" class="text-link order-detail" @click="inspected = order"><span class="order-detail-label">Ver motivo</span><UIcon name="i-lucide-chevron-right" class="order-detail-icon" aria-hidden="true" /></button>
           </td>
         </tr>
       </tbody>
@@ -85,4 +91,20 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
 <style scoped>
 .order-direction { display: inline-flex; align-items: center; gap: .3rem; }
 .order-direction .iconify { flex: none; }
+/* Na lista do celular, a operação fica embaixo do preço, à direita. */
+.order-direction.mobile-only { display: none; }
+@container (max-width: 42rem) {
+  .order-direction.mobile-only { display: flex; justify-content: flex-end; margin-top: .15rem; font-family: var(--font-sans); font-size: .8125rem; }
+  /* A linha inteira abre o motivo; a seta à direita indica o toque. */
+  .responsive-table tbody tr { position: relative; padding-inline-end: 2.5rem; }
+  .responsive-table td.table-action { display: contents; }
+  .order-detail { position: absolute; inset: 0; z-index: 1; width: 100%; min-height: 0; justify-content: flex-end; padding-inline-end: .75rem; border-radius: 0; color: var(--faint); }
+  .order-detail:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+  .order-detail:focus-visible { outline-offset: -2px; }
+  .order-detail-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.order-detail-icon { display: none; }
+@container (max-width: 42rem) {
+  .order-detail-icon { display: block; font-size: 1.125rem; }
+}
 </style>

@@ -57,7 +57,7 @@ async function openMarket(symbol: string) {
     </dl>
     <div class="chart-layout">
       <MarketPanel />
-      <OrderPanel />
+      <OrderPanel class="overview-order" />
     </div>
     <section class="panel">
       <div class="panel-header">
@@ -76,7 +76,7 @@ async function openMarket(symbol: string) {
           <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
         </div>
         <div class="table-wrap">
-          <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa">
+          <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa" data-rows="simple">
             <thead role="rowgroup">
               <tr role="row">
                 <th scope="col" role="columnheader">Ativo</th>
@@ -94,9 +94,12 @@ async function openMarket(symbol: string) {
                     <span class="sr-only">Abrir gráfico</span>
                   </button>
                 </td>
-                <td role="cell" class="align-right" data-label="Preço (USDT)">{{ coin.quote ? price(coin.quote.price) : '—' }}</td>
-                <td role="cell" class="align-right" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }" data-label="Variação 24h">{{ percent(coin.quote?.changePct) }}</td>
-                <td role="cell" class="align-right muted" data-label="Volume 24h">
+                <td role="cell" class="align-right cell-primary" data-label="Preço (USDT)">
+                  {{ coin.quote ? price(coin.quote.price) : '—' }}
+                  <span class="mobile-only" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }">{{ percent(coin.quote?.changePct) }}</span>
+                </td>
+                <td role="cell" class="align-right cell-desktop" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }" data-label="Variação 24h">{{ percent(coin.quote?.changePct) }}</td>
+                <td role="cell" class="align-right muted cell-desktop" data-label="Volume 24h">
                   <span class="volume-cell">
                     {{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}
                     <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.quote ? Math.max(4, coin.quote.quoteVolume / topVolume * 100) : 0}%` }" /></span>
@@ -140,6 +143,8 @@ async function openMarket(symbol: string) {
 
 <style scoped>
 .asset-button { min-height: 2.75rem; }
+/* No celular o boleto fica só no Mercado, para a visão geral não virar um rolo. */
+@media (max-width: 48rem) { .overview-order { display: none; } }
 .asset-button:hover strong { color: var(--accent); }
 /* Sinais como linha do tempo: um trilho vertical ligando os eventos. */
 .activity-list { position: relative; padding: .5rem var(--panel-padding); }

@@ -26,6 +26,7 @@ defineEmits<{ remove: [] }>()
     <ul class="rule-items">
       <li v-for="(node, index) in model.children" :key="index">
         <div v-if="node.type === 'condition'" class="condition-line">
+          <p class="condition-title" aria-hidden="true">Condição {{ index + 1 }}</p>
           <OperandEditor :model-value="node.left" label="Indicador à esquerda" @update:model-value="node.left = $event as SeriesOperand" />
           <label class="form-group">
             Operador
@@ -65,14 +66,16 @@ defineEmits<{ remove: [] }>()
 .condition-line > label :deep(.app-select) { margin-top: .4rem; }
 .remove-condition { margin-top: 1.75rem; }
 .rule-actions { margin-top: .5rem; }
+.condition-title { display: none; }
+/* Estreito: cada condição vira um bloco com título e o "x" de remover no canto, em vez de solto
+   ao lado do primeiro campo. */
 @container (max-width: 42rem) {
-  .condition-line { grid-template-columns: minmax(0, 1fr) auto; }
-  .condition-line > :is(label, .operand-editor) { grid-column: 1; }
-  .remove-condition { grid-column: 2; grid-row: 1; }
+  .condition-line { position: relative; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .condition-title { display: flex; align-items: center; min-height: 2.75rem; margin-block: -.5rem -.35rem; color: var(--faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .remove-condition { position: absolute; top: .25rem; inset-inline-end: -.6rem; margin-top: 0; }
+  .rule-actions :deep(button) { min-height: 2.75rem; }
 }
 @container (max-width: 15.5rem) {
-  .condition-line { grid-template-columns: minmax(0, 1fr); }
-  .remove-condition { grid-column: 1; grid-row: auto; justify-self: end; margin-top: 0; }
   .rule-logic .segment-control { flex-wrap: wrap; }
 }
 </style>

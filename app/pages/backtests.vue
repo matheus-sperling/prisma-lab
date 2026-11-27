@@ -201,13 +201,16 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
               <td role="cell" class="muted" data-label="Período">
                 <span class="whitespace-nowrap">{{ testDate.format(job.options.start) }}</span> a <span class="whitespace-nowrap">{{ testDate.format(job.options.end) }}</span>
               </td>
-              <td role="cell" data-label="Status">
+              <td role="cell">
                 <StatusBadge :status="job.status" />
                 <progress v-if="isProcessing(job)" class="test-progress" :value="job.progress" max="100" :aria-label="`Progresso de ${job.definition.name}`" />
                 <span v-if="job.error" class="block text-xs negative mt-1 max-w-48">{{ job.error }}</span>
               </td>
-              <td role="cell" class="align-right" data-label="Retorno líquido" :class="{ positive: (job.metrics?.returnPct ?? 0) > 0, negative: (job.metrics?.returnPct ?? 0) < 0 }">{{ percent(job.metrics?.returnPct) }}</td>
-              <td role="cell" class="align-right muted" data-label="Drawdown máximo">{{ job.metrics ? `${money(job.metrics.maxDrawdownPct)}%` : '—' }}</td>
+              <td role="cell" class="align-right cell-primary" data-label="Retorno líquido" :class="{ positive: (job.metrics?.returnPct ?? 0) > 0, negative: (job.metrics?.returnPct ?? 0) < 0 }">
+                {{ percent(job.metrics?.returnPct) }}
+                <span class="mobile-only meta-text">retorno líquido</span>
+              </td>
+              <td role="cell" class="align-right muted" data-label="Drawdown">{{ job.metrics ? `${money(job.metrics.maxDrawdownPct)}%` : '—' }}</td>
               <td role="cell" class="comparison-cell">
                 <label class="compare-check">
                   <input type="checkbox" :aria-label="`Comparar ${job.definition.name}`" :disabled="job.status !== 'completed' || loadingDetails.has(job.id)" :checked="compareIds.includes(job.id)" @change="toggleCompare(job.id, $event)" />
@@ -308,7 +311,11 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
 }
 @container (max-width: 42rem) {
   .compare-check span { display: inline; }
-  .backtest-table .comparison-cell, .backtest-table .table-action { align-self: end; }
+  /* Comparar e abrir o resultado ficam juntos, numa linha própria. */
+  .backtest-table tbody tr::after { order: 4; flex-basis: 100%; height: 0; content: ''; }
+  .backtest-table td.comparison-cell, .backtest-table td.table-action { order: 5; }
+  .backtest-table .compare-check { min-height: 2.25rem; }
+  .backtest-table .test-progress { display: inline-block; vertical-align: middle; margin: 0 0 0 .5rem; }
 }
 @media (max-width: 42rem) {
   .backtest-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }

@@ -196,15 +196,28 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
 @media (prefers-reduced-motion: reduce) {
   .price-value.tick-up, .price-value.tick-down { animation: none; }
 }
+/* Celular: cabeçalho em duas linhas (par / preço), estatísticas em três colunas iguais e a barra
+   do gráfico numa linha só, com o filtro de experimento embaixo ocupando a largura. */
 @container (max-width: 30rem) {
-  .market-quote { justify-items: start; }
-  .market-stats { gap: .7rem 1.5rem; }
-  .market-stats > div { padding: 0; border: 0; }
-  .chart-toolbar :deep(.chart-experiment-select) { max-width: 100%; }
+  .market-header { display: grid; gap: .85rem; padding-bottom: .85rem; }
+  .market-ident { gap: .65rem; }
+  .market-quote { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem .75rem; }
+  .market-price { font-size: 1.75rem; }
+  .market-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+  .market-stats > div, .market-stats > div:first-child { min-width: 0; padding: 0; border: 0; }
+  .market-stats dt { font-size: .625rem; letter-spacing: .06em; }
+  .market-stats dd { font-size: .8125rem; overflow-wrap: anywhere; }
+  .chart-toolbar { gap: .5rem; padding-block: .6rem; }
+  .chart-control-groups { flex-wrap: nowrap; justify-content: space-between; width: 100%; gap: .4rem; }
+  .chart-control-groups, .indicator-controls { flex-wrap: nowrap; }
+  .indicator-toggle { min-height: 2.5rem; padding-inline: .6rem; white-space: nowrap; }
+  .segment-control button { padding-inline: .6rem; }
+  .chart-toolbar :deep(.chart-experiment-select) { width: 100%; max-width: 100%; }
+  .chart-caption { gap: .35rem .75rem; padding-bottom: .75rem; }
+  .chart-legend { gap: .25rem .7rem; }
 }
-@container (max-width: 24rem) {
-  .market-header { display: grid; }
-  .market-price { font-size: 1.65rem; }
-  .market-stats > div { padding-inline: .8rem; }
+@container (max-width: 22rem) {
+  .market-price { font-size: 1.5rem; }
+  .indicator-toggle, .segment-control button { padding-inline: .45rem; }
 }
 </style>

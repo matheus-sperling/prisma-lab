@@ -15,6 +15,13 @@ const statusLabel = computed(() => ({
   reconnecting: 'Reconectando',
   offline: 'Mercado desconectado',
 })[market.status.value])
+// No celular a pílula mostra só o essencial; o texto completo fica no title.
+const statusShort = computed(() => ({
+  live: 'Ao vivo',
+  connecting: 'Conectando',
+  reconnecting: 'Reconectando',
+  offline: 'Offline',
+})[market.status.value])
 const updatedFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const updatedAt = computed(() => market.lastMessage.value ? updatedFormat.format(market.lastMessage.value) : '')
 
@@ -61,10 +68,12 @@ async function logout() {
             side="left"
             title="Menu do laboratório"
             :ui="{
-              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] motion-reduce:animate-none!',
+              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] divide-y-0 motion-reduce:animate-none!',
               body: 'flex flex-col p-0 sm:p-0',
-              header: 'min-h-0 px-4 py-3 sm:px-4',
-              close: 'top-1 end-1',
+              // O título fica só para leitores de tela: a marca já abre o menu; o X alinha com ela.
+              header: 'absolute top-0 end-0 z-10 min-h-0 p-0 sm:p-0',
+              title: 'sr-only',
+              close: 'top-[calc(env(safe-area-inset-top)+1.5rem)] end-3',
               overlay: 'bg-black/70 motion-reduce:animate-none!',
             }"
           >
@@ -88,7 +97,8 @@ async function logout() {
             class="market-status"
             :class="{ connected: market.status.value === 'live', offline: market.status.value === 'offline' }"
             role="status"
-          ><span class="status-dot" aria-hidden="true" />{{ statusLabel }}</span>
+            :title="statusLabel"
+          ><span class="status-dot" aria-hidden="true" /><span class="status-long">{{ statusLabel }}</span><span class="status-short">{{ statusShort }}</span></span>
           <button
             type="button"
             class="icon-button"
@@ -115,7 +125,9 @@ async function logout() {
 </template>
 
 <style scoped>
-@media (max-width: 23rem) {
-  .market-status { white-space: normal; line-height: 1.2; }
+.status-short { display: none; }
+@media (max-width: 35rem) {
+  .status-long { display: none; }
+  .status-short { display: inline; }
 }
 </style>

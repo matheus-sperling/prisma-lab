@@ -21,6 +21,18 @@ function update() {
   current.value = active
 }
 function schedule() { if (!frame) frame = requestAnimationFrame(update) }
+// No celular os chips rolam para o lado: mantém o chip da seção atual à vista.
+const list = useTemplateRef<HTMLElement>('list')
+watch(current, id => {
+  const strip = list.value
+  const chip = strip?.querySelector<HTMLElement>(`a[href="#${id}"]`)
+  if (!chip || !strip || strip.scrollWidth <= strip.clientWidth) return
+  // Só mexe na rolagem lateral da faixa, nunca na da página.
+  const left = chip.offsetLeft - strip.offsetLeft
+  if (left < strip.scrollLeft || left + chip.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+    strip.scrollTo({ left: left - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+})
 onMounted(() => {
   window.addEventListener('scroll', schedule, { passive: true })
   window.addEventListener('resize', schedule, { passive: true })
@@ -36,7 +48,7 @@ onBeforeUnmount(() => {
 <template>
   <nav class="section-nav" aria-label="Nesta página">
     <p>Nesta página</p>
-    <ul>
+    <ul ref="list">
       <li v-for="section in sections" :key="section.id">
         <a :href="`#${section.id}`" :aria-current="current === section.id ? 'location' : undefined" @click="current = section.id">{{ section.label }}</a>
       </li>
@@ -79,8 +91,23 @@ onBeforeUnmount(() => {
 @media (max-width: 48rem) {
   .section-nav { position: static; grid-column: 1; }
   .section-nav p { padding-inline: 0; }
-  .section-nav ul { display: flex; flex-wrap: wrap; gap: .4rem; border: 0; }
-  .section-nav a { min-height: 2.75rem; padding-inline: .75rem; border: 1px solid var(--line); border-radius: 999px; }
+  /* Uma linha só, rolando para o lado, em vez de três linhas de chips. Sai até a borda da tela. */
+  .section-nav ul {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: .4rem;
+    margin-inline: calc(var(--page-gutter) * -1);
+    padding-inline: var(--page-gutter);
+    overflow-x: auto;
+    border: 0;
+    scroll-padding-inline: var(--page-gutter);
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .section-nav ul::-webkit-scrollbar { display: none; }
+  .section-nav li { flex: none; scroll-snap-align: start; }
+  .section-nav a { min-height: 2.75rem; padding-inline: .85rem; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); white-space: nowrap; }
   .section-nav a[aria-current] { border-color: var(--accent-line); color: var(--accent); }
   .section-nav a[aria-current]::before { display: none; }
 }
