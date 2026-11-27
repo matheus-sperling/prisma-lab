@@ -88,13 +88,12 @@ export function surgeLevel(age: number): number {
 }
 
 // Telas de acesso começam pretas e ganham cor na primeira passada do mouse pelo cartão. O shader
-// recebe [idade da revelação em segundos (<0: ainda preto), 1 se a onda atual é a que revela].
-// Fora delas (ou com "reduzir movimento", sem onda nenhuma) o fundo já nasce revelado.
+// recebe a idade da revelação em segundos (<0: ainda preto). Fora delas (ou com "reduzir
+// movimento", sem onda nenhuma) o fundo já nasce revelado.
 export const REVEALED = 1e3
-export function revealUniform(dark: boolean, revealStart: number | null, rippleStart: number, time: number): [number, number] {
-  if (!dark) return [REVEALED, 0]
-  if (revealStart === null) return [-1, 0]
-  return [time - revealStart, rippleStart === revealStart ? 1 : 0]
+export function revealAge(dark: boolean, revealStart: number | null, time: number): number {
+  if (!dark) return REVEALED
+  return revealStart === null ? -1 : time - revealStart
 }
 
 export interface Box { left: number; top: number; width: number; height: number }

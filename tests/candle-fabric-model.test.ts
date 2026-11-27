@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { MOOD, QUALITY, REVEALED, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, revealUniform, stepToward, surgeLevel, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MOOD, QUALITY, REVEALED, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, revealAge, stepToward, surgeLevel, tiltToward, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('candle fabric model', () => {
   it('keeps the access screen black until the first ripple reveals it', () => {
-    expect(revealUniform(true, null, -Infinity, 9)).toEqual([-1, 0])
-    expect(revealUniform(true, 8, 8, 9)).toEqual([1, 1])
-    expect(revealUniform(true, 8, 12, 13)).toEqual([5, 0])
-    expect(revealUniform(false, null, -Infinity, 9)).toEqual([REVEALED, 0])
+    expect(revealAge(true, null, 9)).toBe(-1)
+    expect(revealAge(true, 8, 13)).toBe(5)
+    expect(revealAge(false, null, 9)).toBe(REVEALED)
   })
 
   it('fires the surge fast and lets it fade out within its lifetime', () => {

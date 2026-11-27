@@ -3,7 +3,7 @@
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`track`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY, SURGE_EVENT, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, revealUniform, stepToward, surgeLevel, tiltToward, toFabricSpace } from './model'
+import { QUALITY, SURGE_EVENT, SURGE_SECONDS, boxToFabric, bufferSize, hasSpotlight, intensityFor, isInside, nextQuality, orbitLight, cursorGlow, revealAge, stepToward, surgeLevel, tiltToward, toFabricSpace } from './model'
 import type { CandleFabricMood, Point } from './model'
 import { FRAGMENT, UNIFORMS, VERTEX } from './shader'
 
@@ -15,7 +15,7 @@ const TILT_TAU = 0.18
 const PRESENCE_TAU = 0.5
 const SURGE_LIGHT_TAU = 0.16
 const AUTO_REVEAL_SECONDS = 1.2 // telas de toque (sem hover) ganham cor sozinhas logo depois de abrir
-const RIPPLE_SECONDS = 10 // o relevo some em ~3 s; o resto é o tempo em que os candles ficam azul-claros
+const RIPPLE_SECONDS = 3 // o relevo da onda some em ~3 s
 
 type Uniform = typeof UNIFORMS[number]
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions?]
@@ -307,8 +307,7 @@ export class CandleFabric {
     const age = this.time - this.rippleStart
     gl.uniform4f(u.uCard, this.card.x, this.card.y, this.card.halfWidth, this.card.halfHeight)
     gl.uniform3f(u.uCardState, this.presence, this.hover, age < RIPPLE_SECONDS ? age : -1)
-    const [revealAge, fromReveal] = revealUniform(this.spot && !this.reduced, this.revealStart, this.rippleStart, this.time)
-    gl.uniform2f(u.uReveal, revealAge, fromReveal)
+    gl.uniform1f(u.uReveal, revealAge(this.spot && !this.reduced, this.revealStart, this.time))
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindVertexArray(null)
     // Primeiro quadro pronto: o CSS faz o canvas surgir sem piscar vazio.

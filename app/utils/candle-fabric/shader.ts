@@ -52,7 +52,7 @@ uniform float uSpot;          // 1: luz concentrada perto de uLight; 0: luz difu
 uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec3 uCardState;      // presença, mouse em cima (0..1), idade da onda em segundos (<0: nenhuma)
-uniform vec2 uReveal;         // idade da revelação em segundos (<0: tudo preto), 1 se a onda atual é a dela
+uniform float uReveal;        // segundos desde a revelação da cor (<0: tudo preto)
 uniform float uSurge;         // onda de choque do "Continuar com Google" (0..1, decai em ~1,2 s)
 out vec4 outColor;
 
@@ -100,15 +100,14 @@ void main() {
   // Frente da onda: na onda de choque ela corre mais rápido e sobe mais alto. A curva do surge cai
   // devagar o bastante para a frente nunca voltar atrás.
   float front = uCardState.z * (.38 + .55 * uSurge);
-  // Rajada de prisma: uma faixa de arco-íris sai do cartão bem à frente do relevo e varre a tela
-  // em ~1 s. Por onde ela passa o pano fica reto (sem ondulação e sem dobras) e os candles ficam
-  // azul-claros; a cor forte da faixa esconde a troca. O pano todo volta a ondular de 6 s a 10 s.
-  float burst = front * 2.6, struck = burst - sd;   // >0: a rajada já passou por aqui
-  // Tela de acesso: tudo começa preto e a primeira rajada pinta o pano de cor por onde passa.
-  float revealed = uReveal.x < 0. ? 0. : smoothstep(-.02, .1, uReveal.x * .988 - sd);
+  // Rajada de prisma, só na primeira passada do mouse pelo cartão: a tela começa preta e uma faixa
+  // de arco-íris sai do cartão e varre a tela em ~1 s, deixando a cor atrás dela. Por onde ela
+  // passa o pano fica reto (sem ondulação e sem dobras) e volta a ondular de 6 s a 10 s.
+  float struck = uReveal < 0. ? -1. : uReveal * .988 - sd;   // >0: a rajada já passou por aqui
+  float revealed = smoothstep(-.02, .1, struck);
   float calm = 0.;
-  if (uCardState.z >= 0.)
-    calm = smoothstep(-.04, .04, struck) * (1. - smoothstep(6., 10., uCardState.z)) * presence;
+  if (uReveal >= 0.)
+    calm = smoothstep(-.04, .04, struck) * (1. - smoothstep(6., 10., uReveal)) * presence;
   float wobble = 1. - calm;
   vec2 w = warp(p, t) * wobble;
   // Coordenada fixa do tecido (para as dobras e a trama) e a da estampa, girada em "\" e
@@ -209,19 +208,7 @@ void main() {
   float ax = fwidth(x) + 1e-4, ay = fwidth(by) / .68 + 1e-4;
   float body = (1. - smoothstep(.27 - ax, .27 + ax, hx)) * (1. - smoothstep(-ay, ay, abs(py - mid) - bodyHalf));
   float candle = body;
-  // A rajada de prisma tinge os candles de um azul bem clarinho quando passa por eles.
-  float ice = 0.;
-  if (uCardState.z >= 0.) {
-    float age = uCardState.z;
-    // A troca acontece debaixo da faixa de cor e a cor volta suavemente no fim da onda (de 7 s a 10 s).
-    ice = smoothstep(0., .08, struck) * (1. - smoothstep(7., 10., age))
-         * smoothstep(0., .06, age) * step(0., sd) * presence;
-    // Na rajada que revela a tela os candles já chegam com a cor deles.
-    ice *= 1. - uReveal.y;
-  }
-  const vec3 ICE = vec3(.80, .91, 1.);
   vec3 tone = mix(close >= open ? GREEN : RED, irid, .05);
-  tone = mix(tone, ICE, ice);
 
   // Média móvel: a parte lenta do preço, como uma linha fina sobre os candles.
   float avg = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
@@ -234,7 +221,6 @@ void main() {
   float shown = gate * I * (.8 + .35 * weave) * (1. + 1.3 * nearCard);
   col += tone * candle * shown * (.11 + .40 * lit + .16 * sheen * falloff);
   vec3 avgTone = mix(AVERAGE, irid, .25);
-  avgTone = mix(avgTone, ICE, ice);
   col += avgTone * average * shown * (.03 + .16 * lit) * (1. - candle * .7);
 
   // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
@@ -263,12 +249,12 @@ void main() {
   col += irid * bump * uSurge * presence * .22;
   // A faixa da rajada de prisma, também acima do teto: verde e ciano na frente, até vermelho e âmbar
   // no fim, com a irregularidade do filme fino; some depois que já saiu da tela. Fica fora da máscara
-  // da revelação: na primeira vez ela corre na frente do preto e deixa a cor atrás.
+  // da revelação: corre na frente do preto e deixa a cor atrás.
   vec3 prism = vec3(0.);
-  if (uCardState.z >= 0.) {
+  if (uReveal >= 0. && uReveal < 2.2) {
     float r = struck / .16;                       // 0 na frente, 1 no fim da faixa
     float sweep = smoothstep(-.15, 0., r) * (1. - smoothstep(.3, 1., r)) * step(0., sd);
-    float fade = (1. - smoothstep(1.2, 2.2, uCardState.z)) * presence;
+    float fade = (1. - smoothstep(1.2, 2.2, uReveal)) * presence;
     prism = spectrum(r * .85 + film * .15) * sweep * fade * (.18 + .14 * lit) * I;
   }
   col = col * revealed + prism;
