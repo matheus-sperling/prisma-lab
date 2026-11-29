@@ -94,12 +94,19 @@ function splitTitle(tl: gsap.core.Timeline, title: Element, at: number) {
   }, at)
 }
 
+export interface EnterOptions {
+  /** Segundos antes de começar (ex.: esperar o menu do celular sair da frente). */
+  delay?: number
+  /** Troca de página: os blocos entram logo junto com o título, sem a área ficar vazia. */
+  quick?: boolean
+}
+
 /**
  * Entrada da página atual dentro de `root` (o <main> do layout). Com `animate: false` (troca de
- * página pelo menu) nada do que já está na tela some nem reaparece: a página nova surge pronta, e
- * só o que está abaixo da dobra entra ao rolar.
+ * página pela barra lateral do desktop) nada do que já está na tela some nem reaparece: a página
+ * nova surge pronta, e só o que está abaixo da dobra entra ao rolar.
  */
-export function enterPage(root: HTMLElement | null, animate = true) {
+export function enterPage(root: HTMLElement | null, animate = true, { delay = 0, quick = false }: EnterOptions = {}) {
   page?.revert()
   page = undefined
   disconnect()
@@ -113,7 +120,7 @@ export function enterPage(root: HTMLElement | null, animate = true) {
   page = gsap.context(() => {
     const { visible, below } = splitFold(collectBlocks(root), block => block.getBoundingClientRect(), window.innerHeight)
     if (animate) {
-      const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK } })
+      const tl = gsap.timeline({ defaults: { ease: EASE_BLOCK }, delay })
       const heading = root.querySelector('.page-heading')
       const eyebrow = heading?.querySelector('.page-eyebrow')
       const title = heading?.querySelector('h1')
@@ -124,7 +131,7 @@ export function enterPage(root: HTMLElement | null, animate = true) {
       // Ações do cabeçalho (ex.: "Planilha de origem") só aparecem: deslocar um botão não diz nada.
       const actions = heading?.querySelectorAll('.page-actions > *')
       if (actions?.length) tl.from(actions, { autoAlpha: 0, duration: .45, stagger: .05, clearProps: CLEAR }, .2)
-      addBlocks(tl, visible, .2)
+      addBlocks(tl, visible, quick ? .06 : .2)
     }
     // Painéis longos de texto (metodologia): as seções que ficam fora da tela entram ao rolar.
     const sections = splitFold(visible.flatMap(block => Array.from(block.querySelectorAll<HTMLElement>(':scope > section'))), section => section.getBoundingClientRect(), window.innerHeight)
@@ -174,26 +181,31 @@ export function revealContent(target: HTMLElement | null) {
 }
 
 /**
- * Leva a tela até `target` (ex.: "Ver resultado" nos testes históricos) numa rolagem suave, com
- * duração proporcional à distância, parando logo abaixo do topo fixo; em seguida o painel entra
- * subindo. Rolar com o dedo ou a roda interrompe a animação. Com "reduzir movimento" é um salto.
+ * Leva a tela até `target` (ex.: "Ver resultado" nos testes históricos, chips "Nesta página") numa
+ * rolagem suave, com duração proporcional à distância, parando logo abaixo do topo fixo. Com
+ * `reveal` o painel entra subindo em seguida. Rolar com o dedo ou a roda interrompe a animação. Com
+ * "reduzir movimento" é um salto.
  */
-export function scrollToSection(target: HTMLElement | null) {
+export function scrollToSection(target: HTMLElement | null, { reveal = true }: { reveal?: boolean } = {}) {
   if (!target) return
   const topbar = document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0
   const offset = topbar + 12
+  // Blocos que ainda vão entrar ao rolar estão deslocados para baixo: a conta usa a posição final.
+  const pending = import.meta.client && registered ? Number(gsap.getProperty(target, 'y')) || 0 : 0
+  const maxScroll = document.documentElement.scrollHeight - window.innerHeight
+  const y = Math.min(maxScroll, Math.max(0, target.getBoundingClientRect().top - pending + window.scrollY - offset))
   if (!setup()) {
-    window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset, behavior: 'instant' })
+    window.scrollTo({ top: y, behavior: 'instant' })
     return
   }
-  const distance = Math.abs(target.getBoundingClientRect().top - offset)
+  const distance = Math.abs(y - window.scrollY)
   gsap.to(window, {
-    scrollTo: { y: target, offsetY: offset, autoKill: true },
+    scrollTo: { y, autoKill: true },
     duration: gsap.utils.clamp(.55, 1.1, .45 + distance / 2400),
     ease: 'power3.inOut',
     overwrite: true,
   })
-  gsap.fromTo(target, { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: .6, delay: .2, ease: EASE_BLOCK, overwrite: true, clearProps: CLEAR })
+  if (reveal) gsap.fromTo(target, { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: .6, delay: .2, ease: EASE_BLOCK, overwrite: true, clearProps: CLEAR })
 }
 
 /**

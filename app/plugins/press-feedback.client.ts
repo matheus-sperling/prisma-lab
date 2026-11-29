@@ -5,9 +5,13 @@
 // Fora do alcance: elementos desabilitados, links no meio do texto e o que estiver dentro de
 // [data-press=off]. [data-press=overlay] marca botões que, na lista do celular, cobrem a linha
 // inteira (position: absolute): ali só a onda aparece, porque afundar encolheria a linha toda.
+// [data-press=prism] (itens do menu) troca a onda colorida por uma luz branca seguida de uma volta
+// do traço prisma na borda.
 // Com "reduzir movimento" nada anima.
 import {
+  edgeAngle,
   isActivationKey,
+  LIGHT_MS,
   PRESS_IN,
   PRESS_IN_MS,
   PRESS_OUT,
@@ -15,6 +19,8 @@ import {
   PRESS_SELECTOR,
   PRESS_TAP,
   releaseDelay,
+  RIM_DELAY_MS,
+  RIM_MS,
   RIPPLE_MS,
   rippleGeometry,
 } from '../utils/press'
@@ -63,14 +69,39 @@ export default defineNuxtPlugin(() => {
     host.setAttribute('aria-hidden', 'true')
     const wave = document.createElement('span')
     Object.assign(wave.style, { width: `${size}px`, height: `${size}px`, left: `${left}px`, top: `${top}px` })
-    // Cada clique começa o espectro do prisma numa cor diferente.
-    wave.style.setProperty('--press-angle', `${Math.round(Math.random() * 360)}deg`)
     host.append(wave)
     element.append(host)
-    wave.animate(
-      [{ transform: 'scale(.12) rotate(0deg)', opacity: .32 }, { transform: 'scale(1) rotate(60deg)', opacity: 0 }],
-      { duration: RIPPLE_MS, easing: 'cubic-bezier(.2, .7, .3, 1)' },
-    ).finished.finally(() => {
+    const animations: Promise<unknown>[] = []
+    if (element.dataset.press === 'prism') {
+      // Itens do menu: luz branca até as bordas e, ao encostar, o traço prisma dá uma volta.
+      wave.className = 'press-light'
+      animations.push(wave.animate(
+        [{ transform: 'scale(.12)', opacity: .5 }, { transform: 'scale(1)', opacity: .22, offset: .6 }, { transform: 'scale(1)', opacity: 0 }],
+        { duration: LIGHT_MS, easing: 'cubic-bezier(.2, .7, .3, 1)' },
+      ).finished)
+      const rim = document.createElement('span')
+      rim.className = 'press-rim'
+      host.append(rim)
+      const start = edgeAngle(element.getBoundingClientRect(), x, y)
+      animations.push(rim.animate(
+        [
+          { '--rim-angle': `${start}deg`, opacity: 0 },
+          { opacity: 1, offset: .12 },
+          { opacity: 1, offset: .7 },
+          { '--rim-angle': `${start + 360}deg`, opacity: 0 },
+        ],
+        { duration: RIM_MS, delay: RIM_DELAY_MS, easing: 'cubic-bezier(.45, .05, .35, 1)', fill: 'backwards' },
+      ).finished)
+    }
+    else {
+      // Cada clique começa o espectro do prisma numa cor diferente.
+      wave.style.setProperty('--press-angle', `${Math.round(Math.random() * 360)}deg`)
+      animations.push(wave.animate(
+        [{ transform: 'scale(.12) rotate(0deg)', opacity: .32 }, { transform: 'scale(1) rotate(60deg)', opacity: 0 }],
+        { duration: RIPPLE_MS, easing: 'cubic-bezier(.2, .7, .3, 1)' },
+      ).finished)
+    }
+    Promise.allSettled(animations).then(() => {
       host.remove()
       const remaining = (ripples.get(element) ?? 1) - 1
       ripples.set(element, remaining)

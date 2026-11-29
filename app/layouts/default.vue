@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { MENU_HOLD_MS } from '~/utils/press'
+
 const { state, loading, error, refresh } = useLab()
 const market = useMarket()
 const { clear } = useUserSession()
@@ -41,10 +43,26 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearInterval(timer)
+  clearTimeout(closeTimer)
   docked?.removeEventListener('change', syncMenu)
   market.stop()
 })
-watch(() => route.path, () => { sidebarOpen.value = false })
+// Toque num item do menu do celular: o menu espera a luz e o traço prisma do item aparecerem e só
+// então desliza para fora. A coreografia lê `menu-closes-at` para a página nova entrar logo depois.
+const menuClosesAt = useState('menu-closes-at', () => 0)
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+const SLIDE_OUT_MS = 140
+function closeMenuAfterTap() {
+  if (!sidebarOpen.value || closeTimer) return
+  const hold = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : MENU_HOLD_MS
+  menuClosesAt.value = performance.now() + hold + SLIDE_OUT_MS
+  closeTimer = setTimeout(() => {
+    closeTimer = undefined
+    sidebarOpen.value = false
+  }, hold)
+}
+// Outras navegações (voltar do navegador) fecham na hora; a do toque já tem hora marcada.
+watch(() => route.path, () => { if (!closeTimer) sidebarOpen.value = false })
 async function logout() {
   await clear()
   sidebarOpen.value = false
@@ -82,7 +100,7 @@ async function logout() {
               <UIcon name="i-lucide-menu" aria-hidden="true" />
             </button>
             <template #body>
-              <LabNavigation :groups="groups" @navigate="sidebarOpen = false" @logout="logout" />
+              <LabNavigation :groups="groups" @navigate="closeMenuAfterTap" @logout="logout" />
             </template>
           </USlideover>
           <LabBrand to="/" />

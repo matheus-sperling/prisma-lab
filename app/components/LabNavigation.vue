@@ -22,6 +22,7 @@ const roleLabel = computed(() => {
           :key="link.to"
           :to="link.to"
           class="nav-link"
+          data-press="prism"
           @click="$emit('navigate')"
         >
           <UIcon :name="link.icon" aria-hidden="true" />
@@ -34,6 +35,7 @@ const roleLabel = computed(() => {
         v-if="user?.role === 'admin'"
         to="/configuracoes"
         class="nav-link"
+        data-press="prism"
         @click="$emit('navigate')"
       ><UIcon name="i-lucide-settings-2" aria-hidden="true" />Configurações</NuxtLink>
       <div class="user-row">

@@ -55,3 +55,35 @@ export function rippleGeometry(rect: Rect, x: number, y: number) {
   const radius = Math.hypot(Math.max(offsetX, rect.width - offsetX), Math.max(offsetY, rect.height - offsetY))
   return { size: radius * 2, left: offsetX - radius, top: offsetY - radius }
 }
+
+/**
+ * Toque nos itens do menu ([data-press=prism]): uma luz branca se espalha até as bordas e, ao
+ * encostar nelas, um traço com as cores do prisma dá uma volta na borda. Tempos em ms.
+ */
+export const LIGHT_MS = 300
+export const RIM_DELAY_MS = 130
+export const RIM_MS = 600
+/** Quanto o menu do celular espera, depois do toque, antes de deslizar para fora. */
+export const MENU_HOLD_MS = 320
+
+/**
+ * Ângulo (graus, sentido horário a partir das 12h, 0–360) do ponto da borda mais próximo do toque,
+ * visto do centro do elemento: é onde a luz encosta primeiro e onde o traço começa.
+ */
+export function edgeAngle(rect: Rect, x: number, y: number): number {
+  const right = rect.left + rect.width
+  const bottom = rect.top + rect.height
+  const px = Math.min(Math.max(x, rect.left), right)
+  const py = Math.min(Math.max(y, rect.top), bottom)
+  const edges: [number, number, number][] = [
+    [py - rect.top, px, rect.top],
+    [bottom - py, px, bottom],
+    [px - rect.left, rect.left, py],
+    [right - px, right, py],
+  ]
+  const [, ex, ey] = edges.reduce((best, edge) => (edge[0] < best[0] ? edge : best))
+  const cx = rect.left + rect.width / 2
+  const cy = rect.top + rect.height / 2
+  const degrees = (Math.atan2(ex - cx, cy - ey) * 180) / Math.PI
+  return (degrees + 360) % 360
+}

@@ -97,6 +97,8 @@ body {
 [contenteditable]:not([contenteditable=false]) { caret-color: var(--accent); }
 
 ::selection { color: var(--on-accent); background: var(--accent); }
+/* Seções focadas pelos chips "Nesta página" (tabindex=-1): o chip ativo já mostra onde se está. */
+section[tabindex="-1"]:focus-visible { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { cursor: not-allowed; }
 
@@ -809,6 +811,36 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   border-radius: 50%;
   background: conic-gradient(from var(--press-angle, 0deg) in oklab, var(--prism));
   opacity: 0;
+}
+/* Itens do menu ([data-press=prism]): luz branca que se espalha até as bordas... */
+.press-ripple > .press-light {
+  background: radial-gradient(circle closest-side, rgb(255 255 255 / .9), rgb(255 255 255 / .45) 55%, rgb(255 255 255 / 0));
+}
+/* ...e, ao encostar nelas, um cometa com as cores do prisma dá uma volta na borda. */
+@property --rim-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.press-ripple > .press-rim {
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  opacity: 0;
+  background: conic-gradient(
+    from var(--rim-angle) in oklab,
+    transparent 0deg, transparent 120deg,
+    #b6ec86 170deg, #7fe0bb 210deg, #86d8f0 250deg, #8fa4ff 285deg, #b99cf5 315deg, #f0a0b4 338deg, #fff 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+}
+@supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+  .press-ripple > .press-rim { display: none; }
 }
 .code-block {
   padding: .85rem 1rem;

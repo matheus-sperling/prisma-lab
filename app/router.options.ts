@@ -5,7 +5,11 @@ import type { RouterConfig } from '@nuxt/schema'
 export default <RouterConfig>{
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
-    if (to.hash) return { el: to.hash, behavior: 'smooth' }
+    // Âncora: o título da seção para logo abaixo da barra superior fixa, não atrás dela.
+    if (to.hash) {
+      const topbar = import.meta.client ? document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0 : 0
+      return { el: to.hash, top: topbar + 12, behavior: 'smooth' }
+    }
     if (to.path === from.path) return false
     return { left: 0, top: 0 }
   },

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { scrollToSection } from '~/composables/useChoreography'
+
 const props = defineProps<{ sections: { id: string; label: string }[] }>()
 // Destaca a última seção cujo topo já passou da linha de leitura. No fim da
 // página, a última seção é destacada mesmo que seja curta demais para chegar lá.
@@ -21,6 +23,18 @@ function update() {
   current.value = active
 }
 function schedule() { if (!frame) frame = requestAnimationFrame(update) }
+// Clique num chip: rola até o título da seção ficar logo abaixo da barra superior (o salto nativo da
+// âncora o deixava escondido atrás dela). O endereço ganha o #id sem acionar a rolagem do router.
+function go(event: MouseEvent, id: string) {
+  const target = document.getElementById(id)
+  if (!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  current.value = id
+  scrollToSection(target, { reveal: false })
+  history.replaceState(history.state, '', `#${id}`)
+  if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+  target.focus({ preventScroll: true })
+}
 // No celular os chips rolam para o lado: mantém o chip da seção atual à vista.
 const list = useTemplateRef<HTMLElement>('list')
 watch(current, id => {
@@ -50,7 +64,7 @@ onBeforeUnmount(() => {
     <p>Nesta página</p>
     <ul ref="list">
       <li v-for="section in sections" :key="section.id">
-        <a :href="`#${section.id}`" :aria-current="current === section.id ? 'location' : undefined" @click="current = section.id">{{ section.label }}</a>
+        <a :href="`#${section.id}`" :aria-current="current === section.id ? 'location' : undefined" @click="go($event, section.id)">{{ section.label }}</a>
       </li>
     </ul>
   </nav>
