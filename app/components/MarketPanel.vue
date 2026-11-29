@@ -203,7 +203,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
   .market-price { font-size: 1.75rem; }
   .market-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
   .market-stats > div, .market-stats > div:first-child { min-width: 0; padding: 0; border: 0; }
-  .market-stats dt { font-size: .625rem; letter-spacing: .06em; }
+  .market-stats dt { font-size: .6875rem; letter-spacing: .05em; }
   .market-stats dd { font-size: .8125rem; overflow-wrap: anywhere; }
   .chart-toolbar { gap: .5rem; padding-block: .6rem; }
   .chart-control-groups { flex-wrap: nowrap; justify-content: space-between; width: 100%; gap: .4rem; }

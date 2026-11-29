@@ -51,7 +51,7 @@ onBeforeUnmount(() => {
 // então desliza para fora. A coreografia lê `menu-closes-at` para a página nova entrar logo depois.
 const menuClosesAt = useState('menu-closes-at', () => 0)
 let closeTimer: ReturnType<typeof setTimeout> | undefined
-const SLIDE_OUT_MS = 140
+const SLIDE_OUT_MS = 240
 function closeMenuAfterTap() {
   if (!sidebarOpen.value || closeTimer) return
   const hold = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : MENU_HOLD_MS
@@ -81,18 +81,22 @@ async function logout() {
     <div class="main-shell">
       <header class="topbar">
         <div class="topbar-group mobile-controls">
-          <USlideover
+          <!-- Gaveta do vaul: arrastar para a esquerda fecha, acompanhando o dedo. -->
+          <UDrawer
             v-model:open="sidebarOpen"
-            side="left"
+            direction="left"
             title="Menu do laboratório"
+            close
+            :handle="false"
+            prevent-scroll-restoration
             :ui="{
-              // Abre em 200 ms (tema) e fecha em 140 ms: quem fecha já terminou.
-              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] divide-y-0 data-[state=closed]:animate-[slide-out-to-left_140ms_ease-in] motion-reduce:animate-none!',
-              body: 'flex flex-col p-0 sm:p-0',
+              // Abre no tempo do vaul e fecha em 240 ms: quem fecha já terminou.
+              content: 'w-[min(19rem,calc(100vw-2rem))] rounded-none data-[state=closed]:[animation-duration:240ms]! motion-reduce:animate-none!',
+              container: 'gap-0 p-0',
+              body: 'flex flex-col p-0',
               // O título fica só para leitores de tela: a marca já abre o menu; o X alinha com ela.
-              header: 'absolute top-0 end-0 z-10 min-h-0 p-0 sm:p-0',
-              title: 'sr-only',
-              close: 'top-[calc(env(safe-area-inset-top)+1.5rem)] end-3',
+              header: 'absolute top-[calc(env(safe-area-inset-top)+1.5rem)] end-3 z-10 min-h-0 gap-0',
+              wrapper: 'sr-only',
               overlay: 'bg-black/70 motion-reduce:animate-none!',
             }"
           >
@@ -102,7 +106,7 @@ async function logout() {
             <template #body>
               <LabNavigation :groups="groups" @navigate="closeMenuAfterTap" @logout="logout" />
             </template>
-          </USlideover>
+          </UDrawer>
           <LabBrand to="/" />
         </div>
         <div class="environment-label">

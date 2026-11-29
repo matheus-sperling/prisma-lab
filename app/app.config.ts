@@ -40,10 +40,10 @@ export default defineAppConfig({
         overlay: 'bg-black/75 backdrop-blur-[2px] data-[state=closed]:animate-[fade-out_120ms_ease-in] motion-reduce:animate-none!',
       },
     },
-    slideover: {
+    drawer: {
       slots: {
         content: 'bg-[var(--sidebar)] ring-[var(--line)] shadow-[var(--shadow-pop)]',
-        overlay: 'bg-black/75 backdrop-blur-[2px] data-[state=closed]:animate-[fade-out_140ms_ease-in]',
+        overlay: 'bg-black/75 backdrop-blur-[2px]',
       },
     },
     toast: {

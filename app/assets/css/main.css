@@ -895,7 +895,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
     margin-inline-end: .4em;
     color: var(--faint);
     font-family: var(--font-sans);
-    font-size: .625rem;
+    font-size: .6875rem;
     font-weight: 600;
     letter-spacing: .07em;
     text-transform: uppercase;
@@ -963,7 +963,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   .topbar-group { gap: .3rem; }
   .market-status { font-size: .75rem; padding-inline: .6rem; }
   .metric-card { padding: .9rem .875rem 1rem; }
-  .metric-top { gap: .4rem; font-size: .625rem; letter-spacing: .05em; }
+  .metric-top { gap: .4rem; font-size: .6875rem; letter-spacing: .04em; }
   .metric-top .iconify { font-size: .8125rem; }
   .metric-value { margin-top: .45rem; font-size: 1.3125rem; }
   .metric-foot { margin-top: .4rem; font-size: .75rem; }
