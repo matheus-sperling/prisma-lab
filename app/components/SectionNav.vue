@@ -5,9 +5,15 @@ const props = defineProps<{ sections: { id: string; label: string }[] }>()
 // Destaca a última seção cujo topo já passou da linha de leitura. No fim da
 // página, a última seção é destacada mesmo que seja curta demais para chegar lá.
 const current = ref(props.sections[0]?.id ?? '')
+const hold = createSectionHold()
 let frame = 0
 function update() {
   frame = 0
+  const held = hold.heldAt(window.scrollY)
+  if (held) {
+    current.value = held
+    return
+  }
   const root = document.documentElement
   const last = props.sections.at(-1)
   if (last && window.scrollY > 0 && window.innerHeight + window.scrollY >= root.scrollHeight - 2) {
@@ -30,7 +36,12 @@ function go(event: MouseEvent, id: string) {
   if (!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   current.value = id
-  scrollToSection(target, { reveal: false })
+  hold.start(id)
+  scrollToSection(target, {
+    reveal: false,
+    onArrive: () => hold.settle(window.scrollY),
+    onInterrupt: () => { hold.release(); schedule() },
+  })
   history.replaceState(history.state, '', `#${id}`)
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
   target.focus({ preventScroll: true })

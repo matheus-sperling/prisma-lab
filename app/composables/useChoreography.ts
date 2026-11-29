@@ -181,7 +181,10 @@ export function revealContent(target: HTMLElement | null) {
  * rolagem suave, com duração proporcional à distância, parando logo abaixo do topo fixo. Com
  * `reveal` o painel entra subindo em seguida. Rolar com o dedo ou a roda interrompe a animação.
  */
-export function scrollToSection(target: HTMLElement | null, { reveal = true }: { reveal?: boolean } = {}) {
+export function scrollToSection(
+  target: HTMLElement | null,
+  { reveal = true, onArrive, onInterrupt }: { reveal?: boolean; onArrive?: () => void; onInterrupt?: () => void } = {},
+) {
   if (!target) return
   const topbar = document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0
   const offset = topbar + 12
@@ -192,10 +195,13 @@ export function scrollToSection(target: HTMLElement | null, { reveal = true }: {
   setup()
   const distance = Math.abs(y - window.scrollY)
   gsap.to(window, {
-    scrollTo: { y, autoKill: true },
+    // onAutoKill: a própria pessoa rolou no meio do caminho (outro clique que substitui esta
+    // rolagem não conta).
+    scrollTo: { y, autoKill: true, onAutoKill: onInterrupt },
     duration: gsap.utils.clamp(.55, 1.1, .45 + distance / 2400),
     ease: 'power3.inOut',
     overwrite: true,
+    onComplete: onArrive,
   })
   if (reveal) gsap.fromTo(target, { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: .6, delay: .2, ease: EASE_BLOCK, overwrite: true, clearProps: CLEAR })
 }
