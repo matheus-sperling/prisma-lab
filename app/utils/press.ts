@@ -19,12 +19,34 @@ export const PRESS_IN_MS = 90
 export const PRESS_OUT_MS = 380
 export const RIPPLE_MS = 520
 
-/** Afunda até PRESS_SCALE. */
-export const PRESS_IN: Keyframe[] = [{ scale: '1' }, { scale: String(PRESS_SCALE) }]
-/** Volta com um leve repique, como uma mola. */
-export const PRESS_OUT: Keyframe[] = [{ scale: String(PRESS_SCALE) }, { scale: '1.025', offset: 0.45 }, { scale: '1' }]
-/** Ciclo completo, para o teclado (Enter/Espaço). */
-export const PRESS_TAP: Keyframe[] = [{ scale: '1' }, { scale: String(PRESS_SCALE), offset: 0.22 }, { scale: '1.025', offset: 0.58 }, { scale: '1' }]
+/** Quanto o repique passa do tamanho normal, em proporção ao quanto afundou. */
+const OVERSHOOT = 0.55
+/**
+ * Encolhida máxima em pixels (somando os dois lados). Num botão estreito PRESS_SCALE fica abaixo
+ * disso; num largo (o campo de escolha ocupa a linha toda) a mesma escala tira dezenas de pixels
+ * e o repique sacode o campo inteiro, então a escala ali é limitada a esse tanto.
+ */
+export const PRESS_MAX_SINK_PX = 10
+
+/** Escala do afundar para um elemento com essa largura (px). */
+export function pressScale(width: number): number {
+  if (!(width > 0)) return PRESS_SCALE
+  return Math.max(PRESS_SCALE, 1 - PRESS_MAX_SINK_PX / width)
+}
+
+/**
+ * Quadros-chave para um elemento com essa largura: `in` afunda, `out` volta com um leve repique
+ * de mola e `tap` faz o ciclo inteiro (teclado: Enter/Espaço).
+ */
+export function pressKeyframes(width: number): { in: Keyframe[]; out: Keyframe[]; tap: Keyframe[] } {
+  const sink = String(pressScale(width))
+  const peak = String(1 + (1 - pressScale(width)) * OVERSHOOT)
+  return {
+    in: [{ scale: '1' }, { scale: sink }],
+    out: [{ scale: sink }, { scale: peak, offset: 0.45 }, { scale: '1' }],
+    tap: [{ scale: '1' }, { scale: sink, offset: 0.22 }, { scale: peak, offset: 0.58 }, { scale: '1' }],
+  }
+}
 
 /**
  * Tecla que aciona o elemento focado: Enter em botões e links; Espaço só em botões e checkboxes

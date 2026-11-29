@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { edgeAngle, isActivationKey, PRESS_IN_MS, releaseDelay, rippleGeometry } from '../app/utils/press'
+import { edgeAngle, isActivationKey, PRESS_IN_MS, PRESS_MAX_SINK_PX, PRESS_SCALE, pressKeyframes, pressScale, releaseDelay, rippleGeometry } from '../app/utils/press'
 
 describe('animação de clique', () => {
   it('Enter aciona botões e links; Espaço só botões e checkboxes', () => {
@@ -16,6 +16,15 @@ describe('animação de clique', () => {
   it('toque rápido espera o botão terminar de afundar antes de soltar', () => {
     expect(releaseDelay(1000, 1030)).toBe(PRESS_IN_MS - 30)
     expect(releaseDelay(1000, 1000 + PRESS_IN_MS + 50)).toBe(0)
+  })
+
+  it('botão estreito afunda na escala padrão; largo encolhe no máximo alguns pixels', () => {
+    expect(pressScale(120)).toBe(PRESS_SCALE)
+    expect(pressScale(0)).toBe(PRESS_SCALE)
+    const wide = 730
+    expect(wide * (1 - pressScale(wide))).toBeCloseTo(PRESS_MAX_SINK_PX)
+    const peak = Number(pressKeyframes(wide).out[1]!.scale)
+    expect(wide * (peak - 1)).toBeLessThan(PRESS_MAX_SINK_PX)
   })
 
   it('a onda nasce no ponto tocado e cobre o canto mais longe', () => {

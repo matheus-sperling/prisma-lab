@@ -11,12 +11,10 @@ import {
   edgeAngle,
   isActivationKey,
   LIGHT_MS,
-  PRESS_IN,
   PRESS_IN_MS,
-  PRESS_OUT,
   PRESS_OUT_MS,
   PRESS_SELECTOR,
-  PRESS_TAP,
+  pressKeyframes,
   releaseDelay,
   RIM_DELAY_MS,
   RIM_MS,
@@ -114,7 +112,7 @@ export default defineNuxtPlugin(() => {
     const current = pressed
     if (!current) return
     pressed = null
-    const back = () => play(current.element, PRESS_OUT, PRESS_OUT_MS, SPRING)
+    const back = () => play(current.element, pressKeyframes(current.element.offsetWidth).out, PRESS_OUT_MS, SPRING)
     const wait = releaseDelay(current.at, performance.now())
     if (wait) window.setTimeout(back, wait)
     else back()
@@ -127,7 +125,7 @@ export default defineNuxtPlugin(() => {
     release()
     if (sinks(element)) {
       pressed = { element, at: performance.now() }
-      play(element, PRESS_IN, PRESS_IN_MS, 'cubic-bezier(.2, .8, .2, 1)', 'forwards')
+      play(element, pressKeyframes(element.offsetWidth).in, PRESS_IN_MS, 'cubic-bezier(.2, .8, .2, 1)', 'forwards')
     }
     ripple(element, event.clientX, event.clientY)
   }, { capture: true, passive: true })
@@ -140,6 +138,6 @@ export default defineNuxtPlugin(() => {
     const element = pressable(event.target)
     if (!element || element !== event.target || !sinks(element)) return
     if (!isActivationKey(event.key, element.tagName, element.getAttribute('role'))) return
-    play(element, PRESS_TAP, PRESS_OUT_MS + PRESS_IN_MS, SPRING)
+    play(element, pressKeyframes(element.offsetWidth).tap, PRESS_OUT_MS + PRESS_IN_MS, SPRING)
   }, { capture: true })
 })
