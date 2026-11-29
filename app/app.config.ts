@@ -32,17 +32,18 @@ export default defineAppConfig({
     },
     modal: {
       slots: {
-        content: 'sm:max-w-md rounded-[var(--radius)] bg-[var(--panel)] ring-[var(--line)] shadow-[var(--shadow-pop)] motion-reduce:animate-none!',
+        // Fecha mais rápido do que abre: entra em 200 ms (tema), sai em 120 ms.
+        content: 'sm:max-w-md rounded-[var(--radius)] bg-[var(--panel)] ring-[var(--line)] shadow-[var(--shadow-pop)] data-[state=closed]:animate-[scale-out_120ms_ease-in] motion-reduce:animate-none!',
         header: 'min-h-0 items-start px-5 py-5 sm:px-6',
         description: 'mt-2 text-sm leading-relaxed',
         footer: 'flex-wrap justify-end px-5 py-4 sm:px-6',
-        overlay: 'bg-black/75 backdrop-blur-[2px] motion-reduce:animate-none!',
+        overlay: 'bg-black/75 backdrop-blur-[2px] data-[state=closed]:animate-[fade-out_120ms_ease-in] motion-reduce:animate-none!',
       },
     },
     slideover: {
       slots: {
         content: 'bg-[var(--sidebar)] ring-[var(--line)] shadow-[var(--shadow-pop)]',
-        overlay: 'bg-black/75 backdrop-blur-[2px]',
+        overlay: 'bg-black/75 backdrop-blur-[2px] data-[state=closed]:animate-[fade-out_140ms_ease-in]',
       },
     },
     toast: {

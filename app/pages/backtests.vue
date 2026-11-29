@@ -2,6 +2,7 @@
 import type { BacktestDetail, BacktestSummary } from '#shared/types/api'
 import { money, percent } from '../utils/format'
 import { scrollToSection } from '~/composables/useChoreography'
+import { CHART } from '../utils/chart-theme'
 
 const { state, isAdmin, api, refresh, error } = useLab()
 const route = useRoute()
@@ -33,6 +34,15 @@ const result = computed(() => details.value[selectedId.value]?.result)
 const coverage = computed(() => result.value?.coverage.filter(row => row.warning) ?? [])
 const retrying = ref('')
 const rate = (value: number) => `${money(value)}%`
+// Taxa e slippage ficam num grupo recolhível, com os valores no título: explícitos sem pesar no
+// formulário. Se o envio esbarrar num campo inválido lá dentro, o grupo abre para mostrar.
+const costsOpen = ref(false)
+function revealInvalid(event: Event) {
+  // Direto no DOM, na hora: o navegador tenta focar o campo logo depois deste evento, antes de o
+  // Vue atualizar a tela. O @toggle do <details> sincroniza o estado.
+  const group = (event.target as HTMLElement | null)?.closest<HTMLDetailsElement>('.bt-costs')
+  if (group) group.open = true
+}
 
 watchEffect(() => {
   if (selectedVersion.value || !state.value?.strategies.length) return
@@ -101,8 +111,8 @@ const curves = computed(() => {
   if (!job?.result) return []
   const baseline = job.result
   return [
-    { id: job.id, name: job.definition.name, color: '#b6e66a', data: baseline.equity.map(point => [point.time, (point.equity / baseline.initialCapital - 1) * 100] as [number, number]) },
-    { id: 'benchmark', name: 'Comprar e manter', color: '#9cb4dd', dashed: true, data: baseline.equity.map(point => [point.time, (point.benchmark / baseline.initialCapital - 1) * 100] as [number, number]) },
+    { id: job.id, name: job.definition.name, color: CHART.series[0], data: baseline.equity.map(point => [point.time, (point.equity / baseline.initialCapital - 1) * 100] as [number, number]) },
+    { id: 'benchmark', name: 'Comprar e manter', color: CHART.benchmark, dashed: true, data: baseline.equity.map(point => [point.time, (point.benchmark / baseline.initialCapital - 1) * 100] as [number, number]) },
     ...compareIds.value.filter(id => id !== selectedId.value).flatMap(id => {
       const comparison = details.value[id]
       if (!comparison?.result) return []
@@ -131,7 +141,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
   <div class="page-stack">
     <section v-if="isAdmin" class="panel">
       <div class="panel-header"><h2>Configurar backtest</h2></div>
-      <form class="panel-body" @submit.prevent="start">
+      <form class="panel-body" @submit.prevent="start" @invalid.capture="revealInvalid">
         <div class="backtest-form">
           <div class="bt-strategy">
             <label for="bt-strategy">Estratégia e versão</label>
@@ -145,18 +155,29 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
             <label for="bt-end">Fim (UTC)</label>
             <input id="bt-end" v-model="endDate" type="date" :min="startDate" :max="latestEnd" required />
           </div>
-          <div class="bt-capital">
+          <div class="form-group bt-capital">
             <label for="bt-capital">Capital inicial (USDT)</label>
-            <input id="bt-capital" v-model.number="capital" type="number" min="50" max="100000000" step="any" required />
+            <input id="bt-capital" v-model.number="capital" type="number" min="50" max="100000000" step="any" required aria-describedby="bt-capital-helper" />
+            <small id="bt-capital-helper">Mínimo de 50 USDT, dividido igualmente entre os 40 ativos.</small>
           </div>
-          <div>
-            <label for="bt-fee">Taxa por ordem (%)</label>
-            <input id="bt-fee" v-model.number="fee" type="number" min="0" max="5" step="0.01" required />
-          </div>
-          <div>
-            <label for="bt-slippage">Slippage (%)</label>
-            <input id="bt-slippage" v-model.number="slippage" type="number" min="0" max="5" step="0.01" required />
-          </div>
+          <details class="bt-costs" :open="costsOpen" @toggle="costsOpen = ($event.target as HTMLDetailsElement).open">
+            <summary>
+              <UIcon name="i-lucide-chevron-right" class="bt-costs-chevron" aria-hidden="true" />
+              <span>Custos simulados</span>
+              <span class="bt-costs-values">taxa {{ money(Number(fee) || 0) }}% · slippage {{ money(Number(slippage) || 0) }}%</span>
+            </summary>
+            <div class="bt-costs-fields">
+              <div class="form-group">
+                <label for="bt-fee">Taxa por ordem (%)</label>
+                <input id="bt-fee" v-model.number="fee" type="number" min="0" max="5" step="0.01" required aria-describedby="bt-costs-helper" />
+              </div>
+              <div class="form-group">
+                <label for="bt-slippage">Slippage (%)</label>
+                <input id="bt-slippage" v-model.number="slippage" type="number" min="0" max="5" step="0.01" required aria-describedby="bt-costs-helper" />
+              </div>
+              <p id="bt-costs-helper" class="meta-text">Entre 0 e 5% cada. Aplicados a todas as compras e vendas simuladas.</p>
+            </div>
+          </details>
         </div>
         <div class="section-actions">
           <NuxtLink v-if="!state?.strategies.length" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
@@ -172,9 +193,10 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
           <h2>Testes registrados</h2>
           <p>Marque até três testes concluídos para adicionar suas curvas ao resultado aberto.</p>
         </div>
-        <span v-if="compareIds.length" class="tag">{{ compareIds.length }} selecionado(s)</span>
+        <span v-if="compareIds.length" class="tag">{{ compareIds.length }} {{ compareIds.length === 1 ? 'selecionado' : 'selecionados' }}</span>
       </div>
-      <div v-if="!state" class="loading-line" role="status">{{ error ? 'Testes indisponíveis.' : 'Carregando testes…' }}</div>
+      <div v-if="!state && error" class="loading-line" role="status">Testes indisponíveis.</div>
+      <LoadingSkeleton v-else-if="!state" :count="3" label="Carregando testes…" />
       <div v-else-if="!jobs.length" class="empty-state">
         <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
         <h3>Nenhum teste histórico</h3>
@@ -204,7 +226,10 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
               </td>
               <td role="cell">
                 <StatusBadge :status="job.status" />
-                <progress v-if="isProcessing(job)" class="test-progress" :value="job.progress" max="100" :aria-label="`Progresso de ${job.definition.name}`" />
+                <span v-if="isProcessing(job)" class="test-progress-wrap">
+                  <progress class="test-progress" :value="job.progress" max="100" :aria-label="`Progresso de ${job.definition.name}`" />
+                  <span v-if="job.status === 'running'" class="test-progress-value" aria-hidden="true">{{ Math.round(job.progress) }}%</span>
+                </span>
                 <span v-if="job.error" class="block text-xs negative mt-1 max-w-48">{{ job.error }}</span>
               </td>
               <td role="cell" class="align-right cell-primary" data-label="Retorno líquido" :class="{ positive: (job.metrics?.returnPct ?? 0) > 0, negative: (job.metrics?.returnPct ?? 0) < 0 }">
@@ -296,7 +321,21 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
 <style scoped>
 .backtest-form { display: grid; grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); gap: .9rem 1rem; }
 .selected-test { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
-.test-progress { display: block; width: 6rem; max-width: 100%; height: .35rem; margin-top: .55rem; accent-color: var(--accent); }
+.test-progress-wrap { display: flex; align-items: center; gap: .5rem; margin-top: .55rem; }
+.test-progress { display: block; width: 6rem; max-width: 100%; height: .35rem; accent-color: var(--accent); }
+.test-progress-value { color: var(--muted); font-family: var(--font-mono); font-size: .75rem; font-variant-numeric: tabular-nums; }
+/* Custos simulados: ao lado do capital, com o título alinhado ao campo (desce a altura do rótulo). */
+.bt-costs { grid-column: 2 / -1; align-self: start; margin-top: calc(.8125rem * 1.55 + .45rem); border: 1px solid var(--line-soft); border-radius: var(--radius-control); background: rgb(255 255 255 / .012); }
+.bt-costs summary { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; min-height: 2.75rem; padding: .5rem .8rem; color: var(--muted); font-size: .8125rem; font-weight: 520; cursor: pointer; list-style: none; border-radius: inherit; }
+.bt-costs summary::-webkit-details-marker { display: none; }
+.bt-costs summary:hover { color: var(--text); }
+.bt-costs-chevron { flex: none; color: var(--faint); transition: transform .16s ease-out; }
+.bt-costs[open] .bt-costs-chevron { transform: rotate(90deg); }
+.bt-costs-values { margin-inline-start: auto; color: var(--faint); font-family: var(--font-mono); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.bt-costs-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem 1rem; padding: .25rem .8rem .9rem; }
+.bt-costs-fields > p { grid-column: 1 / -1; }
+.bt-costs:has(:user-invalid) { border-color: rgb(255 154 166 / .4); }
+.bt-costs:has(:user-invalid) .bt-costs-fields > p { color: var(--red); }
 .comparison-cell { text-align: center; }
 .compare-check { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; margin: 0; }
 .compare-check span { display: none; }
@@ -316,10 +355,15 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
   .backtest-table tbody tr::after { order: 4; flex-basis: 100%; height: 0; content: ''; }
   .backtest-table td.comparison-cell, .backtest-table td.table-action { order: 5; }
   .backtest-table .compare-check { min-height: 2.25rem; }
-  .backtest-table .test-progress { display: inline-block; vertical-align: middle; margin: 0 0 0 .5rem; }
+  .backtest-table .test-progress-wrap { display: inline-flex; vertical-align: middle; margin: 0 0 0 .5rem; }
+}
+@media (pointer: coarse) {
+  .backtest-table .compare-check { min-height: 2.75rem; }
 }
 @media (max-width: 42rem) {
   .backtest-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-  .bt-strategy, .bt-capital { grid-column: 1 / -1; }
+  .bt-strategy, .bt-capital, .bt-costs { grid-column: 1 / -1; }
+  .bt-costs { margin-top: 0; }
 }
+@media (prefers-reduced-motion: reduce) { .bt-costs-chevron { transition: none; } }
 </style>

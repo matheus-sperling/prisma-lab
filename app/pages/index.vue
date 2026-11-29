@@ -115,7 +115,8 @@ async function openMarket(symbol: string) {
         <div class="panel-header">
           <div><h2>Sinais recentes</h2><p>Decisões calculadas no fechamento das velas.</p></div>
         </div>
-        <div v-if="!state" class="loading-line" role="status">{{ error ? 'Sinais indisponíveis.' : 'Carregando sinais…' }}</div>
+        <div v-if="!state && error" class="loading-line" role="status">Sinais indisponíveis.</div>
+        <LoadingSkeleton v-else-if="!state" variant="list" :count="4" label="Carregando sinais…" />
         <ul v-else-if="state.signals.length" class="activity-list">
           <li v-for="signal in state.signals.slice(0, 6)" :key="signal.id" class="activity-item">
             <StatusBadge :status="signal.decision" />
@@ -154,5 +155,5 @@ async function openMarket(symbol: string) {
 .activity-item strong { font-size: .875rem; font-weight: 560; }
 .volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
 .volume-bar { display: block; width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
-.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(182 230 106 / .35), var(--accent)); }
+.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--accent-rgb) / .35), var(--accent)); }
 </style>

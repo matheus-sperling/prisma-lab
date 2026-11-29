@@ -3,7 +3,9 @@
 // todos os componentes. Anima a propriedade `scale` (separada de `transform`), então não briga com
 // a inclinação dos painéis, o GSAP ou o indicador dos controles segmentados.
 // Fora do alcance: elementos desabilitados, links no meio do texto e o que estiver dentro de
-// [data-press=off]. Com "reduzir movimento" nada anima.
+// [data-press=off]. [data-press=overlay] marca botões que, na lista do celular, cobrem a linha
+// inteira (position: absolute): ali só a onda aparece, porque afundar encolheria a linha toda.
+// Com "reduzir movimento" nada anima.
 import {
   isActivationKey,
   PRESS_IN,
@@ -76,6 +78,9 @@ export default defineNuxtPlugin(() => {
     })
   }
 
+  const sinks = (element: HTMLElement) =>
+    element.dataset.press !== 'overlay' || getComputedStyle(element).position !== 'absolute'
+
   function release() {
     const current = pressed
     if (!current) return
@@ -91,8 +96,10 @@ export default defineNuxtPlugin(() => {
     const element = pressable(event.target)
     if (!element) return
     release()
-    pressed = { element, at: performance.now() }
-    play(element, PRESS_IN, PRESS_IN_MS, 'cubic-bezier(.2, .8, .2, 1)', 'forwards')
+    if (sinks(element)) {
+      pressed = { element, at: performance.now() }
+      play(element, PRESS_IN, PRESS_IN_MS, 'cubic-bezier(.2, .8, .2, 1)', 'forwards')
+    }
     ripple(element, event.clientX, event.clientY)
   }, { capture: true, passive: true })
   window.addEventListener('pointerup', release, { passive: true })
@@ -102,7 +109,7 @@ export default defineNuxtPlugin(() => {
   document.addEventListener('keydown', (event) => {
     if (reduced.matches || event.repeat || event.defaultPrevented) return
     const element = pressable(event.target)
-    if (!element || element !== event.target) return
+    if (!element || element !== event.target || !sinks(element)) return
     if (!isActivationKey(event.key, element.tagName, element.getAttribute('role'))) return
     play(element, PRESS_TAP, PRESS_OUT_MS + PRESS_IN_MS, SPRING)
   }, { capture: true })

@@ -218,4 +218,8 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
   .market-price { font-size: 1.5rem; }
   .indicator-toggle, .chart-toolbar :deep(.segment-control button) { padding-inline: .45rem; }
 }
+/* Toque: alvos de 44px também na barra compacta do celular (depois das regras de contêiner). */
+@media (pointer: coarse) {
+  .indicator-toggle { min-height: 2.75rem; }
+}
 </style>

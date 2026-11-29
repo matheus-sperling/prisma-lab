@@ -18,6 +18,8 @@ export const CHART = {
   pending: '#ebc480',
   markerStroke: '#07080a',
   series: ['#b6e66a', '#86d8f0', '#bdadf0', '#ebc480', '#78dab0'],
+  /** Referência "comprar e manter" nos testes históricos (linha tracejada). */
+  benchmark: '#9cb4dd',
 } as const
 
 export function chartTooltip(compact: boolean) {

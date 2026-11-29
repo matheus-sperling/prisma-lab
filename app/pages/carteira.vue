@@ -119,7 +119,7 @@ async function openMarket(symbol: string) {
               </td>
               <td role="cell" class="align-right muted cell-desktop" data-label="Aparições">{{ coin.appearances }} / 7 dias</td>
               <td role="cell" class="table-action align-right">
-                <button type="button" class="icon-button portfolio-open" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="openMarket(coin.symbol)">
+                <button type="button" class="icon-button portfolio-open" data-press="overlay" :aria-label="`Abrir gráfico de ${coin.asset}`" @click="openMarket(coin.symbol)">
                   <UIcon name="i-lucide-chart-candlestick" aria-hidden="true" /><span>Gráfico</span>
                 </button>
               </td>
@@ -156,7 +156,7 @@ async function openMarket(symbol: string) {
 .rank.top { border-color: var(--accent-line); color: var(--accent); background: var(--accent-surface); }
 .volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
 .volume-bar { display: block; width: 5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
-.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(182 230 106 / .35), var(--accent)); }
+.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--accent-rgb) / .35), var(--accent)); }
 .portfolio-table tbody tr { cursor: default; }
 @container (min-width: 42rem) and (max-width: 49rem) {
   .portfolio-table { --table-padding: .45rem; }

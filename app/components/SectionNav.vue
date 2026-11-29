@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   content: '';
   background: var(--accent);
-  box-shadow: 0 0 10px rgb(182 230 106 / .7);
+  box-shadow: 0 0 10px rgb(var(--accent-rgb) / .7);
 }
 @media (max-width: 48rem) {
   .section-nav { position: static; grid-column: 1; }

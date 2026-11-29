@@ -103,7 +103,7 @@ const sections = [
   letter-spacing: .08em;
   text-transform: uppercase;
 }
-.methodology p, .methodology li { color: #b4bbc7; line-height: 1.75; }
+.methodology p, .methodology li { color: var(--text-soft); line-height: 1.75; }
 .methodology p + p { margin-top: .8rem; }
 .methodology ul:not(.methodology-links) { display: grid; gap: .55rem; margin: 1rem 0; }
 .methodology ul:not(.methodology-links) li { position: relative; padding-inline-start: 1.2rem; }
@@ -115,7 +115,7 @@ const sections = [
   border-radius: 50%;
   content: '';
   background: var(--accent);
-  box-shadow: 0 0 8px rgb(182 230 106 / .6);
+  box-shadow: 0 0 8px rgb(var(--accent-rgb) / .6);
 }
 .methodology-links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
 @media (max-width: 48rem) { .methodology { grid-row: 2; } }

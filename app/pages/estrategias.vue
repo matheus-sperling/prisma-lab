@@ -114,7 +114,8 @@ async function save() {
   </form>
 
   <div v-else class="page-stack">
-    <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Estratégias indisponíveis.' : 'Carregando estratégias…' }}</div>
+    <div v-if="!state && error" class="panel loading-line" role="status">Estratégias indisponíveis.</div>
+    <LoadingSkeleton v-else-if="!state" variant="cards" :count="3" class="strategy-grid" label="Carregando estratégias…" />
     <ul v-else-if="strategies.length" class="strategy-grid" aria-label="Estratégias salvas">
       <li v-for="row in strategies" :key="row.id" class="panel strategy-card">
         <div class="strategy-card-top">
@@ -174,7 +175,7 @@ async function save() {
   height: 2.5rem;
   border: 1px solid var(--accent-line);
   border-radius: .75rem;
-  background: radial-gradient(circle at 30% 20%, rgb(182 230 106 / .2), transparent 70%), var(--panel-raised);
+  background: radial-gradient(circle at 30% 20%, rgb(var(--accent-rgb) / .2), transparent 70%), var(--panel-raised);
   color: var(--accent);
   font-size: 1.125rem;
   font-weight: 620;

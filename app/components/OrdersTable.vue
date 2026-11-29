@@ -15,9 +15,8 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
 </script>
 
 <template>
-  <div v-if="!state" class="loading-line" role="status">
-    {{ error ? 'Histórico de ordens indisponível.' : 'Carregando histórico de ordens…' }}
-  </div>
+  <div v-if="!state && error" class="loading-line" role="status">Histórico de ordens indisponível.</div>
+  <LoadingSkeleton v-else-if="!state" label="Carregando histórico de ordens…" :count="Math.min(limit ?? 4, 4)" />
   <div v-else-if="!rows.length" class="empty-state">
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-arrow-left-right" /></span>
     <h3>{{ experimentId || symbol ? 'Nenhuma ordem neste filtro' : 'Ainda não há ordens demo' }}</h3>
@@ -64,7 +63,7 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
           <td role="cell"><StatusBadge :status="order.status" /></td>
           <td role="cell" class="muted">{{ dateTime(order.createdAt) }}</td>
           <td role="cell" class="table-action align-right">
-            <button type="button" class="text-link order-detail" @click="inspected = order"><span class="order-detail-label">Ver motivo</span><UIcon name="i-lucide-chevron-right" class="order-detail-icon" aria-hidden="true" /></button>
+            <button type="button" class="text-link order-detail" data-press="overlay" @click="inspected = order"><span class="order-detail-label">Ver motivo</span><UIcon name="i-lucide-chevron-right" class="order-detail-icon" aria-hidden="true" /></button>
           </td>
         </tr>
       </tbody>
@@ -79,9 +78,11 @@ const sideLabel = (side: Order['side']) => side === 'BUY' ? 'Compra' : 'Venda'
   >
     <template #body>
       <template v-if="inspected">
-        <div class="detail-row"><span>Experimento</span><span>{{ name(inspected.experimentId) }}</span></div>
-        <div class="detail-row"><span>Status da ordem</span><StatusBadge :status="inspected.status" /></div>
-        <div class="detail-row"><span>Horário</span><span>{{ dateTime(inspected.createdAt) }}</span></div>
+        <dl class="detail-list">
+          <div class="detail-row"><dt>Experimento</dt><dd>{{ name(inspected.experimentId) }}</dd></div>
+          <div class="detail-row"><dt>Status da ordem</dt><dd><StatusBadge :status="inspected.status" /></dd></div>
+          <div class="detail-row"><dt>Horário</dt><dd>{{ dateTime(inspected.createdAt) }}</dd></div>
+        </dl>
         <p v-if="inspected.lastError" class="small-info error-notice mt-3" role="status">{{ inspected.lastError }}</p>
       </template>
     </template>

@@ -68,7 +68,8 @@ async function logout() {
             side="left"
             title="Menu do laboratório"
             :ui="{
-              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] divide-y-0 motion-reduce:animate-none!',
+              // Abre em 200 ms (tema) e fecha em 140 ms: quem fecha já terminou.
+              content: 'w-[min(19rem,calc(100vw-2rem))] bg-[var(--sidebar)] divide-y-0 data-[state=closed]:animate-[slide-out-to-left_140ms_ease-in] motion-reduce:animate-none!',
               body: 'flex flex-col p-0 sm:p-0',
               // O título fica só para leitores de tela: a marca já abre o menu; o X alinha com ela.
               header: 'absolute top-0 end-0 z-10 min-h-0 p-0 sm:p-0',

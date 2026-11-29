@@ -9,7 +9,7 @@ const sides = [
 ] as const
 const runs = computed(() => state.value?.experiments.filter(row => ['active', 'paused'].includes(row.experiment.status)) ?? [])
 const experimentOptions = computed(() => [
-  { label: runs.value.length ? 'Escolha um teste' : 'Nenhum disponível', value: '' },
+  { label: runs.value.length ? 'Escolha um experimento' : 'Nenhum disponível', value: '' },
   ...runs.value.map(row => ({ label: row.experiment.name, value: row.experiment.id })),
 ])
 const selectedRun = computed(() => runs.value.find(row => row.experiment.id === selectedExperiment.value))
@@ -59,7 +59,7 @@ async function send() {
         <div class="detail-row"><dt>Tipo de ordem</dt><dd>A mercado</dd></div>
         <div class="detail-row"><dt>Preço de referência</dt><dd class="numeric">{{ ticker ? price(ticker.price) : '—' }}</dd></div>
         <div class="detail-row"><dt>Caixa reservado</dt><dd class="numeric">{{ bucket ? money(bucket.cash) : '—' }} <span class="unit">USDT</span></dd></div>
-        <div class="detail-row"><dt>Posição do teste</dt><dd class="numeric">{{ bucket ? price(bucket.quantity) : '—' }} <span class="unit">{{ asset }}</span></dd></div>
+        <div class="detail-row"><dt>Posição do experimento</dt><dd class="numeric">{{ bucket ? price(bucket.quantity) : '—' }} <span class="unit">{{ asset }}</span></dd></div>
       </dl>
       <UButton
         block

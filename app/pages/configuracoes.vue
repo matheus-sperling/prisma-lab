@@ -137,7 +137,8 @@ async function showScheduler() {
 
 <template>
   <PageHeading title="Configurações" description="Gerencie acessos, execução demo e serviços do laboratório." />
-  <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Configurações indisponíveis.' : 'Carregando configurações…' }}</div>
+  <div v-if="!state && error" class="panel loading-line" role="status">Configurações indisponíveis.</div>
+  <LoadingSkeleton v-else-if="!state" variant="cards" :count="2" class="settings-skeleton" label="Carregando configurações…" />
   <section v-else-if="!isAdmin" ref="content" class="panel empty-state">
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
@@ -344,6 +345,9 @@ async function showScheduler() {
 
 <style scoped>
 .settings-content { grid-column: 1; grid-row: 1; }
+/* Silhueta da página enquanto os dados chegam: a coluna dos painéis, sem o índice lateral. */
+.settings-skeleton { max-width: calc(100% - 13rem - var(--section-gap)); }
+@media (max-width: 48rem) { .settings-skeleton { max-width: none; } }
 .settings-section { display: grid; gap: .9rem; }
 .settings-section .helper a { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
 .settings-section p + p { margin-top: 0; }

@@ -32,10 +32,15 @@
   --text: #eef0f3;
   --muted: #9ba3b1;
   --faint: #7c8596;
+  /* Texto longo e avisos: um passo abaixo de --text, acima de --muted. */
+  --text-soft: #bec5d0;
 
   --accent: #b6e66a;
-  --accent-surface: rgb(182 230 106 / .1);
-  --accent-line: rgb(182 230 106 / .28);
+  --accent-rgb: 182 230 106;
+  --accent-hover: #cdf28f;
+  --on-accent: #0a0b0d;
+  --accent-surface: rgb(var(--accent-rgb) / .1);
+  --accent-line: rgb(var(--accent-rgb) / .28);
   /* Paleta do prisma (borda holográfica, onda do clique): use dentro de um gradiente "in oklab". */
   --prism: #b6ec86, #7fe0bb, #86d8f0, #8fa4ff, #b99cf5, #f0a0b4, #f2cf8a, #b6ec86;
   --green: #78dab0;
@@ -91,7 +96,7 @@ body {
 }
 [contenteditable]:not([contenteditable=false]) { caret-color: var(--accent); }
 
-::selection { color: #0a0b0d; background: var(--accent); }
+::selection { color: var(--on-accent); background: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { cursor: not-allowed; }
 
@@ -133,8 +138,13 @@ input:not([type=checkbox]):not([type=radio]), select, textarea {
 :is(input, select, textarea):focus-visible {
   border-color: var(--accent-line);
   outline: none;
-  box-shadow: 0 0 0 3px rgb(182 230 106 / .16);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .16);
 }
+/* Validação: só depois que a pessoa sai do campo ou tenta enviar (:user-invalid), nunca enquanto
+   digita pela primeira vez. A dica embaixo do campo (que já diz o limite) fica vermelha junto. */
+:is(input, textarea):user-invalid { border-color: rgb(255 154 166 / .55); }
+:is(input, textarea):user-invalid:focus-visible { border-color: rgb(255 154 166 / .7); box-shadow: 0 0 0 3px rgb(255 154 166 / .16); }
+.form-group:has(:user-invalid) > small { color: var(--red); }
 /* Campo de escolha (AppSelect): o gatilho é um botão com a mesma cara dos inputs. */
 .app-select {
   display: flex;
@@ -157,7 +167,7 @@ input:not([type=checkbox]):not([type=radio]), select, textarea {
 .app-select[data-state=open] {
   border-color: var(--accent-line);
   outline: none;
-  box-shadow: 0 0 0 3px rgb(182 230 106 / .16);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .16);
 }
 .app-select:disabled { cursor: not-allowed; opacity: .55; }
 .app-select [data-slot=trailing] { padding-inline-end: .7rem; }
@@ -186,14 +196,15 @@ input[type=checkbox]::after {
   width: .7rem;
   height: .7rem;
   content: '';
-  background: #0a0b0d;
+  background: var(--on-accent);
   clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 24%, 86% 10%, 38% 72%);
   transform: scale(0);
-  transition: transform .14s;
+  /* A marca entra rápida e desacelera (expo); ao desmarcar some direto. */
+  transition: transform .12s ease-in;
 }
 input[type=checkbox]:hover:not(:disabled) { border-color: rgb(255 255 255 / .38); }
-input[type=checkbox]:checked { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 12px -4px rgb(182 230 106 / .8); }
-input[type=checkbox]:checked::after { transform: scale(1); }
+input[type=checkbox]:checked { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 12px -4px rgb(var(--accent-rgb) / .8); }
+input[type=checkbox]:checked::after { transform: scale(1); transition: transform .2s cubic-bezier(.16, 1, .3, 1); }
 input[type=checkbox]:disabled { cursor: not-allowed; opacity: .45; }
 label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted); font-size: .8125rem; font-weight: 520; }
 
@@ -266,12 +277,12 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .nav-link:hover { background: var(--hover); color: var(--text); }
 .nav-link:hover > :first-child { color: var(--muted); }
 .nav-link[aria-current=page] {
-  background: linear-gradient(90deg, rgb(182 230 106 / .1), rgb(182 230 106 / .03));
-  box-shadow: 0 0 0 1px rgb(182 230 106 / .16) inset;
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / .1), rgb(var(--accent-rgb) / .03));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / .16) inset;
   color: var(--text);
   font-weight: 560;
 }
-.nav-link[aria-current=page] > :first-child { color: var(--accent); filter: drop-shadow(0 0 6px rgb(182 230 106 / .55)); }
+.nav-link[aria-current=page] > :first-child { color: var(--accent); filter: drop-shadow(0 0 6px rgb(var(--accent-rgb) / .55)); }
 .sidebar-bottom { display: grid; gap: .5rem; margin-top: auto; }
 .user-row {
   display: flex;
@@ -351,7 +362,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   padding: .65rem .9rem;
   border-radius: .5rem;
   background: var(--accent);
-  color: #0a0b0d;
+  color: var(--on-accent);
   font-weight: 600;
   transform: translateY(-180%);
 }
@@ -488,7 +499,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   text-underline-offset: .22em;
   transition: color .16s;
 }
-.text-link:hover { color: #cdf28f; text-decoration: underline; text-decoration-color: rgb(182 230 106 / .45); }
+.text-link:hover { color: var(--accent-hover); text-decoration: underline; text-decoration-color: rgb(var(--accent-rgb) / .45); }
 .text-link:disabled { opacity: .5; }
 .text-link > span.iconify { flex: none; transition: transform .16s; }
 .text-link:hover > span.iconify:last-child { transform: translate(1px, -1px); }
@@ -532,9 +543,8 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 [data-tilt] {
   transform: perspective(1200px) rotateX(calc((.5 - var(--ty, .5)) * 6deg)) rotateY(calc((var(--tx, .5) - .5) * 4deg));
   transition: transform .6s cubic-bezier(.2, .8, .2, 1);
-  will-change: transform;
 }
-[data-tilt][data-tilting] { transition-duration: .12s; }
+[data-tilt][data-tilting] { transition-duration: .12s; will-change: transform; }
 .metric-top {
   display: flex;
   align-items: center;
@@ -632,7 +642,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   border: 1px solid color-mix(in srgb, var(--notice-color) 22%, transparent);
   border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--notice-color) 5%, transparent);
-  color: #c6ccd6;
+  color: var(--text-soft);
   font-size: .875rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -697,10 +707,16 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 }
 .skeleton {
   border-radius: .375rem;
-  background: linear-gradient(90deg, rgb(255 255 255 / .035) 25%, rgb(255 255 255 / .08) 50%, rgb(255 255 255 / .035) 75%) 0 0 / 200% 100%;
-  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+  /* Uma faixa só para todas as formas: o gradiente é medido pela janela (fixed), não por forma.
+     Onde fixed não vale (iOS), cada forma brilha sozinha. */
+  background: linear-gradient(90deg, rgb(255 255 255 / .035) 40%, rgb(255 255 255 / .08) 50%, rgb(255 255 255 / .035) 60%) 0 0 / 200vw 100% fixed;
+  animation: skeleton-shimmer 1.6s linear infinite;
 }
-@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes skeleton-shimmer { from { background-position: 100vw 0; } to { background-position: -100vw 0; } }
+/* Esqueleto de uma lista que ainda vai chegar (LoadingSkeleton.vue): só aparece se a espera passar
+   de ~300 ms, para cargas rápidas não piscarem uma silhueta. */
+.loading-skeleton { animation: skeleton-appear .2s ease-out .3s both; }
+@keyframes skeleton-appear { from { opacity: 0; } }
 
 /* ───────────────────────── Formulários e listas de detalhe ───────────────────────── */
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
@@ -726,7 +742,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 /* Família de controles segmentados (SegmentControl: intervalo, lado da ordem, E/OU). A cor de
    cada opção vem de --tone-rgb (verde da marca por padrão; verde/vermelho no boleto). */
 .segment-control {
-  --tone-rgb: 182 230 106;
+  --tone-rgb: var(--accent-rgb);
   position: relative;
   isolation: isolate;
   display: inline-flex;
@@ -775,7 +791,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 }
 .segment-control[data-ready] .segment-thumb {
   opacity: 1;
-  transition: transform .32s cubic-bezier(.22, 1, .36, 1), width .32s cubic-bezier(.22, 1, .36, 1), height .32s cubic-bezier(.22, 1, .36, 1), background-color .32s, box-shadow .32s;
+  transition: transform .24s cubic-bezier(.22, 1, .36, 1), width .24s cubic-bezier(.22, 1, .36, 1), height .24s cubic-bezier(.22, 1, .36, 1), background-color .24s, box-shadow .24s;
 }
 .segment-control[data-ready] button[aria-pressed=true] { background: transparent; box-shadow: none; }
 
@@ -927,9 +943,17 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   input:not([type=checkbox]):not([type=radio]), select, textarea, .app-select { font-size: 1rem; }
 }
 
+/* Toque: alvos de pelo menos 44px nos controles que no mouse podem ser menores. */
+@media (pointer: coarse) {
+  .user-row .icon-button { min-width: 2.75rem; min-height: 2.75rem; }
+  .segment-control button { min-height: 2.75rem; }
+  .responsive-table td.table-action .text-link { min-height: 2.75rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
-  .market-status.connected .status-dot, .loading-line::before, .skeleton { animation: none; }
+  .market-status.connected .status-dot, .loading-line::before, .skeleton, .loading-skeleton { animation: none; }
+  input[type=checkbox]:checked::after { transition: none; }
   .panel::before, .metrics-grid::before, [data-surface]::before { transition: none; }
   [data-tilt] { transform: none; transition: none; }
   .segment-control[data-ready] .segment-thumb { transition: none; }

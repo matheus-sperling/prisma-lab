@@ -20,13 +20,11 @@ const strategyOptions = computed(() => state.value?.strategies.length
   : [{ label: 'Nenhuma estratégia disponível', value: '' }])
 const filterOptions = computed(() => [{ label: 'Todos os experimentos', value: '' }, ...(state.value?.experiments ?? []).map(row => ({ label: row.experiment.name, value: row.experiment.id }))])
 const createInput = useTemplateRef<HTMLInputElement>('createInput')
-const confirmation = ref<{ row: ExperimentRow; action: 'pause' | 'resume' | 'close' } | null>(null)
-const confirmations = {
-  pause: { title: 'Pausar novas entradas?', description: 'O experimento deixa de comprar. As saídas pelas regras continuam sendo avaliadas para as posições abertas.', label: 'Pausar entradas' },
-  resume: { title: 'Retomar entradas?', description: 'O experimento voltará a avaliar novas compras nos próximos fechamentos de vela.', label: 'Retomar entradas' },
-  close: { title: 'Encerrar este experimento?', description: 'As posições deste experimento serão vendidas a mercado na conta demo. Resíduos abaixo do mínimo da Binance serão identificados no resultado.', label: 'Encerrar experimento' },
-}
-const confirmationCopy = computed(() => confirmation.value ? confirmations[confirmation.value.action] : null)
+// Só encerrar pede confirmação: vende as posições e não tem volta. Pausar e retomar acontecem na
+// hora e podem ser desfeitos pelo aviso.
+const closing = ref<ExperimentRow | null>(null)
+// Experimento com uma ação de pausar/retomar em andamento.
+const pending = ref('')
 
 watchEffect(() => {
   if (!version.value && state.value?.strategies.length) version.value = state.value.strategies[0]!.versionId
@@ -54,6 +52,19 @@ const runs = computed(() => {
   })
 })
 const activeCount = computed(() => runs.value.filter(row => row.experiment.status !== 'closed').length)
+// O que impede iniciar o experimento agora, com o caminho para resolver. Nulo quando pode iniciar.
+const createBlocked = computed<{ message: string; to?: string; link?: string } | null>(() => {
+  const settings = state.value?.settings
+  if (!state.value || !settings) return null
+  if (!state.value.strategies.length || !version.value) return { message: 'Crie uma estratégia antes de iniciar um experimento.', to: '/estrategias', link: 'Criar uma estratégia' }
+  if (!settings.credentialsReady) return { message: 'Conecte a conta Binance Demo para reservar capital.', to: '/configuracoes#conexao', link: 'Configurar conexão' }
+  if (!settings.environmentAllowsTrading) return { message: 'Este ambiente ainda não permite envios demo.', to: '/configuracoes#execucao', link: 'Abrir controle de execução' }
+  if (activeCount.value >= 5) return { message: 'O limite de cinco experimentos abertos foi atingido. Encerre um para iniciar outro.' }
+  return null
+})
+const createHint = computed(() => state.value?.settings.tradingEnabled
+  ? 'O capital fica reservado assim que o experimento começa.'
+  : 'O experimento começa agora, mas só envia ordens quando o controle geral de execução for habilitado.')
 const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
 
 async function openCreate() {
@@ -85,12 +96,32 @@ async function create() {
   finally { busy.value = false }
 }
 
-async function action() {
-  if (!confirmation.value) return
+async function setEntries(row: ExperimentRow, action: 'pause' | 'resume', undoable = true) {
+  pending.value = row.experiment.id
+  try {
+    await api(`experiments/${row.experiment.id}/action`, { action })
+    await refresh()
+    toast.add({
+      title: action === 'pause' ? 'Entradas pausadas' : 'Entradas retomadas',
+      description: action === 'pause'
+        ? `${row.experiment.name}: as saídas pelas regras continuam valendo para as posições abertas.`
+        : `${row.experiment.name} volta a avaliar compras no próximo fechamento de vela.`,
+      color: 'success',
+      ...(undoable && {
+        duration: 8000,
+        actions: [{ label: 'Desfazer', color: 'neutral' as const, variant: 'outline' as const, onClick: () => { void setEntries(row, action === 'pause' ? 'resume' : 'pause', false) } }],
+      }),
+    })
+  } catch { /* The API helper reports errors; the button stays available to retry. */ }
+  finally { pending.value = '' }
+}
+
+async function close() {
+  if (!closing.value) return
   busy.value = true
   try {
-    await api(`experiments/${confirmation.value.row.experiment.id}/action`, { action: confirmation.value.action })
-    confirmation.value = null
+    await api(`experiments/${closing.value.experiment.id}/action`, { action: 'close' })
+    closing.value = null
     await refresh()
   } catch { /* Allow retry in the same dialog. */ }
   finally { busy.value = false }
@@ -121,7 +152,8 @@ async function action() {
         <div class="form-grid">
           <div class="form-group">
             <label for="demo-name">Nome do experimento <span class="meta-text">(opcional)</span></label>
-            <input id="demo-name" ref="createInput" v-model="name" placeholder="RSI 1h · novembro" minlength="3" maxlength="90" />
+            <input id="demo-name" ref="createInput" v-model="name" placeholder="RSI 1h · novembro" minlength="3" maxlength="90" aria-describedby="name-helper" />
+            <small id="name-helper">De 3 a 90 caracteres. Em branco, usa o nome da estratégia e o intervalo.</small>
           </div>
           <div class="form-group">
             <label for="demo-strategy">Estratégia e versão</label>
@@ -130,7 +162,7 @@ async function action() {
           <div class="form-group">
             <label for="demo-budget">Orçamento total (USDT)</label>
             <input id="demo-budget" v-model.number="budget" type="number" min="200" max="100000000" step="any" required aria-describedby="budget-helper" />
-            <small id="budget-helper">O valor é reservado no saldo disponível da conta Demo e pertence a este experimento.</small>
+            <small id="budget-helper">Mínimo de 200 USDT. O valor sai do saldo disponível da conta Demo e pertence só a este experimento.</small>
           </div>
           <div class="allocation-preview">
             <div><span>Reserva por ativo</span><strong>{{ money(Number(budget) / 40) }} <small>USDT</small></strong></div>
@@ -138,10 +170,12 @@ async function action() {
           </div>
         </div>
         <div class="section-actions">
-          <NuxtLink v-if="!version" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
-          <p v-else class="helper">{{ activeCount >= 5 ? 'O limite de cinco experimentos abertos foi atingido.' : 'O controle geral de execução precisa estar habilitado para enviar ordens.' }}</p>
+          <div class="helper create-status" role="status">
+            <p>{{ createBlocked?.message ?? createHint }}</p>
+            <NuxtLink v-if="createBlocked?.to" :to="createBlocked.to" class="text-link">{{ createBlocked.link }} <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          </div>
           <UButton type="button" color="neutral" variant="outline" :disabled="busy" @click="closeCreate">Cancelar</UButton>
-          <UButton type="submit" :loading="busy" :disabled="!version || !state?.settings.credentialsReady || !state.settings.environmentAllowsTrading || activeCount >= 5" icon="i-lucide-play">Reservar capital e iniciar</UButton>
+          <UButton type="submit" :loading="busy" :disabled="!state || Boolean(createBlocked)" icon="i-lucide-play">Reservar capital e iniciar</UButton>
         </div>
       </form>
     </section>
@@ -152,7 +186,8 @@ async function action() {
           <h2 id="experimentos-heading">Experimentos</h2>
           <span v-if="state" class="meta-text">{{ activeCount }} de 5 abertos</span>
         </div>
-        <div v-if="!state" class="panel loading-line" role="status">{{ error ? 'Experimentos indisponíveis.' : 'Carregando experimentos…' }}</div>
+        <div v-if="!state && error" class="panel loading-line" role="status">Experimentos indisponíveis.</div>
+        <LoadingSkeleton v-else-if="!state" variant="cards" :count="2" class="experiment-grid" label="Carregando experimentos…" />
         <div v-else-if="runs.length" class="experiment-grid">
           <article v-for="row in runs" :key="row.experiment.id" class="panel experiment-card">
             <div class="experiment-card-heading">
@@ -174,8 +209,15 @@ async function action() {
                 <p v-if="row.experiment.manualInterventions">{{ row.experiment.manualInterventions }} {{ row.experiment.manualInterventions === 1 ? 'intervenção manual' : 'intervenções manuais' }}</p>
               </div>
               <div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
-                <UButton color="neutral" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: row.experiment.status === 'paused' ? 'resume' : 'pause' }">{{ row.experiment.status === 'paused' ? 'Retomar' : 'Pausar entradas' }}</UButton>
-                <UButton color="error" variant="ghost" size="xs" :disabled="busy" @click="confirmation = { row, action: 'close' }">Encerrar</UButton>
+                <UButton
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :loading="pending === row.experiment.id"
+                  :disabled="busy || Boolean(pending)"
+                  @click="setEntries(row, row.experiment.status === 'paused' ? 'resume' : 'pause')"
+                >{{ row.experiment.status === 'paused' ? 'Retomar entradas' : 'Pausar entradas' }}</UButton>
+                <UButton color="error" variant="ghost" size="xs" :disabled="busy || Boolean(pending)" @click="closing = row">Encerrar</UButton>
               </div>
             </div>
           </article>
@@ -196,7 +238,8 @@ async function action() {
             <AppSelect id="experiment-filter" v-model="filter" :options="filterOptions" />
           </div>
         </div>
-        <div v-if="!state" class="loading-line" role="status">{{ error ? 'Posições indisponíveis.' : 'Carregando posições…' }}</div>
+        <div v-if="!state && error" class="loading-line" role="status">Posições indisponíveis.</div>
+        <LoadingSkeleton v-else-if="!state" :count="3" label="Carregando posições…" />
         <div v-else-if="!positions.length" class="empty-state">
           <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-layers" /></span>
           <h3>Nenhuma posição aberta</h3>
@@ -243,14 +286,14 @@ async function action() {
   </div>
 
   <ConfirmDialog
-    :open="Boolean(confirmation)"
+    :open="Boolean(closing)"
     :busy="busy"
-    :danger="confirmation?.action === 'close'"
-    :title="confirmationCopy?.title ?? ''"
-    :description="confirmationCopy?.description ?? ''"
-    :confirm-label="confirmationCopy?.label"
-    @close="confirmation = null"
-    @confirm="action"
+    danger
+    title="Encerrar este experimento?"
+    description="As posições deste experimento serão vendidas a mercado na conta demo. Resíduos abaixo do mínimo da Binance serão identificados no resultado. O encerramento não pode ser desfeito."
+    confirm-label="Encerrar experimento"
+    @close="closing = null"
+    @confirm="close"
   />
 </template>
 
@@ -275,6 +318,8 @@ async function action() {
 .experiment-reason { padding-bottom: .75rem; }
 .experiment-card-actions { margin-top: auto; padding-top: .65rem; border-top: 1px solid var(--line); align-items: center; }
 .experiment-filter { width: min(100%, 16rem); }
+.create-status { display: grid; justify-items: start; gap: .1rem; }
+.create-status .text-link { margin-block: -.4rem -.6rem; }
 @media (max-width: 62rem) { .experiment-grid { grid-template-columns: minmax(0, 1fr); } }
 /* Celular: data de verificação em cima e os botões do experimento grandes, dividindo a largura;
    o filtro de posições desce para baixo do título. */
