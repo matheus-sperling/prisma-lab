@@ -2,7 +2,7 @@
 import { PORTFOLIO } from '#shared/data/portfolio'
 import { compact, dateTime, money, percent, price } from '../utils/format'
 
-const { state, isAdmin, error } = useLab()
+const { state, canManage, error } = useLab()
 const market = useMarket()
 const active = computed(() => state.value?.experiments.filter(row => row.experiment.status !== 'closed') ?? [])
 const buckets = computed(() => state.value?.positions.filter(position => active.value.some(row => row.experiment.id === position.experimentId)) ?? [])
@@ -23,7 +23,7 @@ async function openMarket(symbol: string) {
 
 <template>
   <PageHeading title="Visão geral" description="Acompanhe o capital em teste, as cotações e as últimas operações do laboratório.">
-    <UButton v-if="isAdmin" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
+    <UButton v-if="canManage" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
   </PageHeading>
   <div class="page-stack">
     <dl class="metrics-grid" data-tilt aria-label="Resumo do laboratório">

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 const origin = process.env.TEST_ORIGIN ?? 'http://127.0.0.1:3000'
 const owner = process.env.TEST_ADMIN_COOKIE
 const advisor = process.env.TEST_ADVISOR_COOKIE
+const viewer = process.env.TEST_VIEWER_COOKIE
 if (!owner) throw new Error('Informe TEST_ADMIN_COOKIE com o cookie da sessão local iniciada pelo Google.')
 const checks = []
 async function request(path, { body, cookie, method = body === undefined ? 'GET' : 'POST' } = {}) {
@@ -22,13 +23,26 @@ if (advisor) {
   const advisorState = await request('/api/lab/state', { cookie: advisor })
   assert.equal(advisorState.response.status, 200)
   assert.equal(advisorState.data.user.role, 'advisor')
+  // Corpo vazio passa pela autorização e para na validação (400), sem alterar nada.
+  for (const path of ['/api/lab/settings', '/api/lab/orders/manual']) {
+    const allowed = await request(path, { cookie: advisor, body: {} })
+    assert.equal(allowed.response.status, 400)
+  }
+  const scheduler = await request('/api/lab/scheduler', { cookie: advisor })
+  assert.equal(scheduler.response.status, 200)
+  checks.push('Orientador tem acesso completo')
+}
+if (viewer) {
+  const viewerState = await request('/api/lab/state', { cookie: viewer })
+  assert.equal(viewerState.response.status, 200)
+  assert.equal(viewerState.data.user.role, 'viewer')
   for (const path of ['/api/lab/settings', '/api/lab/orders/manual', '/api/lab/connection']) {
-    const denied = await request(path, { cookie: advisor, body: {} })
+    const denied = await request(path, { cookie: viewer, body: {} })
     assert.equal(denied.response.status, 403)
   }
-  const deniedSecret = await request('/api/lab/scheduler', { cookie: advisor })
+  const deniedSecret = await request('/api/lab/scheduler', { cookie: viewer })
   assert.equal(deniedSecret.response.status, 403)
-  checks.push('Orientador tem acesso de leitura')
+  checks.push('Avaliador tem acesso de leitura')
 }
 const deniedCron = await request('/api/cron', { body: {} }); assert.equal(deniedCron.response.status, 401); checks.push('Agendador exige segredo')
 console.log(JSON.stringify({ origin, checks, success: true }, null, 2))

@@ -4,11 +4,10 @@ defineProps<{
 }>()
 defineEmits<{ navigate: []; logout: [] }>()
 
+import { canManageLab, roleLabel } from '#shared/utils/access'
+
 const { user } = useUserSession()
-const roleLabel = computed(() => {
-  if (user.value?.role === 'admin') return 'Administrador'
-  return user.value?.role === 'advisor' ? 'Orientador · leitura' : 'Avaliador · leitura'
-})
+const userRole = computed(() => roleLabel(user.value?.role))
 </script>
 
 <template>
@@ -32,7 +31,7 @@ const roleLabel = computed(() => {
     </nav>
     <div class="sidebar-bottom">
       <NuxtLink
-        v-if="user?.role === 'admin'"
+        v-if="canManageLab(user?.role)"
         to="/configuracoes"
         class="nav-link"
         data-press="prism"
@@ -42,7 +41,7 @@ const roleLabel = computed(() => {
         <UserAvatar :name="user?.name" :avatar-url="user?.avatarUrl" />
         <div class="user-details">
           <strong>{{ user?.name }}</strong>
-          <small>{{ roleLabel }}</small>
+          <small>{{ userRole }}</small>
         </div>
         <button type="button" class="icon-button" aria-label="Sair" @click="$emit('logout')">
           <UIcon name="i-lucide-log-out" aria-hidden="true" />

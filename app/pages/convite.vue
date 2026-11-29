@@ -9,7 +9,7 @@ const token = computed(() => typeof route.query.token === 'string' && /^[A-Za-z0
 <template>
   <AccessScreen
     :title="token ? 'Convite para o Prisma Lab' : 'Convite inválido'"
-    :description="token ? 'Entre com a Conta do Google indicada no convite para ativar seu acesso de leitura à pesquisa.' : undefined"
+    :description="token ? 'Entre com a Conta do Google indicada no convite para ativar seu acesso à pesquisa.' : undefined"
   >
     <GoogleSignInButton v-if="token" :to="`/api/auth/google?invite=${token}`" />
     <div v-else role="alert" class="notice error-notice">

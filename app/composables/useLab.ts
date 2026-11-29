@@ -1,4 +1,5 @@
 import type { LabState } from '#shared/types/api'
+import { canManageLab } from '#shared/utils/access'
 export function useLab() {
   const state = useState<LabState | null>('lab', () => null)
   const loading = useState('lab-loading', () => false)
@@ -24,7 +25,7 @@ export function useLab() {
     try { return await $fetch<T>(`/api/lab/${path}`, { method, ...(body !== undefined ? { body: body as Record<string, unknown> } : {}) }) as T }
     catch (cause) { const message = apiError(cause); toast.add({ title: 'Não foi possível concluir', description: message, color: 'error' }); throw cause }
   }
-  return { state, loading, error, refresh, api, isAdmin: computed(() => state.value?.user.role === 'admin') }
+  return { state, loading, error, refresh, api, canManage: computed(() => canManageLab(state.value?.user.role)) }
 }
 export function apiError(error: unknown): string {
   const e = error as { data?: { statusMessage?: string; message?: string }; message?: string }

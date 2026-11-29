@@ -4,7 +4,7 @@ import type { StrategyDefinition } from '#shared/types/lab'
 import { preset, SERIES_LABELS } from '#shared/utils/strategy'
 import { strategyReferences } from '#shared/engine/indicators'
 
-const { state, isAdmin, api, refresh, error } = useLab()
+const { state, canManage, api, refresh, error } = useLab()
 const toast = useToast()
 const editing = ref(false)
 const editingId = ref<string | null>(null)
@@ -57,7 +57,7 @@ async function save() {
     :title="heading"
     :description="editing ? 'Defina os indicadores e combine as condições de entrada e saída com E ou OU.' : 'Consulte as regras de cada estratégia e escolha uma versão para testar.'"
   >
-    <UButton v-if="!editing && isAdmin" icon="i-lucide-plus" @click="open()">Criar estratégia</UButton>
+    <UButton v-if="!editing && canManage" icon="i-lucide-plus" @click="open()">Criar estratégia</UButton>
     <UButton v-else-if="editing" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="close">Voltar</UButton>
   </PageHeading>
 
@@ -133,21 +133,21 @@ async function save() {
           <li v-for="indicator in row.indicators" :key="indicator" class="chip">{{ indicator }}</li>
         </ul>
         <div class="strategy-actions">
-          <UButton v-if="isAdmin" color="neutral" variant="ghost" size="sm" icon="i-lucide-sliders-horizontal" @click="open(row)">Editar regras</UButton>
+          <UButton v-if="canManage" color="neutral" variant="ghost" size="sm" icon="i-lucide-sliders-horizontal" @click="open(row)">Editar regras</UButton>
           <UButton
             :to="{ path: '/backtests', query: { strategy: row.id } }"
             color="primary"
             variant="soft"
             size="sm"
             trailing-icon="i-lucide-arrow-right"
-          >{{ isAdmin ? 'Testar estratégia' : 'Ver testes históricos' }}</UButton>
+          >{{ canManage ? 'Testar estratégia' : 'Ver testes históricos' }}</UButton>
         </div>
       </li>
     </ul>
     <section v-else class="panel empty-state">
       <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-workflow" /></span>
       <h2>Nenhuma estratégia salva</h2>
-      <p>{{ isAdmin ? 'Escolha um modelo ou monte suas próprias condições para começar.' : 'As estratégias estarão disponíveis aqui após serem cadastradas.' }}</p>
+      <p>{{ canManage ? 'Escolha um modelo ou monte suas próprias condições para começar.' : 'As estratégias estarão disponíveis aqui após serem cadastradas.' }}</p>
     </section>
     <div v-if="strategies.length" class="notice">
       <UIcon name="i-lucide-git-branch" aria-hidden="true" />

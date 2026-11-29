@@ -2,7 +2,7 @@
 import type { InviteRole, LabInvite } from '#shared/types/api'
 import { dateTime, money } from '../utils/format'
 
-const { state, isAdmin, api, refresh, error } = useLab()
+const { state, canManage, api, refresh, error } = useLab()
 const toast = useToast()
 const operation = ref<'connection' | 'settings' | 'worker' | ''>('')
 const connection = ref<{ canTrade: boolean; balances: { asset: string; free: string; locked: string }[] } | null>(null)
@@ -54,7 +54,7 @@ async function loadInvites() {
   catch { inviteLoadError.value = true }
 }
 
-watch(isAdmin, active => {
+watch(canManage, active => {
   if (!active) return
   void loadStorage()
   void loadInvites()
@@ -139,10 +139,10 @@ async function showScheduler() {
   <PageHeading title="Configurações" description="Gerencie acessos, execução demo e serviços do laboratório." />
   <div v-if="!state && error" class="panel loading-line" role="status">Configurações indisponíveis.</div>
   <LoadingSkeleton v-else-if="!state" variant="cards" :count="2" class="settings-skeleton" label="Carregando configurações…" />
-  <section v-else-if="!isAdmin" ref="content" class="panel empty-state">
+  <section v-else-if="!canManage" ref="content" class="panel empty-state">
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
-    <p>Os controles de acesso e execução ficam disponíveis ao administrador. Você pode consultar a carteira, os testes e as operações.</p>
+    <p>Avaliadores acompanham a pesquisa sem alterar o laboratório. Você pode consultar a carteira, os testes e as operações.</p>
     <NuxtLink to="/" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
   </section>
   <div v-else ref="content" class="detail-layout">
@@ -152,7 +152,7 @@ async function showScheduler() {
 
       <section id="convidados" class="panel">
         <div class="panel-header">
-          <div><h2>Orientadores e avaliadores</h2><p>Convide alguém para acompanhar a pesquisa com acesso de leitura.</p></div>
+          <div><h2>Orientadores e avaliadores</h2><p>Orientadores têm acesso completo, como o administrador. Avaliadores acompanham com acesso de leitura.</p></div>
         </div>
         <div class="panel-body">
           <form class="form-grid" @submit.prevent="invite">

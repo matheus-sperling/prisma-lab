@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { money, price } from '../utils/format'
-const { state, api, refresh, isAdmin, error } = useLab(), market = useMarket(), toast = useToast()
+const { state, api, refresh, canManage, error } = useLab(), market = useMarket(), toast = useToast()
 const selectedExperiment = useState<string>('selected-experiment', () => '')
 const side = ref<'BUY' | 'SELL'>('BUY'), confirmOpen = ref(false), busy = ref(false)
 const sides = [
@@ -28,7 +28,7 @@ const blocked = computed(() => {
   if (Number(bucket.value.quantity) > 0) return 'Já existe uma posição aberta neste ativo.'
   return Number(bucket.value.cash) > 0 ? '' : 'O caixa reservado para este ativo está zerado.'
 })
-const allowed = computed(() => isAdmin.value && !blocked.value)
+const allowed = computed(() => canManage.value && !blocked.value)
 const requestId = ref('')
 function confirm() { requestId.value = crypto.randomUUID(); confirmOpen.value = true }
 async function send() {
@@ -44,7 +44,7 @@ async function send() {
       <UIcon name="i-lucide-flask-conical" class="meta-text text-lg" aria-hidden="true" />
     </div>
     <div v-if="!state" class="loading-line" role="status">{{ error ? 'Ordem demo indisponível.' : 'Aguardando dados do laboratório…' }}</div>
-    <div v-else-if="!isAdmin" class="panel-body">
+    <div v-else-if="!canManage" class="panel-body">
       <p class="helper">Seu acesso é de leitura. Acompanhe as execuções no histórico de ordens.</p>
       <NuxtLink to="/operacoes" class="text-link">Ver operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
     </div>

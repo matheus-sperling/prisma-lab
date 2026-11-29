@@ -4,7 +4,7 @@ import { money, percent } from '../utils/format'
 import { scrollToSection } from '~/composables/useChoreography'
 import { CHART } from '../utils/chart-theme'
 
-const { state, isAdmin, api, refresh, error } = useLab()
+const { state, canManage, api, refresh, error } = useLab()
 const route = useRoute()
 const toast = useToast()
 const selectedVersion = ref('')
@@ -139,7 +139,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
     <NuxtLink to="/metodologia#backtests" class="text-link">Metodologia dos testes <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
   </PageHeading>
   <div class="page-stack">
-    <section v-if="isAdmin" class="panel">
+    <section v-if="canManage" class="panel">
       <div class="panel-header"><h2>Configurar backtest</h2></div>
       <form class="panel-body" @submit.prevent="start" @invalid.capture="revealInvalid">
         <div class="backtest-form">
@@ -200,7 +200,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
       <div v-else-if="!jobs.length" class="empty-state">
         <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
         <h3>Nenhum teste histórico</h3>
-        <p>{{ isAdmin ? 'Escolha uma estratégia e um período para executar o primeiro teste.' : 'Os resultados aparecerão aqui quando o laboratório registrar seus primeiros testes.' }}</p>
+        <p>{{ canManage ? 'Escolha uma estratégia e um período para executar o primeiro teste.' : 'Os resultados aparecerão aqui quando o laboratório registrar seus primeiros testes.' }}</p>
       </div>
       <div v-else class="table-wrap">
         <table class="data-table responsive-table backtest-table" role="table" aria-label="Testes registrados">
@@ -244,7 +244,7 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
                 </label>
               </td>
               <td role="cell" class="table-action align-right">
-                <button v-if="job.status === 'failed' && isAdmin" type="button" class="text-link" :disabled="Boolean(retrying)" @click="retry(job.id)">{{ retrying === job.id ? 'Reenviando…' : 'Tentar novamente' }}</button>
+                <button v-if="job.status === 'failed' && canManage" type="button" class="text-link" :disabled="Boolean(retrying)" @click="retry(job.id)">{{ retrying === job.id ? 'Reenviando…' : 'Tentar novamente' }}</button>
                 <button
                   v-else
                   type="button"

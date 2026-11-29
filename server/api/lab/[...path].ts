@@ -9,7 +9,7 @@ import { PORTFOLIO, PORTFOLIO_SOURCE, PORTFOLIO_SYMBOLS, isPortfolioSymbol } fro
 import { backtestOptionsSchema, strategySchema } from '../../../shared/utils/strategy'
 import { getDb } from '../../db'
 import { auditLog, backtests, experiments, fills, invites, orders, positions, settings, signals, snapshots, strategies, strategyVersions } from '../../db/schema'
-import { requireAdmin, requireLabUser } from '../../utils/auth'
+import { requireManager, requireLabUser } from '../../utils/auth'
 import { hashToken } from '../../utils/secrets'
 import { createIntent, demoCredentialsReady, environmentAllowsTrading, logEvent, reconcilePending, reconcileWallet, verifyAccount } from '../../services/broker'
 import { exchangeSymbols, marketTickers } from '../../services/binance'
@@ -27,7 +27,7 @@ export default defineEventHandler(async event => {
     const user = await requireLabUser(event), method = getMethod(event)
     const path = getRequestURL(event).pathname.replace(/^\/api\/lab\/?/, '').split('/').filter(Boolean)
     const db = getDb(), route = path[0], id = path[1]
-    if (method !== 'GET') await requireAdmin(event)
+    if (method !== 'GET') await requireManager(event)
     if (route === 'portfolio' && method === 'GET') return { source: PORTFOLIO_SOURCE, coins: PORTFOLIO, availability: await exchangeSymbols() }
     if (route === 'state' && method === 'GET') {
       const [runs, buckets, recentOrders, recentFills, recentSignals, config, jobs, strategyList, logs] = await Promise.all([
@@ -149,14 +149,14 @@ export default defineEventHandler(async event => {
         await reconcileWallet()
         const price = (await marketTickers()).find(item => item.symbol === body.symbol)?.price
         if (!price) throw new Error('Preço de referência indisponível.')
-        const intent = await createIntent({ ...body, price, dedupeKey: `manual:${body.requestId}`, reason: 'Intervenção manual solicitada pelo administrador.', source: 'MANUAL' })
+        const intent = await createIntent({ ...body, price, dedupeKey: `manual:${body.requestId}`, reason: 'Intervenção manual solicitada no laboratório.', source: 'MANUAL' })
         await db.update(experiments).set({ manualInterventions: sql`(SELECT count(*)::integer FROM orders WHERE experiment_id=${body.experimentId} AND source='MANUAL')` }).where(eq(experiments.id, body.experimentId))
         return intent
       })
       if (!result) throw createError({ statusCode: 409, statusMessage: 'O motor está em processamento. Aguarde antes de enviar a ordem.' })
       return result
     }
-    if (route === 'connection' && method === 'POST') { await requireAdmin(event); const account = await verifyAccount(); return { ok: true, canTrade: account.canTrade, balances: account.balances.filter(balance => new Decimal(balance.free).plus(balance.locked).gt(0)) } }
+    if (route === 'connection' && method === 'POST') { await requireManager(event); const account = await verifyAccount(); return { ok: true, canTrade: account.canTrade, balances: account.balances.filter(balance => new Decimal(balance.free).plus(balance.locked).gt(0)) } }
     if (route === 'settings' && method === 'POST') {
       const { tradingEnabled } = z.object({ tradingEnabled: z.boolean() }).parse(await readBody(event))
       if (tradingEnabled) { if (!environmentAllowsTrading()) throw new Error('O ambiente não permite envios. Configure ALLOW_DEMO_TRADING=true.'); await reconcileWallet() }
@@ -166,7 +166,7 @@ export default defineEventHandler(async event => {
     }
     if (route === 'worker' && method === 'POST') { background(); return { accepted: true } }
     if (route === 'invites' && method === 'GET') {
-      await requireAdmin(event)
+      await requireManager(event)
       return db.select({
         id: invites.id, name: invites.name, email: invites.email, role: invites.role,
         expiresAt: invites.expiresAt, redeemedAt: invites.redeemedAt, revokedAt: invites.revokedAt,
@@ -183,8 +183,8 @@ export default defineEventHandler(async event => {
       return { id: inviteId, path: `/convite?token=${token}` }
     }
     if (route === 'invites' && id && path[2] === 'revoke' && method === 'POST') { await db.update(invites).set({ revokedAt: new Date() }).where(eq(invites.id, idSchema.parse(id))); return { ok: true } }
-    if (route === 'storage' && method === 'GET') { await requireAdmin(event); const result = await db.execute(sql`SELECT pg_database_size(current_database())::bigint AS bytes`); return { bytes: Number(result.rows[0]?.bytes ?? 0), freeLimitBytes: 1073741824 } }
-    if (route === 'scheduler' && method === 'GET') { await requireAdmin(event); return { url: `${getRequestURL(event).origin}/api/cron`, authorization: `Bearer ${process.env.CRON_SECRET ?? ''}`, schedule: '1,16,31,46 * * * *', timezone: 'UTC', method: 'POST' } }
+    if (route === 'storage' && method === 'GET') { await requireManager(event); const result = await db.execute(sql`SELECT pg_database_size(current_database())::bigint AS bytes`); return { bytes: Number(result.rows[0]?.bytes ?? 0), freeLimitBytes: 1073741824 } }
+    if (route === 'scheduler' && method === 'GET') { await requireManager(event); return { url: `${getRequestURL(event).origin}/api/cron`, authorization: `Bearer ${process.env.CRON_SECRET ?? ''}`, schedule: '1,16,31,46 * * * *', timezone: 'UTC', method: 'POST' } }
     if (route === 'snapshots' && method === 'GET') { const experimentId = z.uuid().parse(getQuery(event).experimentId); return db.select().from(snapshots).where(eq(snapshots.experimentId, experimentId)).orderBy(asc(snapshots.time)).limit(10000) }
     throw createError({ statusCode: 404, statusMessage: 'Recurso não encontrado.' })
   } catch (error) {

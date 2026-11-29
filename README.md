@@ -1,6 +1,6 @@
 # Prisma Lab · TCC Projeto
 
-Laboratório em Nuxt para estudar estratégias por indicadores nas 40 criptomoedas da seleção final da pesquisa. Inclui gráfico Binance Spot em tempo real, regras E/OU, backtests, múltiplos experimentos Binance Spot Demo e acesso de leitura para avaliadores.
+Laboratório em Nuxt para estudar estratégias por indicadores nas 40 criptomoedas da seleção final da pesquisa. Inclui gráfico Binance Spot em tempo real, regras E/OU, backtests, múltiplos experimentos Binance Spot Demo, acesso completo para orientadores e acesso de leitura para avaliadores.
 
 ## Desenvolvimento
 
@@ -26,7 +26,7 @@ npm run dev
 
 A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
 
-Em **Configurações → Orientadores e avaliadores**, preencha o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso de leitura pelo link e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. O nome e a foto exibidos vêm da própria Conta do Google. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
+Em **Configurações → Orientadores e avaliadores**, preencha o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso pelo link (completo para orientadores, de leitura para avaliadores) e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. O nome e a foto exibidos vêm da própria Conta do Google. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
 
 ## Validação
 
@@ -40,7 +40,7 @@ node scripts/smoke.mjs
 node scripts/verify-backtest.mjs
 ```
 
-Os testes unitários verificam as regras do laboratório, a autenticação e a união do histórico com os candles ao vivo. Para rodar os scripts locais, forneça em `TEST_ADMIN_COOKIE` o cabeçalho `Cookie` de uma sessão administrativa aberta com Google. O smoke test também verifica as permissões do orientador quando `TEST_ADVISOR_COOKIE` recebe o cabeçalho de uma sessão de orientação.
+Os testes unitários verificam as regras do laboratório, a autenticação e a união do histórico com os candles ao vivo. Para rodar os scripts locais, forneça em `TEST_ADMIN_COOKIE` o cabeçalho `Cookie` de uma sessão administrativa aberta com Google. O smoke test também verifica o acesso completo do orientador quando `TEST_ADVISOR_COOKIE` recebe o cabeçalho de uma sessão de orientação, e o acesso de leitura do avaliador quando `TEST_VIEWER_COOKIE` recebe o de uma sessão de avaliação.
 
 ## Deploy pela integração GitHub → Vercel
 
@@ -74,7 +74,7 @@ Crie uma tarefa no cron-job.org:
 - Cron: `1,16,31,46 * * * *`, fuso UTC.
 - Cabeçalho: `Authorization: Bearer <CRON_SECRET>`.
 
-O administrador pode copiar os valores em **Configurações → Agendamento gratuito**. A rota responde HTTP 202 e registra o trabalho no ciclo da função com `waitUntil`. Leases e journals no Neon permitem retomar lotes interrompidos. Configure o agendador somente para produção. O cron nativo da Vercel Hobby é limitado à execução diária.
+O administrador ou o orientador pode copiar os valores em **Configurações → Agendamento gratuito**. A rota responde HTTP 202 e registra o trabalho no ciclo da função com `waitUntil`. Leases e journals no Neon permitem retomar lotes interrompidos. Configure o agendador somente para produção. O cron nativo da Vercel Hobby é limitado à execução diária.
 
 ## Controles e metodologia
 

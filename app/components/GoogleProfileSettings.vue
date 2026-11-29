@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { roleLabel } from '#shared/utils/access'
+
 const { user } = useUserSession()
 </script>
 
 <template>
   <section v-if="user" id="perfil" class="panel">
-    <div class="panel-header"><h2>Conta do Google</h2><span class="meta-text">Administrador</span></div>
+    <div class="panel-header"><h2>Conta do Google</h2><span class="meta-text">{{ roleLabel(user.role) }}</span></div>
     <div class="panel-body profile-summary">
       <UserAvatar :name="user.name" :avatar-url="user.avatarUrl" size="lg" />
       <div class="profile-details">

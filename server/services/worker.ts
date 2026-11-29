@@ -60,7 +60,7 @@ export async function runWorker() {
               if (experiment.status === 'closing') {
                 const info = exchange.find(item => item.symbol === bucket.symbol)
                 const min = Math.max(0, ...(info?.filters.filter(filter => ['NOTIONAL', 'MIN_NOTIONAL'].includes(filter.filterType)).map(filter => Number(filter.minNotional ?? 0)) ?? []))
-                if (new Decimal(bucket.quantity).mul(price).gte(Math.max(min, 0.01))) await createIntent({ experimentId: experiment.id, symbol: bucket.symbol, side: 'SELL', price, dedupeKey: `close:${experiment.id}:${bucket.symbol}:${bucket.quantity}`, reason: 'Encerramento solicitado pelo administrador.', source: 'CLOSE' })
+                if (new Decimal(bucket.quantity).mul(price).gte(Math.max(min, 0.01))) await createIntent({ experimentId: experiment.id, symbol: bucket.symbol, side: 'SELL', price, dedupeKey: `close:${experiment.id}:${bucket.symbol}:${bucket.quantity}`, reason: 'Encerramento solicitado no laboratório.', source: 'CLOSE' })
                 continue
               }
               const key = `${bucket.symbol}:${version.definition.interval}`

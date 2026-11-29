@@ -2,7 +2,7 @@
 import type { ExperimentRow } from '#shared/types/api'
 import { dateTime, money, percent, price } from '../utils/format'
 
-const { state, isAdmin, api, refresh, error } = useLab()
+const { state, canManage, api, refresh, error } = useLab()
 const market = useMarket()
 const toast = useToast()
 const route = useRoute()
@@ -130,23 +130,23 @@ async function close() {
 
 <template>
   <PageHeading
-    :title="creating && isAdmin ? 'Novo experimento demo' : 'Operações demo'"
-    :description="creating && isAdmin ? 'Escolha a estratégia e o orçamento. O capital fica reservado só para este experimento.' : 'Acompanhe seus experimentos com saldo virtual, posições e histórico de ordens.'"
+    :title="creating && canManage ? 'Novo experimento demo' : 'Operações demo'"
+    :description="creating && canManage ? 'Escolha a estratégia e o orçamento. O capital fica reservado só para este experimento.' : 'Acompanhe seus experimentos com saldo virtual, posições e histórico de ordens.'"
   >
-    <UButton v-if="isAdmin && !creating" icon="i-lucide-plus" @click="openCreate">Novo experimento demo</UButton>
-    <UButton v-else-if="isAdmin" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="closeCreate">Voltar</UButton>
+    <UButton v-if="canManage && !creating" icon="i-lucide-plus" @click="openCreate">Novo experimento demo</UButton>
+    <UButton v-else-if="canManage" color="neutral" variant="outline" icon="i-lucide-arrow-left" :disabled="busy" @click="closeCreate">Voltar</UButton>
   </PageHeading>
   <div class="page-stack">
     <div v-if="state && !state.settings.credentialsReady" class="notice">
       <UIcon name="i-lucide-unplug" aria-hidden="true" />
       <span class="notice-message">A conta Binance Demo precisa estar conectada para enviar ordens.</span>
-      <NuxtLink v-if="isAdmin" to="/configuracoes#conexao" class="text-link">Configurar conexão <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+      <NuxtLink v-if="canManage" to="/configuracoes#conexao" class="text-link">Configurar conexão <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
     </div>
     <div v-if="state?.settings.lastWorkerError" class="notice error-notice" role="status">
       <UIcon name="i-lucide-triangle-alert" aria-hidden="true" />
       <span class="notice-message">{{ state.settings.lastWorkerError }}</span>
     </div>
-    <section v-if="creating && isAdmin" id="novo-experimento" class="panel">
+    <section v-if="creating && canManage" id="novo-experimento" class="panel">
       <div class="panel-header"><h2>Orçamento e estratégia</h2></div>
       <form class="panel-body" @submit.prevent="create">
         <div class="form-grid">
@@ -180,7 +180,7 @@ async function close() {
       </form>
     </section>
 
-    <template v-if="!creating || !isAdmin">
+    <template v-if="!creating || !canManage">
       <section aria-labelledby="experimentos-heading" class="experiment-section">
         <div class="experiment-heading">
           <h2 id="experimentos-heading">Experimentos</h2>
@@ -208,7 +208,7 @@ async function close() {
                 <p>{{ row.experiment.lastProcessedAt ? 'Verificado ' + dateTime(row.experiment.lastProcessedAt) : 'Aguardando processamento' }}</p>
                 <p v-if="row.experiment.manualInterventions">{{ row.experiment.manualInterventions }} {{ row.experiment.manualInterventions === 1 ? 'intervenção manual' : 'intervenções manuais' }}</p>
               </div>
-              <div v-if="isAdmin && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
+              <div v-if="canManage && row.experiment.status !== 'closed'" class="flex flex-wrap gap-1">
                 <UButton
                   color="neutral"
                   variant="ghost"
@@ -225,7 +225,7 @@ async function close() {
         <div v-else class="panel empty-state">
           <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
           <h3>Nenhum experimento demo</h3>
-          <p>{{ isAdmin ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
+          <p>{{ canManage ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
           <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
         </div>
       </section>

@@ -2,6 +2,7 @@ import { and, eq, gt, isNull } from 'drizzle-orm'
 import { createError } from 'h3'
 import { getDb } from '../db'
 import { invites } from '../db/schema'
+import { canManageLab } from '../../shared/utils/access'
 
 type SessionEvent = Parameters<typeof getUserSession>[0]
 
@@ -27,8 +28,8 @@ export async function requireLabUser(event: SessionEvent) {
   }
   return user
 }
-export async function requireAdmin(event: SessionEvent) {
+export async function requireManager(event: SessionEvent) {
   const user = await requireLabUser(event)
-  if (user.role !== 'admin') throw createError({ statusCode: 403, statusMessage: 'Este controle é exclusivo do administrador.' })
+  if (!canManageLab(user.role)) throw createError({ statusCode: 403, statusMessage: 'Seu acesso é somente de leitura.' })
   return user
 }
