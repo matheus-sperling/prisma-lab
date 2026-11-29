@@ -98,9 +98,9 @@ export interface EnterOptions {
 }
 
 /**
- * Entrada da página atual dentro de `root` (o <main> do layout). Com `animate: false` (troca de
- * página pela barra lateral do desktop) nada do que já está na tela some nem reaparece: a página
- * nova surge pronta, e só o que está abaixo da dobra entra ao rolar.
+ * Entrada da página atual dentro de `root` (o <main> do layout). Com `animate: false` nada do que
+ * já está na tela some nem reaparece: a página surge pronta, e só o que está abaixo da dobra entra
+ * ao rolar.
  */
 export function enterPage(root: HTMLElement | null, animate = true, { delay = 0, quick = false }: EnterOptions = {}) {
   page?.revert()
