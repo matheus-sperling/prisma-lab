@@ -18,13 +18,18 @@ export async function requireLabUser(event: SessionEvent) {
   if (user.role === 'admin') {
     if (user.id !== ADMIN_PROFILE_ID) throw createError({ statusCode: 401, statusMessage: 'Sua sessão expirou.' })
   } else {
-    const [invite] = await getDb().select({ id: invites.id }).from(invites).where(and(
+    const db = getDb()
+    const [invite] = await db.select({ id: invites.id, name: invites.name }).from(invites).where(and(
       eq(invites.id, user.id),
       eq(invites.googleSubject, secure.googleSubject),
       eq(invites.role, user.role),
       activeInvite(new Date()),
     )).limit(1)
     if (!invite) throw createError({ statusCode: 401, statusMessage: 'O convite expirou ou foi revogado.' })
+    // A sessão guarda o nome da Conta do Google; convites antigos ainda podem ter um nome digitado à mão.
+    if (user.name && user.name !== 'Conta do Google' && invite.name !== user.name) {
+      await db.update(invites).set({ name: user.name }).where(eq(invites.id, invite.id))
+    }
   }
   return user
 }
