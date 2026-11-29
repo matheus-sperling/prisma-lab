@@ -365,5 +365,4 @@ const isProcessing = (job: BacktestSummary) => ['queued', 'running'].includes(jo
   .bt-strategy, .bt-capital, .bt-costs { grid-column: 1 / -1; }
   .bt-costs { margin-top: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .bt-costs-chevron { transition: none; } }
 </style>

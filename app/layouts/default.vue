@@ -54,7 +54,7 @@ let closeTimer: ReturnType<typeof setTimeout> | undefined
 const SLIDE_OUT_MS = 240
 function closeMenuAfterTap() {
   if (!sidebarOpen.value || closeTimer) return
-  const hold = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : MENU_HOLD_MS
+  const hold = MENU_HOLD_MS
   menuClosesAt.value = performance.now() + hold + SLIDE_OUT_MS
   closeTimer = setTimeout(() => {
     closeTimer = undefined
@@ -91,13 +91,13 @@ async function logout() {
             prevent-scroll-restoration
             :ui="{
               // Abre no tempo do vaul e fecha em 240 ms: quem fecha já terminou.
-              content: 'w-[min(19rem,calc(100vw-2rem))] rounded-none data-[state=closed]:[animation-duration:240ms]! motion-reduce:animate-none!',
+              content: 'w-[min(19rem,calc(100vw-2rem))] rounded-none data-[state=closed]:[animation-duration:240ms]!',
               container: 'gap-0 p-0',
               body: 'flex flex-col p-0',
               // O título fica só para leitores de tela: a marca já abre o menu; o X alinha com ela.
               header: 'absolute top-[calc(env(safe-area-inset-top)+1.5rem)] end-3 z-10 min-h-0 gap-0',
               wrapper: 'sr-only',
-              overlay: 'bg-black/70 motion-reduce:animate-none!',
+              overlay: 'bg-black/70',
             }"
           >
             <button type="button" class="icon-button" aria-label="Abrir navegação">
@@ -128,7 +128,7 @@ async function logout() {
             aria-label="Atualizar dados do laboratório"
             :disabled="loading"
             @click="refresh"
-          ><UIcon name="i-lucide-refresh-cw" :class="{ 'motion-safe:animate-spin': loading }" aria-hidden="true" /></button>
+          ><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': loading }" aria-hidden="true" /></button>
         </div>
       </header>
       <main id="conteudo" class="page-content" tabindex="-1">

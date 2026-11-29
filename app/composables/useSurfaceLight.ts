@@ -1,7 +1,7 @@
 // Borda viva dos painéis: acende o anel de 1px (.panel::before) perto do cursor.
 // Um único pointermove passivo, processado uma vez por quadro. Em cada quadro todas as medidas
 // são lidas antes de qualquer escrita, para não forçar layout elemento a elemento; só são gravados
-// os valores que mudaram. Toque e "reduzir movimento" ficam com a borda estática.
+// os valores que mudaram. No toque a borda fica estática.
 // Elementos com [data-tilt] também recebem --tx/--ty (0–1, posição do cursor sobre eles) e
 // data-tilting enquanto o cursor está em cima, para inclinar.
 const SELECTOR = '.panel, .metrics-grid, [data-surface]'
@@ -29,7 +29,6 @@ export function useSurfaceLight() {
   let pointer: { x: number; y: number } | null = null
   let lit = new Set<HTMLElement>()
   const written = new WeakMap<HTMLElement, string>()
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   function rest(element: HTMLElement) {
     element.style.setProperty('--sl', '0')
@@ -43,7 +42,7 @@ export function useSurfaceLight() {
 
   function paint() {
     frame = 0
-    const elements = pointer && !motion.matches ? Array.from(document.querySelectorAll<HTMLElement>(SELECTOR)) : []
+    const elements = pointer ? Array.from(document.querySelectorAll<HTMLElement>(SELECTOR)) : []
     // 1) Leituras.
     const reads = elements.map((element) => {
       const rect = element.getBoundingClientRect()

@@ -64,7 +64,7 @@ export const LIGHT_MS = 300
 export const RIM_DELAY_MS = 130
 export const RIM_MS = 600
 /** Quanto o menu do celular espera, depois do toque, antes de deslizar para fora. */
-export const MENU_HOLD_MS = 200
+export const MENU_HOLD_MS = 320
 
 /**
  * Ângulo (graus, sentido horário a partir das 12h, 0–360) do ponto da borda mais próximo do toque,

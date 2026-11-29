@@ -191,9 +191,6 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
 .chart-markers { padding: 0 var(--panel-padding); border-top: 1px solid var(--line-soft); }
 .chart-markers summary { padding: .75rem 0; color: var(--muted); font-size: .875rem; cursor: pointer; }
 .chart-markers li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 .65rem; border-top: 1px solid var(--line-soft); }
-@media (prefers-reduced-motion: reduce) {
-  .price-value.tick-up, .price-value.tick-down { animation: none; }
-}
 /* Celular: cabeçalho em duas linhas (par / preço), estatísticas em três colunas iguais e a barra
    do gráfico numa linha só, com o filtro de experimento embaixo ocupando a largura. */
 @container (max-width: 30rem) {

@@ -15,7 +15,7 @@ const shown = computed(() => props.format(countUpValue(progress.value, props.val
 let tween: gsap.core.Tween | undefined
 
 onMounted(() => {
-  if (prefersReducedMotion() || !Number.isFinite(props.value) || props.value === 0) return
+  if (!Number.isFinite(props.value) || props.value === 0) return
   progress.value = 0
   const state = { p: 0 }
   tween = gsap.to(state, { p: 1, duration: props.duration, delay: .25, ease: 'power2.out', onUpdate: () => { progress.value = state.p } })

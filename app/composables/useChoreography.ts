@@ -1,8 +1,8 @@
 // Coreografia de entrada das telas com GSAP: shell no primeiro acesso, cada página ao navegar
 // (título palavra a palavra, blocos e conteúdo em cascata, o que está abaixo da dobra entra ao
 // rolar) e as telas de acesso. Tudo termina limpando os estilos inline, devolvendo o controle ao
-// CSS (inclinação, borda viva, hover). Cliques nunca ficam bloqueados. Com "reduzir movimento"
-// nada anima.
+// CSS (inclinação, borda viva, hover). Cliques nunca ficam bloqueados. A coreografia roda sempre,
+// mesmo com "reduzir movimento" ligado no aparelho (decisão do projeto).
 import { nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
@@ -30,11 +30,7 @@ function setup(): boolean {
     gsap.registerPlugin(ScrollTrigger, ScrollToPlugin, SplitText)
     registered = true
   }
-  return !prefersReducedMotion()
-}
-
-export function prefersReducedMotion(): boolean {
-  return import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return true
 }
 
 /** Libera a guarda do HTML do servidor ([data-choreo=pending]), que esconde a tela até aqui. */
@@ -183,8 +179,7 @@ export function revealContent(target: HTMLElement | null) {
 /**
  * Leva a tela até `target` (ex.: "Ver resultado" nos testes históricos, chips "Nesta página") numa
  * rolagem suave, com duração proporcional à distância, parando logo abaixo do topo fixo. Com
- * `reveal` o painel entra subindo em seguida. Rolar com o dedo ou a roda interrompe a animação. Com
- * "reduzir movimento" é um salto.
+ * `reveal` o painel entra subindo em seguida. Rolar com o dedo ou a roda interrompe a animação.
  */
 export function scrollToSection(target: HTMLElement | null, { reveal = true }: { reveal?: boolean } = {}) {
   if (!target) return
@@ -194,10 +189,7 @@ export function scrollToSection(target: HTMLElement | null, { reveal = true }: {
   const pending = import.meta.client && registered ? Number(gsap.getProperty(target, 'y')) || 0 : 0
   const maxScroll = document.documentElement.scrollHeight - window.innerHeight
   const y = Math.min(maxScroll, Math.max(0, target.getBoundingClientRect().top - pending + window.scrollY - offset))
-  if (!setup()) {
-    window.scrollTo({ top: y, behavior: 'instant' })
-    return
-  }
+  setup()
   const distance = Math.abs(y - window.scrollY)
   gsap.to(window, {
     scrollTo: { y, autoKill: true },

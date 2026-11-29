@@ -7,7 +7,6 @@
 // inteira (position: absolute): ali só a onda aparece, porque afundar encolheria a linha toda.
 // [data-press=prism] (itens do menu) troca a onda colorida por uma luz branca seguida de uma volta
 // do traço prisma na borda.
-// Com "reduzir movimento" nada anima.
 import {
   edgeAngle,
   isActivationKey,
@@ -28,7 +27,6 @@ import {
 const SPRING = 'cubic-bezier(.22, 1, .36, 1)'
 
 export default defineNuxtPlugin(() => {
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   const running = new WeakMap<HTMLElement, Animation>()
   const ripples = new WeakMap<HTMLElement, number>()
   let pressed: { element: HTMLElement; at: number } | null = null
@@ -123,7 +121,7 @@ export default defineNuxtPlugin(() => {
   }
 
   document.addEventListener('pointerdown', (event) => {
-    if (reduced.matches || event.button !== 0 || !event.isPrimary) return
+    if (event.button !== 0 || !event.isPrimary) return
     const element = pressable(event.target)
     if (!element) return
     release()
@@ -138,7 +136,7 @@ export default defineNuxtPlugin(() => {
   window.addEventListener('blur', release)
 
   document.addEventListener('keydown', (event) => {
-    if (reduced.matches || event.repeat || event.defaultPrevented) return
+    if (event.repeat || event.defaultPrevented) return
     const element = pressable(event.target)
     if (!element || element !== event.target || !sinks(element)) return
     if (!isActivationKey(event.key, element.tagName, element.getAttribute('role'))) return

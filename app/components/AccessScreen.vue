@@ -214,8 +214,4 @@ onBeforeUnmount(() => undo?.())
     backdrop-filter: blur(18px) saturate(1.2);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .access-card { transform: none; }
-}
 </style>

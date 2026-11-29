@@ -20,8 +20,8 @@ export default defineNuxtConfig({
       ],
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       // Esconde a tela até a coreografia de entrada assumir (sem piscar o HTML do servidor).
-      // Sem JS ou com "reduzir movimento" nada fica escondido; o CSS revela tudo se o JS falhar.
-      script: [{ innerHTML: "if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.dataset.choreo='pending'", tagPosition: 'head' }],
+      // Sem JS nada fica escondido; o CSS revela tudo se o JS falhar.
+      script: [{ innerHTML: "document.documentElement.dataset.choreo='pending'", tagPosition: 'head' }],
     },
   },
   colorMode: { preference: 'dark', fallback: 'dark' },

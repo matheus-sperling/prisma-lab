@@ -44,7 +44,7 @@ watch(current, id => {
   // Só mexe na rolagem lateral da faixa, nunca na da página.
   const left = chip.offsetLeft - strip.offsetLeft
   if (left < strip.scrollLeft || left + chip.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-    strip.scrollTo({ left: left - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    strip.scrollTo({ left: left - 16, behavior: 'smooth' })
   }
 })
 onMounted(() => {

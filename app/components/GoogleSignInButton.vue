@@ -128,11 +128,4 @@ onBeforeUnmount(() => {
   0% { opacity: 1; background-position: 130% 0; }
   100% { opacity: 1; background-position: -30% 0; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .google-sign-in, .google-mark, .google-label > *, .google-trace { transition: none; }
-  .is-busy .google-mark { transform: none; }
-  .is-busy .google-trace { animation: none; }
-  .is-busy::after { animation: none; }
-}
 </style>
