@@ -1,14 +1,15 @@
-import type { BacktestOptions, BacktestResult, StrategyDefinition } from './lab'
-export type InviteRole = 'advisor' | 'viewer'
-export type LabRole = 'admin' | InviteRole
-export interface LabInvite { id: string; name: string | null; email: string | null; role: InviteRole; expiresAt: string; redeemedAt: string | null; revokedAt: string | null }
-export interface StrategyRow { id: string; name: string; description: string; currentVersion: number; versionId: string; definition: StrategyDefinition; createdAt: string }
-export interface Experiment { id: string; name: string; strategyVersionId: string; budget: string; status: string; reason: string | null; manualInterventions: number; createdAt: string; lastProcessedAt: string | null; closedAt: string | null }
-export interface ExperimentRow { experiment: Experiment; definition: StrategyDefinition; strategyId: string }
-export interface Position { experimentId: string; symbol: string; initialCash: string; cash: string; quantity: string; costBasis: string; realizedPnl: string; markPrice: string; lastCandleTime: number }
-export interface Order { id: string; experimentId: string; symbol: string; side: 'BUY' | 'SELL'; status: string; clientOrderId: string; quantity: string; quoteAmount: string; executedQty: string; executedQuote: string; binanceOrderId: string | null; reason: string; source: string; lastError: string | null; createdAt: string; updatedAt: string }
-export interface FillRow { fill: { id: string; orderId: string; symbol: string; side: 'BUY' | 'SELL'; time: number; price: string; quantity: string; quote: string; commission: string; commissionAsset: string; pnl: string | null }; experimentId: string; reason: string }
-export interface Signal { id: string; experimentId: string; symbol: string; candleTime: number; decision: string; reason: string; values: Record<string, number | null>; createdAt: string }
-export interface BacktestSummary { id: string; definition: StrategyDefinition; options: BacktestOptions; status: string; progress: number; error: string | null; createdAt: string; completedAt: string | null; metrics: { returnPct: number; netPnl: number; maxDrawdownPct: number; winRate: number | null; closedTrades: number; benchmarkReturnPct: number } | null }
-export interface LabState { experiments: ExperimentRow[]; positions: Position[]; orders: Order[]; fills: FillRow[]; signals: Signal[]; settings: { tradingEnabled: boolean; lastWorkerAt: string | null; lastWorkerError: string | null; credentialsReady: boolean; environmentAllowsTrading: boolean }; backtests: BacktestSummary[]; strategies: StrategyRow[]; logs: { id: string; kind: string; level: string; message: string; createdAt: string }[]; user: { id: string; name: string; role: LabRole }; updatedAt: number }
-export interface BacktestDetail extends BacktestSummary { result: BacktestResult | null; totalTrades?: number }
+import type { OpcoesBacktest, ResultadoBacktest, DefinicaoEstrategia, Decisao } from './lab'
+export type PapelConvite = 'orientador' | 'avaliador'
+export type PapelLab = 'administrador' | PapelConvite
+export interface ConviteLab { id: string; nome: string | null; email: string | null; papel: PapelConvite; expiraEm: string; resgatadoEm: string | null; revogadoEm: string | null }
+export interface LinhaEstrategia { id: string; nome: string; descricao: string; versaoAtual: number; idVersao: string; definicao: DefinicaoEstrategia; criadoEm: string }
+export interface Experimento { id: string; nome: string; idVersaoEstrategia: string; orcamento: string; status: string; motivo: string | null; intervencoesManuais: number; criadoEm: string; processadoEm: string | null; encerradoEm: string | null }
+export interface LinhaExperimento { experimento: Experimento; definicao: DefinicaoEstrategia; idEstrategia: string }
+export interface Posicao { idExperimento: string; simbolo: string; caixaInicial: string; caixa: string; quantidade: string; custoBase: string; resultadoRealizado: string; precoMarcacao: string; ultimoCandleEm: number }
+export interface Ordem { id: string; idExperimento: string; simbolo: string; lado: 'BUY' | 'SELL'; status: string; idOrdemCliente: string; quantidade: string; valorCotacao: string; quantidadeExecutada: string; valorExecutado: string; idOrdemBinance: string | null; motivo: string; origem: string; ultimoErro: string | null; criadoEm: string; atualizadoEm: string }
+export interface LinhaExecucao { execucao: { id: string; idOrdem: string; simbolo: string; lado: 'BUY' | 'SELL'; tempo: number; preco: string; quantidade: string; valor: string; comissao: string; ativoComissao: string; resultado: string | null }; idExperimento: string; motivo: string }
+export interface Sinal { id: string; idExperimento: string; simbolo: string; candleEm: number; decisao: Decisao; motivo: string; valores: Record<string, number | null>; criadoEm: string }
+export type MetricasBacktest = Pick<ResultadoBacktest, 'retornoPct' | 'resultadoLiquido' | 'drawdownMaximoPct' | 'taxaAcerto' | 'operacoesFechadas' | 'retornoReferenciaPct'>
+export interface ResumoBacktest { id: string; definicao: DefinicaoEstrategia; opcoes: OpcoesBacktest; status: string; progresso: number; erro: string | null; criadoEm: string; concluidoEm: string | null; metricas: MetricasBacktest | null }
+export interface EstadoLab { experimentos: LinhaExperimento[]; posicoes: Posicao[]; ordens: Ordem[]; execucoes: LinhaExecucao[]; sinais: Sinal[]; configuracoes: { envioHabilitado: boolean; trabalhadorEm: string | null; erroTrabalhador: string | null; credenciaisProntas: boolean; ambientePermiteEnvio: boolean }; backtests: ResumoBacktest[]; estrategias: LinhaEstrategia[]; registros: { id: string; tipo: string; nivel: string; mensagem: string; criadoEm: string }[]; usuario: { id: string; nome: string; papel: PapelLab }; atualizadoEm: number }
+export interface DetalheBacktest extends ResumoBacktest { resultado: ResultadoBacktest | null; totalNegociacoes?: number }

@@ -1,65 +1,66 @@
 import { defineEventHandler, deleteCookie, getCookie, getQuery, sendRedirect, setCookie, useRuntimeConfig } from 'nuxt/server'
-import { ADMIN_PROFILE_ID } from '../../utils/auth'
-import { authenticateGoogleAdmin, authenticateGoogleInvite } from '../../utils/google-access'
-import { parseGoogleProfile } from '../../utils/google-profile'
-import { hashToken } from '../../utils/secrets'
+import { ID_PERFIL_ADMIN } from '../../utils/autenticacao'
+import { autenticarAdminGoogle, autenticarConviteGoogle } from '../../utils/acesso-google'
+import { lerPerfilGoogle } from '../../utils/perfil-google'
+import { gerarHashToken } from '../../utils/segredos'
 
-const inviteCookie = 'prisma-google-invite'
-const cookiePath = { path: '/api/auth/google' }
+const cookieConvite = 'prisma-convite-google'
+const caminhoCookie = { path: '/api/auth/google' }
 
 const google = defineOAuthGoogleEventHandler({
   config: { scope: ['openid', 'email', 'profile'], authorizationParams: { prompt: 'select_account' } },
-  async onSuccess(event, { user: googleUser }) {
-    const inviteHash = getCookie(event, inviteCookie)
-    if (inviteHash) deleteCookie(event, inviteCookie, cookiePath)
+  async onSuccess(event, { user: usuarioGoogle }) {
+    const hashConvite = getCookie(event, cookieConvite)
+    if (hashConvite) deleteCookie(event, cookieConvite, caminhoCookie)
 
-    const profile = parseGoogleProfile(googleUser, '')
-    const isAdmin = await authenticateGoogleAdmin(profile)
-    const invite = isAdmin ? undefined : await authenticateGoogleInvite(profile, inviteHash)
-    if (!isAdmin && !invite) return sendRedirect(event, inviteHash ? '/login?google=invite' : '/login?google=denied')
+    const perfil = lerPerfilGoogle(usuarioGoogle, '')
+    const ehAdmin = await autenticarAdminGoogle(perfil)
+    const convite = ehAdmin ? undefined : await autenticarConviteGoogle(perfil, hashConvite)
+    if (!ehAdmin && !convite) return sendRedirect(event, hashConvite ? '/entrar?google=convite' : '/entrar?google=negada')
 
-    const maxAge = invite ? Math.min(7 * 86400, Math.ceil((invite.expiresAt.getTime() - Date.now()) / 1000)) : 86400
-    if (maxAge <= 0) return sendRedirect(event, '/login?google=invite')
+    const duracao = convite ? Math.min(7 * 86400, Math.ceil((convite.expiraEm.getTime() - Date.now()) / 1000)) : 86400
+    if (duracao <= 0) return sendRedirect(event, '/entrar?google=convite')
     await replaceUserSession(event, {
-      loggedInAt: new Date().toISOString(),
-      secure: { googleSubject: profile.googleSubject },
+      entrouEm: new Date().toISOString(),
+      secure: { sujeitoGoogle: perfil.sujeitoGoogle },
       user: {
-        id: invite?.id ?? ADMIN_PROFILE_ID,
-        role: invite?.role ?? 'admin',
-        name: profile.name || 'Conta do Google',
-        email: profile.email,
-        avatarUrl: profile.avatarUrl ?? undefined,
+        id: convite?.id ?? ID_PERFIL_ADMIN,
+        papel: convite?.papel ?? 'administrador',
+        nome: perfil.nome || 'Conta do Google',
+        email: perfil.email,
+        urlAvatar: perfil.urlAvatar ?? undefined,
       },
-    }, { maxAge })
+    }, { maxAge: duracao })
     return sendRedirect(event, '/')
   },
   onError(event) {
-    deleteCookie(event, inviteCookie, cookiePath)
-    return sendRedirect(event, '/login?google=error')
+    deleteCookie(event, cookieConvite, caminhoCookie)
+    return sendRedirect(event, '/entrar?google=erro')
   },
 })
 
 export default defineEventHandler(async event => {
   const { oauth } = useRuntimeConfig()
-  if (!oauth.google.clientId || !oauth.google.clientSecret) return sendRedirect(event, '/login?google=unavailable')
-  const { code, error, invite } = getQuery(event)
-  if (error) {
+  if (!oauth.google.clientId || !oauth.google.clientSecret) return sendRedirect(event, '/entrar?google=indisponivel')
+  // `code` e `error` são parâmetros do OAuth do Google; `convite` vem da página /convite.
+  const { code: codigo, error: erro, convite } = getQuery(event)
+  if (erro) {
     deleteCookie(event, 'nuxt-auth-state', { path: '/' })
-    deleteCookie(event, inviteCookie, cookiePath)
-    return sendRedirect(event, `/login?google=${error === 'access_denied' ? 'cancelled' : 'error'}`)
+    deleteCookie(event, cookieConvite, caminhoCookie)
+    return sendRedirect(event, `/entrar?google=${erro === 'access_denied' ? 'cancelada' : 'erro'}`)
   }
-  if (!code) {
-    if (invite === undefined) deleteCookie(event, inviteCookie, cookiePath)
+  if (!codigo) {
+    if (convite === undefined) deleteCookie(event, cookieConvite, caminhoCookie)
     else {
-      if (typeof invite !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(invite)) return sendRedirect(event, '/login?google=invite')
-      setCookie(event, inviteCookie, hashToken(invite), {
-        ...cookiePath, httpOnly: true, secure: process.env.NODE_ENV !== 'development', sameSite: 'lax', maxAge: 600,
+      if (typeof convite !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(convite)) return sendRedirect(event, '/entrar?google=convite')
+      setCookie(event, cookieConvite, gerarHashToken(convite), {
+        ...caminhoCookie, httpOnly: true, secure: process.env.NODE_ENV !== 'development', sameSite: 'lax', maxAge: 600,
       })
     }
   }
   try { return await google(event) }
   catch {
-    deleteCookie(event, inviteCookie, cookiePath)
-    return sendRedirect(event, '/login?google=error')
+    deleteCookie(event, cookieConvite, caminhoCookie)
+    return sendRedirect(event, '/entrar?google=erro')
   }
 })

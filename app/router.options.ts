@@ -7,8 +7,8 @@ export default <RouterConfig>{
     if (savedPosition) return savedPosition
     // Âncora: o título da seção para logo abaixo da barra superior fixa, não atrás dela.
     if (to.hash) {
-      const topbar = import.meta.client ? document.querySelector<HTMLElement>('.topbar')?.offsetHeight ?? 0 : 0
-      return { el: to.hash, top: topbar + 12, behavior: 'smooth' }
+      const barraTopo = import.meta.client ? document.querySelector<HTMLElement>('.barra-topo')?.offsetHeight ?? 0 : 0
+      return { el: to.hash, top: barraTopo + 12, behavior: 'smooth' }
     }
     if (to.path === from.path) return false
     return { left: 0, top: 0 }

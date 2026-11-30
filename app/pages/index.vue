@@ -1,141 +1,141 @@
 <script setup lang="ts">
-import { PORTFOLIO } from '#shared/data/portfolio'
-import { compact, dateTime, money, percent, price } from '../utils/format'
+import { CARTEIRA } from '#shared/dados/carteira'
+import { formatarCompacto, formatarDataHora, formatarDinheiro, formatarPercentual, formatarPreco } from '../utils/formatar'
 
-const { state, canManage, error } = useLab()
-const market = useMarket()
-const active = computed(() => state.value?.experiments.filter(row => row.experiment.status !== 'closed') ?? [])
-const buckets = computed(() => state.value?.positions.filter(position => active.value.some(row => row.experiment.id === position.experimentId)) ?? [])
-const equity = computed(() => buckets.value.reduce((sum, p) => sum + Number(p.cash) + Number(p.quantity) * (market.quotes.value[p.symbol]?.price ?? Number(p.markPrice)), 0))
-const budget = computed(() => active.value.reduce((sum, row) => sum + Number(row.experiment.budget), 0))
-const pnl = computed(() => equity.value - budget.value)
-const openPositions = computed(() => buckets.value.filter(p => Number(p.quantity) > 0).length)
-const completed = computed(() => state.value?.backtests.filter(job => job.status === 'completed') ?? [])
-const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
-const watchlist = computed(() => PORTFOLIO.slice(0, 6).map(coin => ({ ...coin, quote: market.quotes.value[coin.symbol] })))
-const topVolume = computed(() => Math.max(1, ...watchlist.value.map(coin => coin.quote?.quoteVolume ?? 0)))
-const signedMoney = (value: number) => `${value > 0 ? '+' : ''}${money(value)}`
-async function openMarket(symbol: string) {
-  market.select(symbol)
+const { estado, podeGerenciar, erro } = useLab()
+const mercado = useMercado()
+const ativo = computed(() => estado.value?.experimentos.filter(linha => linha.experimento.status !== 'encerrado') ?? [])
+const saldos = computed(() => estado.value?.posicoes.filter(posicao => ativo.value.some(linha => linha.experimento.id === posicao.idExperimento)) ?? [])
+const patrimonio = computed(() => saldos.value.reduce((soma, p) => soma + Number(p.caixa) + Number(p.quantidade) * (mercado.cotacoes.value[p.simbolo]?.preco ?? Number(p.precoMarcacao)), 0))
+const orcamento = computed(() => ativo.value.reduce((soma, linha) => soma + Number(linha.experimento.orcamento), 0))
+const resultado = computed(() => patrimonio.value - orcamento.value)
+const posicoesAbertas = computed(() => saldos.value.filter(p => Number(p.quantidade) > 0).length)
+const concluidos = computed(() => estado.value?.backtests.filter(teste => teste.status === 'concluido') ?? [])
+const nomeExperimento = (id: string) => estado.value?.experimentos.find(linha => linha.experimento.id === id)?.experimento.nome ?? 'Experimento'
+const listaAcompanhamento = computed(() => CARTEIRA.slice(0, 6).map(moeda => ({ ...moeda, cotacao: mercado.cotacoes.value[moeda.simbolo] })))
+const maiorVolume = computed(() => Math.max(1, ...listaAcompanhamento.value.map(moeda => moeda.cotacao?.volumeCotacao ?? 0)))
+const dinheiroComSinal = (valor: number) => `${valor > 0 ? '+' : ''}${formatarDinheiro(valor)}`
+async function abrirMercado(simbolo: string) {
+  mercado.selecionar(simbolo)
   await navigateTo('/mercado')
 }
 </script>
 
 <template>
-  <PageHeading title="Visão geral" description="Acompanhe o capital em teste, as cotações e as últimas operações do laboratório.">
-    <UButton v-if="canManage" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
-  </PageHeading>
-  <div class="page-stack">
-    <dl class="metrics-grid" data-tilt aria-label="Resumo do laboratório">
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
-        <dd class="metric-value"><CountUp v-if="state" :value="equity" :format="money" /><template v-else>—</template><small>USDT</small></dd>
-        <dd class="metric-foot">{{ state ? `${active.length} ${active.length === 1 ? 'experimento aberto' : 'experimentos abertos'}` : 'Capital dos experimentos demo' }}</dd>
+  <TituloPagina titulo="Visão geral" descricao="Acompanhe o capital em teste, as cotações e as últimas operações do laboratório.">
+    <UButton v-if="podeGerenciar" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
+  </TituloPagina>
+  <div class="pagina-pilha">
+    <dl class="metricas-grade" data-inclinacao aria-label="Resumo do laboratório">
+      <div class="metrica-cartao">
+        <dt class="metrica-topo"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
+        <dd class="metrica-valor"><ContadorAnimado v-if="estado" :valor="patrimonio" :formatador="formatarDinheiro" /><template v-else>—</template><small>USDT</small></dd>
+        <dd class="metrica-rodape">{{ estado ? `${ativo.length} ${ativo.length === 1 ? 'experimento aberto' : 'experimentos abertos'}` : 'Capital dos experimentos demo' }}</dd>
       </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-trending-up" aria-hidden="true" /> Resultado demo</dt>
-        <dd class="metric-value" :class="{ positive: state && pnl > 0, negative: state && pnl < 0 }">
-          <CountUp v-if="state" :value="pnl" :format="signedMoney" /><template v-else>—</template><small>USDT</small>
+      <div class="metrica-cartao">
+        <dt class="metrica-topo"><UIcon name="i-lucide-trending-up" aria-hidden="true" /> Resultado demo</dt>
+        <dd class="metrica-valor" :class="{ positivo: estado && resultado > 0, negativo: estado && resultado < 0 }">
+          <ContadorAnimado v-if="estado" :valor="resultado" :formatador="dinheiroComSinal" /><template v-else>—</template><small>USDT</small>
         </dd>
-        <dd class="metric-foot">
-          <template v-if="budget">
-            <span class="chip" :class="{ positive: pnl > 0, negative: pnl < 0 }">{{ percent(pnl / budget * 100) }}</span> sobre o capital inicial
+        <dd class="metrica-rodape">
+          <template v-if="orcamento">
+            <span class="ficha" :class="{ positivo: resultado > 0, negativo: resultado < 0 }">{{ formatarPercentual(resultado / orcamento * 100) }}</span> sobre o capital inicial
           </template>
           <template v-else>Patrimônio menos capital inicial</template>
         </dd>
       </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
-        <dd class="metric-value"><CountUp v-if="state" :value="openPositions" /><template v-else>—</template></dd>
-        <dd class="metric-foot">Carteira de 40 pares Spot / USDT</dd>
+      <div class="metrica-cartao">
+        <dt class="metrica-topo"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
+        <dd class="metrica-valor"><ContadorAnimado v-if="estado" :valor="posicoesAbertas" /><template v-else>—</template></dd>
+        <dd class="metrica-rodape">Carteira de 40 pares Spot / USDT</dd>
       </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-flask-conical" aria-hidden="true" /> Testes concluídos</dt>
-        <dd class="metric-value"><CountUp v-if="state" :value="completed.length" /><template v-else>—</template></dd>
-        <dd class="metric-foot">{{ state?.backtests.some(job => job.status === 'running') ? 'Há um teste em processamento' : 'Testes históricos finalizados' }}</dd>
+      <div class="metrica-cartao">
+        <dt class="metrica-topo"><UIcon name="i-lucide-flask-conical" aria-hidden="true" /> Testes concluídos</dt>
+        <dd class="metrica-valor"><ContadorAnimado v-if="estado" :valor="concluidos.length" /><template v-else>—</template></dd>
+        <dd class="metrica-rodape">{{ estado?.backtests.some(teste => teste.status === 'executando') ? 'Há um teste em processamento' : 'Testes históricos finalizados' }}</dd>
       </div>
     </dl>
-    <div class="chart-layout">
-      <MarketPanel />
-      <OrderPanel class="overview-order" />
+    <div class="grafico-disposicao">
+      <PainelMercado />
+      <PainelOrdem class="visao-geral-ordem" />
     </div>
-    <section class="panel">
-      <div class="panel-header">
+    <section class="painel">
+      <div class="painel-cabecalho">
         <h2>Últimas ordens demo</h2>
-        <NuxtLink to="/operacoes#historico" class="text-link">Ver histórico <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+        <NuxtLink to="/operacoes#historico" class="link-texto">Ver histórico <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
       </div>
-      <OrdersTable :limit="5" />
+      <TabelaOrdens :limite="5" />
     </section>
-    <div class="lower-grid">
-      <section class="panel">
-        <div class="panel-header">
+    <div class="grade-inferior">
+      <section class="painel">
+        <div class="painel-cabecalho">
           <div>
             <h2>Carteira de pesquisa</h2>
             <p>Primeiros ativos da seleção por liquidez e frequência.</p>
           </div>
-          <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink to="/carteira" class="link-texto">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
         </div>
-        <div class="table-wrap">
-          <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa" data-rows="simple">
+        <div class="tabela-envoltorio">
+          <table class="tabela-dados tabela-responsiva" role="table" aria-label="Resumo da carteira de pesquisa" data-linhas="simples">
             <thead role="rowgroup">
               <tr role="row">
                 <th scope="col" role="columnheader">Ativo</th>
-                <th scope="col" role="columnheader" class="align-right">Preço (USDT)</th>
-                <th scope="col" role="columnheader" class="align-right">Variação 24h</th>
-                <th scope="col" role="columnheader" class="align-right">Volume 24h</th>
+                <th scope="col" role="columnheader" class="alinhar-direita">Preço (USDT)</th>
+                <th scope="col" role="columnheader" class="alinhar-direita">Variação 24h</th>
+                <th scope="col" role="columnheader" class="alinhar-direita">Volume 24h</th>
               </tr>
             </thead>
             <tbody role="rowgroup">
-              <tr v-for="coin in watchlist" :key="coin.symbol" role="row">
-                <td role="cell" class="table-identity">
-                  <button type="button" class="table-coin asset-button" @click="openMarket(coin.symbol)">
-                    <CoinAvatar :asset="coin.asset" small />
-                    <span class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></span>
+              <tr v-for="moeda in listaAcompanhamento" :key="moeda.simbolo" role="row">
+                <td role="cell" class="tabela-identidade">
+                  <button type="button" class="tabela-moeda botao-ativo" @click="abrirMercado(moeda.simbolo)">
+                    <AvatarMoeda :ativo="moeda.ativo" pequeno />
+                    <span class="tabela-nome"><strong>{{ moeda.nome }}</strong><small>{{ moeda.ativo }} / USDT</small></span>
                     <span class="sr-only">Abrir gráfico</span>
                   </button>
                 </td>
-                <td role="cell" class="align-right cell-primary" data-label="Preço (USDT)">
-                  {{ coin.quote ? price(coin.quote.price) : '—' }}
-                  <span class="mobile-only" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }">{{ percent(coin.quote?.changePct) }}</span>
+                <td role="cell" class="alinhar-direita celula-principal" data-rotulo="Preço (USDT)">
+                  {{ moeda.cotacao ? formatarPreco(moeda.cotacao.preco) : '—' }}
+                  <span class="so-celular" :class="{ positivo: moeda.cotacao && moeda.cotacao.variacaoPct > 0, negativo: moeda.cotacao && moeda.cotacao.variacaoPct < 0 }">{{ formatarPercentual(moeda.cotacao?.variacaoPct) }}</span>
                 </td>
-                <td role="cell" class="align-right cell-desktop" :class="{ positive: coin.quote && coin.quote.changePct > 0, negative: coin.quote && coin.quote.changePct < 0 }" data-label="Variação 24h">{{ percent(coin.quote?.changePct) }}</td>
-                <td role="cell" class="align-right muted cell-desktop" data-label="Volume 24h">
-                  <span class="volume-cell">
-                    {{ coin.quote ? compact(coin.quote.quoteVolume) : '—' }}
-                    <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.quote ? Math.max(4, coin.quote.quoteVolume / topVolume * 100) : 0}%` }" /></span>
+                <td role="cell" class="alinhar-direita celula-desktop" :class="{ positivo: moeda.cotacao && moeda.cotacao.variacaoPct > 0, negativo: moeda.cotacao && moeda.cotacao.variacaoPct < 0 }" data-rotulo="Variação 24h">{{ formatarPercentual(moeda.cotacao?.variacaoPct) }}</td>
+                <td role="cell" class="alinhar-direita suave celula-desktop" data-rotulo="Volume 24h">
+                  <span class="volume-celula">
+                    {{ moeda.cotacao ? formatarCompacto(moeda.cotacao.volumeCotacao) : '—' }}
+                    <span class="volume-barra" aria-hidden="true"><i :style="{ width: `${moeda.cotacao ? Math.max(4, moeda.cotacao.volumeCotacao / maiorVolume * 100) : 0}%` }" /></span>
                   </span>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="table-footer"><span>Fonte das cotações · Binance Spot</span></div>
+        <div class="tabela-rodape"><span>Fonte das cotações · Binance Spot</span></div>
       </section>
-      <section class="panel">
-        <div class="panel-header">
+      <section class="painel">
+        <div class="painel-cabecalho">
           <div><h2>Sinais recentes</h2><p>Decisões calculadas no fechamento das velas.</p></div>
         </div>
-        <div v-if="!state && error" class="loading-line" role="status">Sinais indisponíveis.</div>
-        <LoadingSkeleton v-else-if="!state" variant="list" :count="4" label="Carregando sinais…" />
-        <ul v-else-if="state.signals.length" class="activity-list">
-          <li v-for="signal in state.signals.slice(0, 6)" :key="signal.id" class="activity-item">
-            <StatusBadge :status="signal.decision" />
+        <div v-if="!estado && erro" class="linha-carregando" role="status">Sinais indisponíveis.</div>
+        <EsqueletoCarregamento v-else-if="!estado" variante="lista" :quantidade="4" rotulo="Carregando sinais…" />
+        <ul v-else-if="estado.sinais.length" class="atividade-lista">
+          <li v-for="sinal in estado.sinais.slice(0, 6)" :key="sinal.id" class="atividade-item">
+            <SeloStatus :situacao="sinal.decisao" />
             <div>
-              <strong>{{ signal.symbol.replace('USDT', ' / USDT') }}</strong>
-              <p class="helper">{{ signal.reason }}</p>
-              <div class="meta-text mt-1">{{ experimentName(signal.experimentId) }} · {{ dateTime(signal.createdAt) }}</div>
+              <strong>{{ sinal.simbolo.replace('USDT', ' / USDT') }}</strong>
+              <p class="ajuda">{{ sinal.motivo }}</p>
+              <div class="texto-meta mt-1">{{ nomeExperimento(sinal.idExperimento) }} · {{ formatarDataHora(sinal.criadoEm) }}</div>
             </div>
           </li>
         </ul>
-        <div v-else class="empty-state">
-          <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-radio" /></span>
+        <div v-else class="estado-vazio">
+          <span class="vazio-icone" aria-hidden="true"><UIcon name="i-lucide-radio" /></span>
           <h3>Nenhum sinal registrado</h3>
           <p>Os sinais e seus motivos aparecem quando um experimento começa a avaliar as regras da estratégia.</p>
-          <NuxtLink to="/estrategias" class="text-link">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink to="/estrategias" class="link-texto">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
         </div>
-        <div v-if="state" class="table-footer">
-          <span>{{ state?.settings.tradingEnabled ? 'Envio demo habilitado' : 'Envio demo suspenso' }}</span>
-          <span>{{ state?.settings.lastWorkerAt ? dateTime(state.settings.lastWorkerAt) : 'Sem processamento recente' }}</span>
+        <div v-if="estado" class="tabela-rodape">
+          <span>{{ estado?.configuracoes.envioHabilitado ? 'Envio demo habilitado' : 'Envio demo suspenso' }}</span>
+          <span>{{ estado?.configuracoes.trabalhadorEm ? formatarDataHora(estado.configuracoes.trabalhadorEm) : 'Sem processamento recente' }}</span>
         </div>
       </section>
     </div>
@@ -143,17 +143,17 @@ async function openMarket(symbol: string) {
 </template>
 
 <style scoped>
-.asset-button { min-height: 2.75rem; }
+.botao-ativo { min-height: 2.75rem; }
 /* No celular o boleto fica só no Mercado, para a visão geral não virar um rolo. */
-@media (max-width: 48rem) { .overview-order { display: none; } }
-.asset-button:hover strong { color: var(--accent); }
+@media (max-width: 48rem) { .visao-geral-ordem { display: none; } }
+.botao-ativo:hover strong { color: var(--destaque); }
 /* Sinais como linha do tempo: um trilho vertical ligando os eventos. */
-.activity-list { position: relative; padding: .5rem var(--panel-padding); }
-.activity-list::before { position: absolute; inset: 1.4rem auto 1.4rem calc(var(--panel-padding) + 2.1rem); width: 1px; content: ''; background: linear-gradient(var(--line), var(--line-soft)); }
-.activity-item { position: relative; display: flex; align-items: start; gap: .75rem; padding: .8rem 0; overflow-wrap: anywhere; }
-.activity-item .status-badge { flex: none; min-width: 4.25rem; justify-content: center; margin-top: .05rem; background: var(--panel); }
-.activity-item strong { font-size: .875rem; font-weight: 560; }
-.volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
-.volume-bar { display: block; width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
-.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--accent-rgb) / .35), var(--accent)); }
+.atividade-lista { position: relative; padding: .5rem var(--painel-espaco); }
+.atividade-lista::before { position: absolute; inset: 1.4rem auto 1.4rem calc(var(--painel-espaco) + 2.1rem); width: 1px; content: ''; background: linear-gradient(var(--linha), var(--linha-suave)); }
+.atividade-item { position: relative; display: flex; align-items: start; gap: .75rem; padding: .8rem 0; overflow-wrap: anywhere; }
+.atividade-item .selo-status { flex: none; min-width: 4.25rem; justify-content: center; margin-top: .05rem; background: var(--painel); }
+.atividade-item strong { font-size: .875rem; font-weight: 560; }
+.volume-celula { display: inline-grid; justify-items: end; gap: .3rem; }
+.volume-barra { display: block; width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
+.volume-barra i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--destaque-rgb) / .35), var(--destaque)); }
 </style>

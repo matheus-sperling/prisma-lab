@@ -1,33 +1,33 @@
-import type { LabState } from '#shared/types/api'
-import { canManageLab } from '#shared/utils/access'
+import type { EstadoLab } from '#shared/types/api'
+import { podeGerenciarLab } from '#shared/utils/acesso'
 export function useLab() {
-  const state = useState<LabState | null>('lab', () => null)
-  const loading = useState('lab-loading', () => false)
-  const error = useState<string | null>('lab-error', () => null)
+  const estado = useState<EstadoLab | null>('lab', () => null)
+  const carregando = useState('lab-carregando', () => false)
+  const erro = useState<string | null>('lab-erro', () => null)
   const toast = useToast()
-  const { clear, session } = useUserSession()
-  const router = useRouter()
-  async function refresh() {
-    if (loading.value) return
-    loading.value = true
-    try { state.value = await $fetch<LabState>('/api/lab/state'); error.value = null }
-    catch (cause) {
-      error.value = apiError(cause)
-      if ((cause as { status?: number })?.status === 401) {
-        state.value = null
-        await clear().catch(() => { session.value = null })
-        await router.replace({ path: '/login', query: { google: 'expired' } })
+  const { clear: limparSessao, session: sessao } = useUserSession()
+  const roteador = useRouter()
+  async function atualizar() {
+    if (carregando.value) return
+    carregando.value = true
+    try { estado.value = await $fetch<EstadoLab>('/api/lab/estado'); erro.value = null }
+    catch (causa) {
+      erro.value = erroDaApi(causa)
+      if ((causa as { status?: number })?.status === 401) {
+        estado.value = null
+        await limparSessao().catch(() => { sessao.value = null })
+        await roteador.replace({ path: '/entrar', query: { google: 'expirada' } })
       }
     }
-    finally { loading.value = false }
+    finally { carregando.value = false }
   }
-  async function api<T = { ok: boolean }>(path: string, body?: unknown, method: 'GET' | 'POST' | 'PUT' = body === undefined ? 'GET' : 'POST'): Promise<T> {
-    try { return await $fetch<T>(`/api/lab/${path}`, { method, ...(body !== undefined ? { body: body as Record<string, unknown> } : {}) }) as T }
-    catch (cause) { const message = apiError(cause); toast.add({ title: 'Não foi possível concluir', description: message, color: 'error' }); throw cause }
+  async function api<T = { ok: boolean }>(caminho: string, corpo?: unknown, metodo: 'GET' | 'POST' | 'PUT' = corpo === undefined ? 'GET' : 'POST'): Promise<T> {
+    try { return await $fetch<T>(`/api/lab/${caminho}`, { method: metodo, ...(corpo !== undefined ? { body: corpo as Record<string, unknown> } : {}) }) as T }
+    catch (causa) { const mensagem = erroDaApi(causa); toast.add({ title: 'Não foi possível concluir', description: mensagem, color: 'error' }); throw causa }
   }
-  return { state, loading, error, refresh, api, canManage: computed(() => canManageLab(state.value?.user.role)) }
+  return { estado, carregando, erro, atualizar, api, podeGerenciar: computed(() => podeGerenciarLab(estado.value?.usuario.papel)) }
 }
-export function apiError(error: unknown): string {
-  const e = error as { data?: { statusMessage?: string; message?: string }; message?: string }
+export function erroDaApi(erro: unknown): string {
+  const e = erro as { data?: { statusMessage?: string; message?: string }; message?: string }
   return e?.data?.statusMessage ?? e?.data?.message ?? e?.message ?? 'Verifique sua conexão e tente novamente.'
 }

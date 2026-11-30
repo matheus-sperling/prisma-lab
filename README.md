@@ -1,4 +1,4 @@
-# Prisma Lab · TCC Projeto
+# Prisma Lab
 
 Laboratório em Nuxt para estudar estratégias por indicadores nas 40 criptomoedas da seleção final da pesquisa. Inclui gráfico Binance Spot em tempo real, regras E/OU, backtests, múltiplos experimentos Binance Spot Demo, acesso completo para orientadores e acesso de leitura para avaliadores.
 
@@ -8,13 +8,13 @@ Requer Node.js 24 e um banco PostgreSQL Neon. As credenciais são fornecidas por
 
 ```powershell
 npm ci
-npm run setup:local
+npm run preparar:local
 # Configure DATABASE_URL e o acesso Google em .env.local
-npm run db:migrate
+npm run banco:migrar
 npm run dev
 ```
 
-`setup:local` gera os segredos de sessão e agendamento em `.env.local`. As credenciais e a vinculação `.vercel/` ficam fora do Git.
+`preparar:local` gera os segredos de sessão e agendamento em `.env.local`. As credenciais e a vinculação `.vercel/` ficam fora do Git.
 
 ## Acesso com Google
 
@@ -22,7 +22,7 @@ npm run dev
 2. Cadastre o URI de redirecionamento `http://127.0.0.1:3000/api/auth/google` para desenvolvimento e `https://SEU-DOMINIO/api/auth/google` para produção. O protocolo, domínio, porta e caminho devem coincidir exatamente.
 3. Configure `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` e `NUXT_OAUTH_GOOGLE_REDIRECT_URL` em `.env.local` e, para produção, nas variáveis de ambiente da Vercel. O Client Secret fica somente no servidor.
 4. Em um ambiente novo, defina `ADMIN_GOOGLE_EMAIL` com o e-mail Gmail ou Google Workspace do administrador. Em um ambiente com perfil já conectado, o primeiro acesso aproveita o vínculo existente usando o `ADMIN_PASSWORD_HASH` configurado. Após essa entrada, o vínculo fica salvo pelo identificador da Conta do Google.
-5. Execute `npm run db:migrate` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
+5. Execute `npm run banco:migrar` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
 
 A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
 
@@ -35,18 +35,18 @@ npm test
 npm run typecheck
 npm run build
 # Com o servidor local rodando e TEST_ADMIN_COOKIE definido:
-node scripts/smoke.mjs
+node scripts/teste-fumaca.mjs
 # Executa um backtest com dados reais públicos e verifica exportações:
-node scripts/verify-backtest.mjs
+node scripts/verificar-backtest.mjs
 ```
 
 Os testes unitários verificam as regras do laboratório, a autenticação e a união do histórico com os candles ao vivo. Para rodar os scripts locais, forneça em `TEST_ADMIN_COOKIE` o cabeçalho `Cookie` de uma sessão administrativa aberta com Google. O smoke test também verifica o acesso completo do orientador quando `TEST_ADVISOR_COOKIE` recebe o cabeçalho de uma sessão de orientação, e o acesso de leitura do avaliador quando `TEST_VIEWER_COOKIE` recebe o de uma sessão de avaliação.
 
 ## Deploy pela integração GitHub → Vercel
 
-O repositório `matheus-sperling/tcc-projeto` está vinculado ao projeto Vercel `tcc-projeto`, no workspace `matheus-sperlings-projects`. A branch de produção é `main`. Pushes nessa branch geram builds pela integração Git. O framework é Nuxt, Node.js 24 e região `gru1`.
+O repositório `matheus-sperling/prisma-lab` está vinculado ao projeto Vercel `tcc-projeto`, no workspace `matheus-sperlings-projects`. A branch de produção é `main`. Pushes nessa branch geram builds pela integração Git. O framework é Nuxt, Node.js 24 e região `gru1`.
 
-O banco `tcc-projeto-db` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `scripts/migrate.ts` com a `DATABASE_URL` do ambiente. A migration é transacional e adiciona os quatro modelos iniciais somente quando ainda não há estratégias.
+O banco `prisma-lab` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `npm run banco:migrar` (`scripts/migrar.ts`) com a `DATABASE_URL` do ambiente. A migração é transacional: cria a estrutura, converte as tabelas da versão anterior quando existirem e adiciona os quatro modelos iniciais somente quando ainda não há estratégias.
 
 Variáveis necessárias:
 
@@ -74,11 +74,11 @@ Crie uma tarefa no cron-job.org:
 - Cron: `1,16,31,46 * * * *`, fuso UTC.
 - Cabeçalho: `Authorization: Bearer <CRON_SECRET>`.
 
-O administrador ou o orientador pode copiar os valores em **Configurações → Agendamento gratuito**. A rota responde HTTP 202 e registra o trabalho no ciclo da função com `waitUntil`. Leases e journals no Neon permitem retomar lotes interrompidos. Configure o agendador somente para produção. O cron nativo da Vercel Hobby é limitado à execução diária.
+O administrador ou o orientador pode copiar os valores em **Configurações → Agendamento gratuito**. A rota responde HTTP 202 e registra o trabalho no ciclo da função com `waitUntil`. Concessões e registros no Neon permitem retomar lotes interrompidos. Configure o agendador somente para produção. O cron nativo da Vercel Hobby é limitado à execução diária.
 
 ## Controles e metodologia
 
-- Carteira fixa conforme a aba **Seleção final**, com origem em `shared/data/portfolio.ts`.
+- Carteira fixa conforme a aba **Seleção final**, com origem em `shared/dados/carteira.ts`.
 - Os ícones locais da carteira vêm do [catálogo de ativos da Binance](https://www.binance.com/en/markets/overview) e a marca de entrada segue as [diretrizes do Google](https://developers.google.com/identity/branding-guidelines).
 - Backtests começam após a seleção (03/10/2026), duram até 180 dias e registram hash dos dados.
 - Cada estratégia tem versões imutáveis; cada experimento fixa uma versão.
@@ -92,6 +92,6 @@ O administrador ou o orientador pode copiar os valores em **Configurações → 
 
 ## Cotas gratuitas
 
-Vercel Hobby, Neon Free e cron-job.org foram escolhidos para evitar assinaturas. O Neon Free pode suspender o compute ao atingir a cota mensal. Cache de mercado expira em sete dias; sinais HOLD e logs operacionais em 30 dias. Operações e resultados dos testes são preservados. Novos backtests são bloqueados a partir de 800 MB para manter margem de armazenamento. O aplicativo não promove upgrades automaticamente.
+Vercel Hobby, Neon Free e cron-job.org foram escolhidos para evitar assinaturas. O Neon Free pode suspender o compute ao atingir a cota mensal. Cache de mercado expira em sete dias; sinais MANTER e registros operacionais em 30 dias. Operações e resultados dos testes são preservados. Novos backtests são bloqueados a partir de 800 MB para manter margem de armazenamento. O aplicativo não promove upgrades automaticamente.
 
 Exporte os dados e os resultados usados no TCC. Após expirar o cache, a exportação consulta novamente os candles e verifica o hash original.

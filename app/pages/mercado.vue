@@ -1,31 +1,31 @@
 <script setup lang="ts">
-const market = useMarket()
-const { state } = useLab()
-const symbolLabel = computed(() => market.symbol.value.replace('USDT', ' / USDT'))
-const symbolOrders = computed(() => state.value?.orders.filter(order => order.symbol === market.symbol.value).length)
+const mercado = useMercado()
+const { estado } = useLab()
+const rotuloSimbolo = computed(() => mercado.simbolo.value.replace('USDT', ' / USDT'))
+const ordensDoSimbolo = computed(() => estado.value?.ordens.filter(ordem => ordem.simbolo === mercado.simbolo.value).length)
 </script>
 <template>
-  <div class="live-market-page">
-    <PageHeading title="Mercado ao vivo" description="Acompanhe preços da Binance Spot, indicadores e execuções da conta Demo." />
-    <div class="page-stack">
-      <div class="chart-layout">
-        <MarketPanel />
-        <OrderPanel />
+  <div class="pagina-mercado-ao-vivo">
+    <TituloPagina titulo="Mercado ao vivo" descricao="Acompanhe preços da Binance Spot, indicadores e execuções da conta Demo." />
+    <div class="pagina-pilha">
+      <div class="grafico-disposicao">
+        <PainelMercado />
+        <PainelOrdem />
       </div>
-      <section class="panel">
-        <div class="panel-header">
+      <section class="painel">
+        <div class="painel-cabecalho">
           <div>
-            <h2>Ordens de {{ symbolLabel }}</h2>
+            <h2>Ordens de {{ rotuloSimbolo }}</h2>
             <p>As marcações de compra e venda usam os preços confirmados na Binance Demo.</p>
           </div>
-          <span v-if="symbolOrders !== undefined" class="meta-text">{{ symbolOrders }} {{ symbolOrders === 1 ? 'ordem' : 'ordens' }}</span>
+          <span v-if="ordensDoSimbolo !== undefined" class="texto-meta">{{ ordensDoSimbolo }} {{ ordensDoSimbolo === 1 ? 'ordem' : 'ordens' }}</span>
         </div>
-        <OrdersTable :symbol="market.symbol.value" :limit="20" />
+        <TabelaOrdens :simbolo="mercado.simbolo.value" :limite="20" />
       </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.live-market-page { --chart-height: 27rem; --mobile-chart-height: 23rem; }
+.pagina-mercado-ao-vivo { --altura-grafico: 27rem; --altura-grafico-celular: 23rem; }
 </style>

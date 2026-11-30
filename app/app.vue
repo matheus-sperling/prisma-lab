@@ -2,11 +2,11 @@
 import { pt_br } from '@nuxt/ui/locale'
 
 // Avisos empilhados atrás do mais novo (abrem ao passar o mouse) e com 4 s de duração.
-const toaster = { expand: false, duration: 4000 }
+const notificador = { expand: false, duration: 4000 }
 </script>
 
 <template>
-  <UApp :locale="pt_br" :toaster="toaster">
+  <UApp :locale="pt_br" :toaster="notificador">
     <NuxtLayout><NuxtPage /></NuxtLayout>
   </UApp>
 </template>

@@ -1,89 +1,89 @@
 <script setup lang="ts">
-import { MENU_HOLD_MS } from '~/utils/press'
+import { MS_ESPERA_MENU } from '~/utils/pressao'
 
-const { state, loading, error, refresh } = useLab()
-const market = useMarket()
-const { clear } = useUserSession()
-const route = useRoute()
-const sidebarOpen = ref(false)
-const groups = NAV_GROUPS
-useSurfaceLight()
-const pageTitle = computed(() => navSection(route.path).label || 'Prisma Lab')
-useHead({ title: () => `${pageTitle.value} · Prisma Lab` })
+const { estado, carregando, erro, atualizar } = useLab()
+const mercado = useMercado()
+const { clear: limpar } = useUserSession()
+const rota = useRoute()
+const menuAberto = ref(false)
+const grupos = GRUPOS_NAVEGACAO
+useLuzSuperficie()
+const tituloPagina = computed(() => secaoNavegacao(rota.path).rotulo || 'Prisma Lab')
+useHead({ title: () => `${tituloPagina.value} · Prisma Lab` })
 
-const statusLabel = computed(() => ({
-  live: 'Mercado conectado',
-  connecting: 'Conectando',
-  reconnecting: 'Reconectando',
-  offline: 'Mercado desconectado',
-})[market.status.value])
+const rotuloSituacao = computed(() => ({
+  aoVivo: 'Mercado conectado',
+  conectando: 'Conectando',
+  reconectando: 'Reconectando',
+  desconectado: 'Mercado desconectado',
+})[mercado.situacao.value])
 // No celular a pílula mostra só o essencial; o texto completo fica no title.
-const statusShort = computed(() => ({
-  live: 'Ao vivo',
-  connecting: 'Conectando',
-  reconnecting: 'Reconectando',
-  offline: 'Offline',
-})[market.status.value])
-const updatedFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-const updatedAt = computed(() => market.lastMessage.value ? updatedFormat.format(market.lastMessage.value) : '')
+const situacaoCurta = computed(() => ({
+  aoVivo: 'Ao vivo',
+  conectando: 'Conectando',
+  reconectando: 'Reconectando',
+  desconectado: 'Offline',
+})[mercado.situacao.value])
+const formatoAtualizacao = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const atualizadoEm = computed(() => mercado.ultimaMensagem.value ? formatoAtualizacao.format(mercado.ultimaMensagem.value) : '')
 
-let timer: ReturnType<typeof setInterval> | undefined
-let docked: MediaQueryList | undefined
-function syncMenu() { if (docked?.matches) sidebarOpen.value = false }
+let temporizador: ReturnType<typeof setInterval> | undefined
+let fixado: MediaQueryList | undefined
+function sincronizarMenu() { if (fixado?.matches) menuAberto.value = false }
 onMounted(() => {
-  void refresh()
-  market.start()
-  docked = window.matchMedia('(width > 64rem)')
-  docked.addEventListener('change', syncMenu)
-  timer = setInterval(() => {
-    const processing = state.value?.experiments.some(row => ['active', 'closing'].includes(row.experiment.status))
-      || state.value?.backtests.some(job => ['queued', 'running'].includes(job.status))
-    if (document.visibilityState === 'visible' && processing) void refresh()
+  void atualizar()
+  mercado.iniciar()
+  fixado = window.matchMedia('(width > 64rem)')
+  fixado.addEventListener('change', sincronizarMenu)
+  temporizador = setInterval(() => {
+    const processando = estado.value?.experimentos.some(linha => ['ativo', 'encerrando'].includes(linha.experimento.status))
+      || estado.value?.backtests.some(teste => ['na_fila', 'executando'].includes(teste.status))
+    if (document.visibilityState === 'visible' && processando) void atualizar()
   }, 15000)
 })
 onBeforeUnmount(() => {
-  clearInterval(timer)
-  clearTimeout(closeTimer)
-  docked?.removeEventListener('change', syncMenu)
-  market.stop()
+  clearInterval(temporizador)
+  clearTimeout(temporizadorFechar)
+  fixado?.removeEventListener('change', sincronizarMenu)
+  mercado.parar()
 })
 // Toque num item do menu do celular: o menu espera a luz e o traço prisma do item aparecerem e só
-// então desliza para fora. A coreografia lê `menu-closes-at` para a página nova entrar logo depois.
-const menuClosesAt = useState('menu-closes-at', () => 0)
-let closeTimer: ReturnType<typeof setTimeout> | undefined
-const SLIDE_OUT_MS = 240
-function closeMenuAfterTap() {
-  if (!sidebarOpen.value || closeTimer) return
-  const hold = MENU_HOLD_MS
-  menuClosesAt.value = performance.now() + hold + SLIDE_OUT_MS
-  closeTimer = setTimeout(() => {
-    closeTimer = undefined
-    sidebarOpen.value = false
-  }, hold)
+// então desliza para fora. A coreografia lê `menu-fecha-em` para a página nova entrar logo depois.
+const menuFechaEm = useState('menu-fecha-em', () => 0)
+let temporizadorFechar: ReturnType<typeof setTimeout> | undefined
+const MS_SAIDA_MENU = 240
+function fecharMenuAposToque() {
+  if (!menuAberto.value || temporizadorFechar) return
+  const espera = MS_ESPERA_MENU
+  menuFechaEm.value = performance.now() + espera + MS_SAIDA_MENU
+  temporizadorFechar = setTimeout(() => {
+    temporizadorFechar = undefined
+    menuAberto.value = false
+  }, espera)
 }
 // Outras navegações (voltar do navegador) fecham na hora; a do toque já tem hora marcada.
-watch(() => route.path, () => { if (!closeTimer) sidebarOpen.value = false })
-async function logout() {
-  await clear()
-  sidebarOpen.value = false
-  state.value = null
-  await navigateTo('/login')
+watch(() => rota.path, () => { if (!temporizadorFechar) menuAberto.value = false })
+async function sair() {
+  await limpar()
+  menuAberto.value = false
+  estado.value = null
+  await navigateTo('/entrar')
 }
 </script>
 
 <template>
-  <div class="app-shell">
-    <CandleFabricBackground mood="app" />
-    <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
-    <aside class="sidebar">
-      <LabNavigation :groups="groups" @logout="logout" />
+  <div class="app-moldura">
+    <FundoTecidoCandles modo="app" />
+    <a class="pular-conteudo" href="#conteudo">Ir para o conteúdo</a>
+    <aside class="barra-lateral">
+      <NavegacaoLab :grupos="grupos" @sair="sair" />
     </aside>
-    <div class="main-shell">
-      <header class="topbar">
-        <div class="topbar-group mobile-controls">
+    <div class="moldura-principal">
+      <header class="barra-topo">
+        <div class="barra-topo-grupo controles-celular">
           <!-- Gaveta do vaul: arrastar para a esquerda fecha, acompanhando o dedo. -->
           <UDrawer
-            v-model:open="sidebarOpen"
+            v-model:open="menuAberto"
             direction="left"
             title="Menu do laboratório"
             close
@@ -100,46 +100,46 @@ async function logout() {
               overlay: 'bg-black/70',
             }"
           >
-            <button type="button" class="icon-button" aria-label="Abrir navegação">
+            <button type="button" class="botao-icone" aria-label="Abrir navegação">
               <UIcon name="i-lucide-menu" aria-hidden="true" />
             </button>
             <template #body>
-              <LabNavigation :groups="groups" @navigate="closeMenuAfterTap" @logout="logout" />
+              <NavegacaoLab :grupos="grupos" @navegar="fecharMenuAposToque" @sair="sair" />
             </template>
           </UDrawer>
-          <LabBrand to="/" />
+          <MarcaLab destino="/" />
         </div>
-        <div class="environment-label">
+        <div class="rotulo-ambiente">
           <UIcon name="i-lucide-flask-conical" aria-hidden="true" />
           <strong>Binance Spot Demo</strong>
           <span>Saldo virtual</span>
         </div>
-        <div class="topbar-group">
-          <span v-if="updatedAt && market.status.value === 'live'" class="market-updated" title="Última cotação recebida (horário de Cuiabá)">{{ updatedAt }}</span>
+        <div class="barra-topo-grupo">
+          <span v-if="atualizadoEm && mercado.situacao.value === 'aoVivo'" class="mercado-atualizado" title="Última cotação recebida (horário de Cuiabá)">{{ atualizadoEm }}</span>
           <span
-            class="market-status"
-            :class="{ connected: market.status.value === 'live', offline: market.status.value === 'offline' }"
+            class="mercado-situacao"
+            :class="{ conectado: mercado.situacao.value === 'aoVivo', desconectado: mercado.situacao.value === 'desconectado' }"
             role="status"
-            :title="statusLabel"
-          ><span class="status-dot" aria-hidden="true" /><span class="status-long">{{ statusLabel }}</span><span class="status-short">{{ statusShort }}</span></span>
+            :title="rotuloSituacao"
+          ><span class="ponto-status" aria-hidden="true" /><span class="status-longo">{{ rotuloSituacao }}</span><span class="status-curto">{{ situacaoCurta }}</span></span>
           <button
             type="button"
-            class="icon-button"
+            class="botao-icone"
             aria-label="Atualizar dados do laboratório"
-            :disabled="loading"
-            @click="refresh"
-          ><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': loading }" aria-hidden="true" /></button>
+            :disabled="carregando"
+            @click="atualizar"
+          ><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': carregando }" aria-hidden="true" /></button>
         </div>
       </header>
-      <main id="conteudo" class="page-content" tabindex="-1">
-        <div v-if="error" class="notice error-notice mb-5" role="alert">
+      <main id="conteudo" class="pagina-conteudo" tabindex="-1">
+        <div v-if="erro" class="aviso aviso-erro mb-5" role="alert">
           <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
-          <span class="notice-message">{{ error }}</span>
-          <button type="button" class="text-link" :disabled="loading" @click="refresh">Tentar novamente</button>
+          <span class="aviso-mensagem">{{ erro }}</span>
+          <button type="button" class="link-texto" :disabled="carregando" @click="atualizar">Tentar novamente</button>
         </div>
         <slot />
       </main>
-      <footer class="app-footer">
+      <footer class="app-rodape">
         <span>Prisma Lab · Pesquisa com dados Binance</span>
         <span>Horário de Cuiabá · USDT</span>
       </footer>
@@ -148,9 +148,9 @@ async function logout() {
 </template>
 
 <style scoped>
-.status-short { display: none; }
+.status-curto { display: none; }
 @media (max-width: 35rem) {
-  .status-long { display: none; }
-  .status-short { display: inline; }
+  .status-longo { display: none; }
+  .status-curto { display: inline; }
 }
 </style>

@@ -6,7 +6,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-11-05',
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
   css: ['@fontsource-variable/geist', '@fontsource-variable/geist-mono', '~/assets/css/main.css'],
-  icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue', 'app/utils/navigation.ts'] } } },
+  icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue', 'app/utils/navegacao.ts'] } } },
   devtools: { enabled: false },
   app: {
     head: {
@@ -21,7 +21,7 @@ export default defineNuxtConfig({
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       // Esconde a tela até a coreografia de entrada assumir (sem piscar o HTML do servidor).
       // Sem JS nada fica escondido; o CSS revela tudo se o JS falhar.
-      script: [{ innerHTML: "document.documentElement.dataset.choreo='pending'", tagPosition: 'head' }],
+      script: [{ innerHTML: "document.documentElement.dataset.coreografia='pendente'", tagPosition: 'head' }],
     },
   },
   colorMode: { preference: 'dark', fallback: 'dark' },
@@ -31,6 +31,8 @@ export default defineNuxtConfig({
     externals: { inline: ['decimal.js'] },
   },
   routeRules: {
+    // Endereço antigo da tela de entrada, mantido para links salvos.
+    '/login': { redirect: '/entrar' },
     '/api/**': { headers: { 'Cache-Control': 'private, no-store' } },
     '/convite': { headers: { 'Referrer-Policy': 'no-referrer' } },
     '/api/auth/google': { headers: { 'Referrer-Policy': 'no-referrer' } },
