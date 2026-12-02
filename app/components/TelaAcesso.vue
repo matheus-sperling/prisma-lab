@@ -167,51 +167,28 @@ onBeforeUnmount(() => desfazer?.())
   letter-spacing: .02em;
 }
 
-/* Celular: o cartão vira uma folha presa embaixo da tela, na altura do polegar, e o tecido de candles
-   fica livre em cima, com a marca grande. A folha continua no rodapé, que leva a margem da barra de
-   gestos. A tela fica presa ao viewport (fixed): o documento não tem o que rolar, a barra do navegador
-   não some e nada quica. Só rola por dentro se o conteúdo não couber (aparelho muito baixo). */
+/* Celular: a mesma composição do desktop, com o cartão no centro da tela e a marca dentro dele. Só
+   encolhem as margens e o padding, e sai a inclinação, que no toque não tem o que seguir. Se o
+   conteúdo não couber (aparelho baixo, aviso de erro aberto), a página rola normalmente. */
 @media (max-width: 30rem) {
   .acesso-tela {
-    position: fixed;
-    inset: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden auto;
-    overscroll-behavior: none;
-    padding: calc(env(safe-area-inset-top) + clamp(6rem, 18svh, 8.5rem)) 0 0;
+    padding:
+      calc(env(safe-area-inset-top) + 1.5rem)
+      max(1rem, env(safe-area-inset-right))
+      calc(env(safe-area-inset-bottom) + 1rem)
+      max(1rem, env(safe-area-inset-left));
   }
-  /* margin-top: auto em vez de justify-content: flex-end, que deixaria o topo inalcançável se transbordar. */
-  .acesso-cartao { margin-top: auto; }
-  .acesso-veu { background: linear-gradient(to top, rgb(0 0 0 / .7), rgb(0 0 0 / .25) 55%, transparent 80%); }
+  .acesso-veu { background: radial-gradient(ellipse 30rem 26rem at 50% 48%, rgb(0 0 0 / .6), transparent 70%); }
   .acesso-cartao {
-    max-width: none;
-    gap: 1.6rem;
-    padding: 2rem max(1.5rem, env(safe-area-inset-right)) 1.25rem max(1.5rem, env(safe-area-inset-left));
-    border-width: 1px 0 0;
-    border-radius: 1.75rem 1.75rem 0 0;
-    box-shadow: 0 1px 0 rgb(255 255 255 / calc(.05 * var(--vidro))) inset, 0 -24px 60px -20px rgb(0 0 0 / calc(.8 * var(--vidro)));
-    /* A folha é presa às bordas: inclinar descolaria os cantos e empurraria a tela para rolar. */
+    gap: 1.5rem;
+    padding: 2rem 1.5rem;
     transform: none;
   }
-  /* A marca sai da folha e fica sobre o tecido, centralizada e maior. */
-  .acesso-cartao > .marca {
-    position: absolute;
-    bottom: calc(100% + 2.75rem);
-    left: 50%;
-    translate: -50% 0;
-    scale: 1.3;
-  }
   .acesso-cabecalho { gap: .65rem; }
-  .acesso-cartao h1 { font-size: 2rem; }
+  .acesso-cartao h1 { font-size: 1.875rem; }
   .acesso-descricao { max-width: none; font-size: 1rem; line-height: 1.5; }
   .acesso-acoes { gap: .85rem; }
   .acesso-acoes :deep(.google-entrar) { min-height: 3.25rem; font-size: 1rem; }
-  .acesso-rodape {
-    padding: .35rem 1.5rem calc(1.1rem + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, #0b0c0f 72%, transparent);
-    backdrop-filter: blur(18px) saturate(1.2);
-  }
+  .acesso-rodape { padding-top: 1.25rem; }
 }
 </style>
