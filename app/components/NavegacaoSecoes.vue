@@ -71,7 +71,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav class="secao-nav" aria-label="Nesta página">
+  <nav class="navegacao-secoes" aria-label="Nesta página">
     <p>Nesta página</p>
     <ul ref="lista">
       <li v-for="secao in secoes" :key="secao.id">
@@ -82,8 +82,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.secao-nav { position: sticky; top: 5rem; grid-column: 2; grid-row: 1; }
-.secao-nav p {
+.navegacao-secoes { position: sticky; top: 5rem; grid-column: 2; grid-row: 1; }
+.navegacao-secoes p {
   padding: 0 .75rem .6rem;
   color: var(--apagado);
   font-size: .6875rem;
@@ -91,8 +91,8 @@ onBeforeUnmount(() => {
   letter-spacing: .09em;
   text-transform: uppercase;
 }
-.secao-nav ul { display: grid; gap: .125rem; border-inline-start: 1px solid var(--linha); }
-.secao-nav a {
+.navegacao-secoes ul { display: grid; gap: .125rem; border-inline-start: 1px solid var(--linha); }
+.navegacao-secoes a {
   position: relative;
   display: flex;
   align-items: center;
@@ -102,9 +102,9 @@ onBeforeUnmount(() => {
   font-size: .8125rem;
   transition: color .16s;
 }
-.secao-nav a:hover { color: var(--texto); }
-.secao-nav a[aria-current] { color: var(--texto); }
-.secao-nav a[aria-current]::before {
+.navegacao-secoes a:hover { color: var(--texto); }
+.navegacao-secoes a[aria-current] { color: var(--texto); }
+.navegacao-secoes a[aria-current]::before {
   position: absolute;
   inset: .55rem auto .55rem -1px;
   width: 2px;
@@ -114,10 +114,10 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 10px rgb(var(--destaque-rgb) / .7);
 }
 @media (max-width: 48rem) {
-  .secao-nav { position: static; grid-column: 1; }
-  .secao-nav p { padding-inline: 0; }
+  .navegacao-secoes { position: static; grid-column: 1; }
+  .navegacao-secoes p { padding-inline: 0; }
   /* Uma linha só, rolando para o lado, em vez de três linhas de chips. Sai até a borda da tela. */
-  .secao-nav ul {
+  .navegacao-secoes ul {
     display: flex;
     flex-wrap: nowrap;
     gap: .4rem;
@@ -130,10 +130,10 @@ onBeforeUnmount(() => {
     scrollbar-width: none;
     overscroll-behavior-x: contain;
   }
-  .secao-nav ul::-webkit-scrollbar { display: none; }
-  .secao-nav li { flex: none; scroll-snap-align: start; }
-  .secao-nav a { min-height: 2.75rem; padding-inline: .85rem; border: 1px solid var(--linha); border-radius: 999px; background: color-mix(in srgb, var(--painel) 85%, transparent); white-space: nowrap; }
-  .secao-nav a[aria-current] { border-color: var(--destaque-linha); color: var(--destaque); }
-  .secao-nav a[aria-current]::before { display: none; }
+  .navegacao-secoes ul::-webkit-scrollbar { display: none; }
+  .navegacao-secoes li { flex: none; scroll-snap-align: start; }
+  .navegacao-secoes a { min-height: 2.75rem; padding-inline: .85rem; border: 1px solid var(--linha); border-radius: 999px; background: color-mix(in srgb, var(--painel) 85%, transparent); white-space: nowrap; }
+  .navegacao-secoes a[aria-current] { border-color: var(--destaque-linha); color: var(--destaque); }
+  .navegacao-secoes a[aria-current]::before { display: none; }
 }
 </style>

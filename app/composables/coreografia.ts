@@ -242,7 +242,7 @@ export function entrarMoldura(moldura: HTMLElement | null) {
   if (!moldura || !preparar()) return
   gsap.context(() => {
     const linha = gsap.timeline({ defaults: { ease: SUAVIZACAO_BLOCO, clearProps: LIMPAR } })
-    const navegacao = moldura.querySelectorAll('.barra-lateral .barra-lateral-interno > .marca, .barra-lateral .nav-grupo-titulo, .barra-lateral .nav-link, .barra-lateral .usuario-linha')
+    const navegacao = moldura.querySelectorAll('.barra-lateral .barra-lateral-interno > .marca, .barra-lateral .navegacao-grupo-titulo, .barra-lateral .navegacao-item, .barra-lateral .usuario-linha')
     if (navegacao.length) linha.from(navegacao, { autoAlpha: 0, x: -12, duration: .5, stagger: intervaloCascata(navegacao.length, .035, .4) }, 0)
     const topo = moldura.querySelectorAll('.barra-topo > *')
     if (topo.length) linha.from(topo, { autoAlpha: 0, y: -8, duration: .45, stagger: .06 }, .05)

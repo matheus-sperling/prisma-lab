@@ -251,9 +251,9 @@ label, .campo-rotulo { display: block; margin-bottom: .45rem; color: var(--suave
   padding-bottom: calc(.75rem + env(safe-area-inset-bottom));
   padding-inline-start: calc(.75rem + env(safe-area-inset-left));
 }
-.nav-lista { display: grid; gap: 1.5rem; }
-.nav-grupo { display: grid; gap: .125rem; }
-.nav-grupo-titulo {
+.navegacao-lista { display: grid; gap: 1.5rem; }
+.navegacao-grupo { display: grid; gap: .125rem; }
+.navegacao-grupo-titulo {
   padding: 0 .75rem .4rem;
   color: var(--apagado);
   font-size: .6875rem;
@@ -261,7 +261,7 @@ label, .campo-rotulo { display: block; margin-bottom: .45rem; color: var(--suave
   letter-spacing: .09em;
   text-transform: uppercase;
 }
-.nav-link {
+.navegacao-item {
   position: relative;
   min-height: 2.75rem;
   display: flex;
@@ -278,7 +278,7 @@ label, .campo-rotulo { display: block; margin-bottom: .45rem; color: var(--suave
 /* Destaque do item atual numa camada própria: gradiente não tem transição, então trocar o
    `background` fazia o verde sumir de um item e surgir no outro num quadro só (o "pisco" ao trocar
    de página). Com opacidade o destaque passa de um item para o outro em fusão. */
-.nav-link::before {
+.navegacao-item::before {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -290,13 +290,13 @@ label, .campo-rotulo { display: block; margin-bottom: .45rem; color: var(--suave
   opacity: 0;
   transition: opacity .2s;
 }
-.nav-link > :first-child { flex: none; font-size: 1.0625rem; color: var(--apagado); transition: color .2s, filter .2s; }
-.nav-link:hover { background-color: var(--realce); color: var(--texto); }
-.nav-link:hover > :first-child { color: var(--suave); }
+.navegacao-item > :first-child { flex: none; font-size: 1.0625rem; color: var(--apagado); transition: color .2s, filter .2s; }
+.navegacao-item:hover { background-color: var(--realce); color: var(--texto); }
+.navegacao-item:hover > :first-child { color: var(--suave); }
 /* O cinza do hover sai em fusão enquanto o verde entra. */
-.nav-link[aria-current=page] { background-color: transparent; color: var(--texto); font-weight: 560; }
-.nav-link[aria-current=page]::before { opacity: 1; }
-.nav-link[aria-current=page] > :first-child { color: var(--destaque); filter: drop-shadow(0 0 6px rgb(var(--destaque-rgb) / .55)); }
+.navegacao-item[aria-current=page] { background-color: transparent; color: var(--texto); font-weight: 560; }
+.navegacao-item[aria-current=page]::before { opacity: 1; }
+.navegacao-item[aria-current=page] > :first-child { color: var(--destaque); filter: drop-shadow(0 0 6px rgb(var(--destaque-rgb) / .55)); }
 .barra-lateral-base { display: grid; gap: .5rem; margin-top: auto; }
 .usuario-linha {
   display: flex;

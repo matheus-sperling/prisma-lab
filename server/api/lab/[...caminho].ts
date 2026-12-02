@@ -4,7 +4,7 @@ import Decimal from 'decimal.js'
 import { waitUntil } from '@vercel/functions'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createError, defineEventHandler, getMethod, getQuery, getRequestURL, readBody, sendStream, setHeader } from 'h3'
-import { z, ZodError } from 'zod'
+import { z, ZodError, inteiroEntre, numeroEntre, textoEntre } from '../../../shared/validacao'
 import { CARTEIRA, FONTE_CARTEIRA, SIMBOLOS_CARTEIRA, ehSimboloCarteira } from '../../../shared/dados/carteira'
 import { esquemaOpcoesBacktest, esquemaEstrategia } from '../../../shared/utils/estrategia'
 import { obterBanco } from '../../banco'
@@ -22,7 +22,7 @@ import { conjuntoCanonico } from '../../../shared/motor/hash-dados'
 import { comConcessao } from '../../servicos/concessao'
 
 function processarEmSegundoPlano() { waitUntil(executarTrabalhador().catch(erro => console.error('trabalhador:', erro instanceof Error ? erro.message : 'erro'))) }
-const esquemaId = z.uuid()
+const esquemaId = z.uuid('Identificador inválido.')
 export default defineEventHandler(async event => {
   try {
     const usuario = await exigirUsuarioLab(event), metodo = getMethod(event)
@@ -78,7 +78,7 @@ export default defineEventHandler(async event => {
       return resultado
     }
     if (rota === 'backtests' && metodo === 'POST' && !id) {
-      const corpo = z.object({ idVersaoEstrategia: z.uuid(), opcoes: esquemaOpcoesBacktest }).parse(await readBody(event))
+      const corpo = z.object({ idVersaoEstrategia: z.uuid('Escolha uma estratégia válida.'), opcoes: esquemaOpcoesBacktest }, 'Envie a estratégia e as opções do backtest.').parse(await readBody(event))
       const [versao] = await db.select().from(versoesEstrategia).where(eq(versoesEstrategia.id, corpo.idVersaoEstrategia))
       if (!versao) throw createError({ statusCode: 404, statusMessage: 'Versão da estratégia não encontrada.' })
       const [tamanho] = await db.execute(sql`SELECT pg_database_size(current_database()) AS bytes`).then(resultado => resultado.rows)
@@ -120,7 +120,7 @@ export default defineEventHandler(async event => {
       processarEmSegundoPlano(); return { ok: true }
     }
     if (rota === 'experimentos' && metodo === 'POST' && !id) {
-      const corpo = z.object({ nome: z.string().trim().min(3).max(90), idVersaoEstrategia: z.uuid(), orcamento: z.number().min(200).max(1e8) }).parse(await readBody(event))
+      const corpo = z.object({ nome: textoEntre(3, 90, 'o nome do experimento'), idVersaoEstrategia: z.uuid('Escolha uma estratégia válida.'), orcamento: numeroEntre(200, 1e8, 'O orçamento', 'USDT') }, 'Envie o nome, a estratégia e o orçamento do experimento.').parse(await readBody(event))
       if (!ambientePermiteEnvio()) throw createError({ statusCode: 409, statusMessage: 'Configure a conexão demo e habilite ALLOW_DEMO_TRADING antes de iniciar.' })
       const resultado = await comConcessao('execucao', async () => {
         const { conta } = await reconciliarCarteira(), simbolos = await simbolosCorretora()
@@ -146,7 +146,7 @@ export default defineEventHandler(async event => {
       processarEmSegundoPlano(); return resultado
     }
     if (rota === 'experimentos' && id && caminho[2] === 'acao' && metodo === 'POST') {
-      const { acao } = z.object({ acao: z.enum(['pausar', 'retomar', 'encerrar']) }).parse(await readBody(event))
+      const { acao } = z.object({ acao: z.enum(['pausar', 'retomar', 'encerrar'], 'Ação inválida: use pausar, retomar ou encerrar.') }, 'Informe a ação do experimento.').parse(await readBody(event))
       const idExperimento = esquemaId.parse(id)
       const [atual] = await db.select().from(experimentos).where(eq(experimentos.id, idExperimento))
       if (!atual || atual.status === 'encerrado') throw createError({ statusCode: 409, statusMessage: 'Este experimento já foi encerrado ou não existe.' })
@@ -156,7 +156,7 @@ export default defineEventHandler(async event => {
       processarEmSegundoPlano(); return { ok: true }
     }
     if (rota === 'ordens' && id === 'manual' && metodo === 'POST') {
-      const corpo = z.object({ idExperimento: z.uuid(), idRequisicao: z.uuid(), simbolo: z.string().refine(ehSimboloCarteira), lado: z.enum(['BUY', 'SELL']) }).parse(await readBody(event))
+      const corpo = z.object({ idExperimento: z.uuid('Escolha um experimento válido.'), idRequisicao: z.uuid('Identificador da requisição inválido.'), simbolo: z.string('Informe a moeda.').refine(ehSimboloCarteira, 'Moeda fora da carteira da pesquisa.'), lado: z.enum(['BUY', 'SELL'], 'Escolha compra ou venda.') }, 'Envie os dados da ordem manual.').parse(await readBody(event))
       const resultado = await comConcessao('execucao', async () => {
         await reconciliarPendentes()
         await reconciliarCarteira()
@@ -171,7 +171,7 @@ export default defineEventHandler(async event => {
     }
     if (rota === 'conexao' && metodo === 'POST') { await exigirGestor(event); const conta = await verificarConta(); return { ok: true, podeOperar: conta.canTrade, saldos: conta.balances.filter(saldo => new Decimal(saldo.free).plus(saldo.locked).gt(0)) } }
     if (rota === 'configuracoes' && metodo === 'POST') {
-      const { envioHabilitado } = z.object({ envioHabilitado: z.boolean() }).parse(await readBody(event))
+      const { envioHabilitado } = z.object({ envioHabilitado: z.boolean('Informe se o envio de ordens fica habilitado.') }, 'Informe se o envio de ordens fica habilitado.').parse(await readBody(event))
       if (envioHabilitado) { if (!ambientePermiteEnvio()) throw new Error('O ambiente não permite envios. Configure ALLOW_DEMO_TRADING=true.'); await reconciliarCarteira() }
       await db.update(configuracoes).set({ envioHabilitado }).where(eq(configuracoes.id, 'principal'))
       await registrarEvento('controle', envioHabilitado ? 'Envio de ordens demo habilitado.' : 'Envio de ordens demo suspenso pelo controle geral.')
@@ -187,10 +187,10 @@ export default defineEventHandler(async event => {
     }
     if (rota === 'convites' && metodo === 'POST' && !id) {
       const { email, papel, dias } = z.object({
-        email: z.string().trim().toLowerCase().pipe(z.email({ error: 'Informe o e-mail da Conta do Google.' }).max(320)),
-        papel: z.enum(convites.papel.enumValues).default('avaliador'),
-        dias: z.number().int().min(1).max(30).default(7),
-      }).parse(await readBody(event))
+        email: z.string('Informe o e-mail da Conta do Google.').trim().toLowerCase().pipe(z.email({ error: 'Informe o e-mail da Conta do Google.' }).max(320, 'O e-mail pode ter até 320 caracteres.')),
+        papel: z.enum(convites.papel.enumValues, 'Papel inválido: use orientador ou avaliador.').default('avaliador'),
+        dias: inteiroEntre(1, 30, 'A validade do convite, em dias,').default(7),
+      }, 'Envie o e-mail e o papel do convite.').parse(await readBody(event))
       const codigo = randomBytes(32).toString('base64url'), idConvite = randomUUID()
       await db.insert(convites).values({ id: idConvite, email, papel, hashCodigo: gerarHashToken(codigo), expiraEm: new Date(Date.now() + dias * 86400000) })
       return { id: idConvite, caminho: `/convite?codigo=${codigo}` }
@@ -198,7 +198,7 @@ export default defineEventHandler(async event => {
     if (rota === 'convites' && id && caminho[2] === 'revogar' && metodo === 'POST') { await db.update(convites).set({ revogadoEm: new Date() }).where(eq(convites.id, esquemaId.parse(id))); return { ok: true } }
     if (rota === 'armazenamento' && metodo === 'GET') { await exigirGestor(event); const resultado = await db.execute(sql`SELECT pg_database_size(current_database())::bigint AS bytes`); return { bytes: Number(resultado.rows[0]?.bytes ?? 0), limiteGratuitoBytes: 1073741824 } }
     if (rota === 'agendador' && metodo === 'GET') { await exigirGestor(event); return { url: `${getRequestURL(event).origin}/api/cron`, autorizacao: `Bearer ${process.env.CRON_SECRET ?? ''}`, agenda: '1,16,31,46 * * * *', fusoHorario: 'UTC', metodo: 'POST' } }
-    if (rota === 'instantaneos' && metodo === 'GET') { const idExperimento = z.uuid().parse(getQuery(event).idExperimento); return db.select().from(instantaneos).where(eq(instantaneos.idExperimento, idExperimento)).orderBy(asc(instantaneos.tempo)).limit(10000) }
+    if (rota === 'instantaneos' && metodo === 'GET') { const idExperimento = z.uuid('Escolha um experimento válido.').parse(getQuery(event).idExperimento); return db.select().from(instantaneos).where(eq(instantaneos.idExperimento, idExperimento)).orderBy(asc(instantaneos.tempo)).limit(10000) }
     throw createError({ statusCode: 404, statusMessage: 'Recurso não encontrado.' })
   } catch (erro) {
     if (erro instanceof ZodError) throw createError({ statusCode: 400, statusMessage: erro.issues[0]?.message ?? 'Dados inválidos.' })

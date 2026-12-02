@@ -14,14 +14,14 @@ const papelUsuario = computed(() => rotuloPapel(usuario.value?.papel))
 <template>
   <div class="barra-lateral-interno">
     <MarcaLab destino="/" @click="$emit('navegar')" />
-    <nav class="nav-lista" aria-label="Navegação principal">
-      <div v-for="grupo in grupos" :key="grupo.titulo" class="nav-grupo">
-        <p class="nav-grupo-titulo">{{ grupo.titulo }}</p>
+    <nav class="navegacao-lista" aria-label="Navegação principal">
+      <div v-for="grupo in grupos" :key="grupo.titulo" class="navegacao-grupo">
+        <p class="navegacao-grupo-titulo">{{ grupo.titulo }}</p>
         <NuxtLink
           v-for="link in grupo.links"
           :key="link.destino"
           :to="link.destino"
-          class="nav-link"
+          class="navegacao-item"
           data-pressao="prisma"
           @click="$emit('navegar')"
         >
@@ -34,7 +34,7 @@ const papelUsuario = computed(() => rotuloPapel(usuario.value?.papel))
       <NuxtLink
         v-if="podeGerenciarLab(usuario?.papel)"
         to="/configuracoes"
-        class="nav-link"
+        class="navegacao-item"
         data-pressao="prisma"
         @click="$emit('navegar')"
       ><UIcon name="i-lucide-settings-2" aria-hidden="true" />Configurações</NuxtLink>

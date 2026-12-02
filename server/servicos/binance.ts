@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import type { Candle, Intervalo, CotacaoMercado } from '../../shared/types/lab'
 import { SIMBOLOS_CARTEIRA } from '../../shared/dados/carteira'
+import { traduzirErroBinance } from './erros-binance'
 
 export const BASE_MERCADO = 'https://data-api.binance.vision/api/v3'
 export const BASE_DEMO = 'https://demo-api.binance.com/api/v3'
@@ -35,10 +36,21 @@ async function requisitar<T>(base: string, caminho: string, parametros: Parametr
   let resposta: Response
   try { resposta = await fetch(`${base}${caminho}?${consulta}`, { method: metodo, headers: cabecalhos, signal: AbortSignal.timeout(12000) }) }
   catch { throw new ErroBinance(-1007, 'A Binance não respondeu a tempo. O estado da ordem precisa ser consultado.', 504, metodo === 'POST') }
-  const dados = await resposta.json() as { code?: number; msg?: string }
+  let dados: { code?: number; msg?: string } | undefined
+  try { dados = await resposta.json() as { code?: number; msg?: string } } catch { dados = undefined }
+  if (!dados) {
+    // Corpo que não é JSON (página de erro de um proxy, por exemplo): num POST a ordem pode ter sido aceita.
+    console.warn(`binance: ${metodo} ${caminho} respondeu HTTP ${resposta.status} sem JSON.`)
+    const codigo = resposta.ok ? -1006 : resposta.status
+    throw new ErroBinance(codigo, traduzirErroBinance(codigo, undefined, resposta.status), resposta.status, metodo === 'POST')
+  }
   if (!resposta.ok || (dados.code !== undefined && dados.code < 0)) {
-    const incerta = metodo === 'POST' && (resposta.status >= 500 || dados.code === -1007 || dados.code === -1006)
-    throw new ErroBinance(dados.code ?? resposta.status, dados.msg ?? `A Binance respondeu HTTP ${resposta.status}.`, resposta.status, incerta)
+    const codigo = dados.code ?? resposta.status
+    const incerta = metodo === 'POST' && (resposta.status >= 500 || codigo === -1007 || codigo === -1006)
+    // O texto original da Binance fica só no log do servidor; o banco e a tela recebem a tradução.
+    console.warn(`binance: ${metodo} ${caminho} respondeu HTTP ${resposta.status}, código ${codigo}: ${dados.msg ?? '(sem mensagem)'}`)
+    if (codigo === -1021) cacheRelogio = { em: 0, diferenca: 0 }
+    throw new ErroBinance(codigo, traduzirErroBinance(codigo, dados.msg, resposta.status), resposta.status, incerta)
   }
   return dados as T
 }

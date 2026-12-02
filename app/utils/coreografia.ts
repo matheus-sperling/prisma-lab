@@ -10,7 +10,7 @@ export const CONTEINERES_BLOCO = ['.pagina-pilha', '.detalhe-disposicao', '.conf
 export const ALVOS_INTERNOS = [
   '.metrica-cartao',
   '.atividade-item',
-  '.secao-nav a',
+  '.navegacao-secoes a',
   '.carteira-filtros > *',
   '.grafico-linha-controles > *',
 ]

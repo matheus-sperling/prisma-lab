@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from '../../shared/validacao'
 
 const esquemaPerfilGoogle = z.object({
   sub: z.string().min(1).max(255),

@@ -44,8 +44,8 @@ const larguras = ['62%', '48%', '70%', '54%']
           <i class="esqueleto" :style="{ width: larguras[n % 4] }" />
           <i class="esqueleto" style="width: 36%" />
         </span>
-        <i class="esqueleto value" />
-        <i class="esqueleto value largo" />
+        <i class="esqueleto valor" />
+        <i class="esqueleto valor largo" />
       </div>
     </template>
   </div>
@@ -63,11 +63,11 @@ const larguras = ['62%', '48%', '70%', '54%']
 .esqueleto-linha + .esqueleto-linha { border-top: 1px solid var(--linha-suave); }
 .esqueleto-linha .esqueleto-linhas { gap: .4rem; max-width: 16rem; }
 .esqueleto.avatar { flex: none; width: 2rem; height: 2rem; margin-inline-end: -.8rem; border-radius: 50%; }
-.esqueleto.value { flex: none; width: 4.5rem; margin-inline-start: auto; }
-.esqueleto.value.largo { width: 6rem; margin-inline-start: 0; }
-@container (max-width: 30rem) { .esqueleto.value.largo { display: none; } }
+.esqueleto.valor { flex: none; width: 4.5rem; margin-inline-start: auto; }
+.esqueleto.valor.largo { width: 6rem; margin-inline-start: 0; }
+@container (max-width: 30rem) { .esqueleto.valor.largo { display: none; } }
 
-/* Cartões: a grade vem da página (experiment-grid, strategy-grid). */
+/* Cartões: a grade vem da página (experimento-grade, estrategia-grade). */
 .em-cartoes { display: grid; gap: 1rem; }
 .esqueleto-cartao { display: grid; gap: 1rem; min-height: 12.5rem; align-content: start; padding: var(--painel-espaco); }
 .esqueleto-cabecalho { display: flex; align-items: start; gap: 1rem; }
