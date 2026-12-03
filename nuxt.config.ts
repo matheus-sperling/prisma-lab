@@ -31,8 +31,6 @@ export default defineNuxtConfig({
     externals: { inline: ['decimal.js'] },
   },
   routeRules: {
-    // Endereço antigo da tela de entrada, mantido para links salvos.
-    '/login': { redirect: '/entrar' },
     '/api/**': { headers: { 'Cache-Control': 'private, no-store' } },
     '/convite': { headers: { 'Referrer-Policy': 'no-referrer' } },
     '/api/auth/google': { headers: { 'Referrer-Policy': 'no-referrer' } },
