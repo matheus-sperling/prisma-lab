@@ -11,14 +11,16 @@
 
 ## Idioma do código
 
-- Todo o código é escrito em português do Brasil: variáveis, funções, tipos, componentes, nomes de arquivos, classes CSS, tabelas e colunas do banco, chaves de JSON gravado e comentários.
-- Identificadores sem acento (`estrategia`, `posicao`, `preco`); comentários e textos de tela com acentuação normal.
-- Mantenha o estilo de nome: camelCase em variáveis e funções, PascalCase em tipos e componentes, UPPER_SNAKE em constantes, snake_case no SQL.
-- Ficam em inglês só os nomes que não podem mudar sem quebrar algo:
-  - APIs de Vue, Nuxt e bibliotecas, e as convenções de arquivo do Nuxt (`app.vue`, `error.vue`, `layouts/default.vue`, sufixos `.get.ts`, `.client.vue`, `.global.ts`, prefixo `use…` dos composables);
-  - campos e valores dos protocolos da Binance e do Google (`BUY`/`SELL`, `NEW`/`FILLED`, intervalos `1h`/`4h`/`1d`);
-  - nomes de variáveis de ambiente, palavras reservadas e funções nativas do GLSL, propriedades CSS;
-  - objetos de opção no formato de itens do Nuxt UI (`{ label, value, icon }`), que seguem direto para os componentes da biblioteca;
-  - URLs cadastradas fora do repositório: `/api/auth/google` e `/api/cron`;
-  - jargão de mercado que a interface já usa em inglês (backtest, candle, drawdown, slippage) e siglas de indicadores (RSI, EMA, SMA, MACD, ATR).
-- Glossário: strategy → estrategia, experiment → experimento, order → ordem, fill → execucao, position → posicao, signal → sinal, settings → configuracoes, invite → convite, lease → concessao, snapshot → instantaneo, audit log → registro_auditoria, market → mercado, symbol → simbolo, quantity → quantidade, price → preco, fee → taxa, cash → caixa, budget → orcamento, equity → patrimonio, pnl → resultado, side → lado, reason → motivo, role → papel (administrador, orientador, avaliador), worker → trabalhador, scheduler → agendador, chart → grafico, panel → painel.
+- Nomes em inglês, seguindo o [naming-cheatsheet](https://github.com/allangrds/naming-cheatsheet-pt-BR): variáveis, funções, tipos, componentes, nomes de arquivos, classes CSS, atributos `data-*`, chaves de `useState`, uniforms do GLSL, rotas de `/api`, scripts npm, tabelas e colunas do banco e chaves de JSON gravado.
+- Ficam em português do Brasil: comentários, textos de tela, mensagens de erro, cabeçalhos do CSV exportado, README, este arquivo e as mensagens de commit.
+- As URLs das páginas também ficam em português (`/carteira`, `/estrategias`, `/entrar`, `/convite`, `/configuracoes`…), e por isso os arquivos de `app/pages/` mantêm esses nomes. O mesmo vale para as âncoras (`#conexao`, `#sinais`) e os parâmetros de página (`?novo=1`, `?google=erro`, `?codigo=`), porque links já enviados dependem deles. O código dentro das páginas segue em inglês.
+- Estilo: camelCase em variáveis e funções, PascalCase em tipos e componentes, UPPER_SNAKE em constantes, snake_case no SQL, kebab-case em arquivos de utils e classes CSS.
+- Regras do cheatsheet aplicadas aqui:
+  - curto, intuitivo e descritivo: nada de `a`, `t`, `e`, `x` fora de lambdas de uma linha;
+  - sem contrações: `database` (não `db`), `quantity` (não `qty`), `Percent` (não `Pct`), `bollinger` (não `bb`). Exceções: siglas do domínio (RSI, EMA, SMA, MACD, ATR, PnL), siglas técnicas (ID, URL, API, JSON, CSV, OAuth, UI), o sufixo de unidade `Ms` e os sufixos `_pkey`/`_idx` do Postgres;
+  - sem contexto duplicado: dentro de `useMarket`, `symbol`, não `marketSymbol`;
+  - o nome mostra o resultado: booleanos com `is`/`has`/`should`, na forma positiva (`isTradingEnabled`, `hasDemoCredentials`);
+  - funções como prefixo? + ação + contexto: `get` (lê ou busca), `set`, `reset`, `add`/`remove` (coleção), `create`/`delete` (registro), `compose` (monta dado novo), `handle` (callbacks);
+  - `min`/`max` e `prev`/`next` como prefixos; plural só para coleções e `xCount` para contagens;
+  - tempo: `*Time`/`*_time` para epoch em milissegundos e `*At`/`*_at` para `timestamptz` e datas ISO.
+- Glossário do domínio (pt → en): estratégia → strategy, experimento → experiment, ordem → order, execução → fill, posição → position, sinal → signal, configurações → settings, convite → invite, concessão (trava) → lease, instantâneo → snapshot, registro de auditoria → audit log, carteira → portfolio, mercado → market, cotação → ticker, moeda → coin, ativo → asset, caixa → cash, orçamento → budget, patrimônio → equity, resultado → pnl, taxa → fee (valor) ou feeRate (proporção), motivo → reason, origem → source, agendador → scheduler, trabalhador → worker, gráfico → chart. Papéis: administrador → admin, orientador → advisor, avaliador → reviewer.

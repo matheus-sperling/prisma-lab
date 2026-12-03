@@ -8,13 +8,13 @@ Requer Node.js 24 e um banco PostgreSQL Neon. As credenciais são fornecidas por
 
 ```powershell
 npm ci
-npm run preparar:local
+npm run setup:local
 # Configure DATABASE_URL e o acesso Google em .env.local
-npm run banco:migrar
+npm run db:migrate
 npm run dev
 ```
 
-`preparar:local` gera os segredos de sessão e agendamento em `.env.local`. As credenciais e a vinculação `.vercel/` ficam fora do Git.
+`setup:local` gera os segredos de sessão e agendamento em `.env.local`. As credenciais e a vinculação `.vercel/` ficam fora do Git.
 
 ## Acesso com Google
 
@@ -22,7 +22,7 @@ npm run dev
 2. Cadastre o URI de redirecionamento `http://127.0.0.1:3000/api/auth/google` para desenvolvimento e `https://SEU-DOMINIO/api/auth/google` para produção. O protocolo, domínio, porta e caminho devem coincidir exatamente.
 3. Configure `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` e `NUXT_OAUTH_GOOGLE_REDIRECT_URL` em `.env.local` e, para produção, nas variáveis de ambiente da Vercel. O Client Secret fica somente no servidor.
 4. Em um ambiente novo, defina `ADMIN_GOOGLE_EMAIL` com o e-mail Gmail ou Google Workspace do administrador. Em um ambiente com perfil já conectado, o primeiro acesso aproveita o vínculo existente usando o `ADMIN_PASSWORD_HASH` configurado. Após essa entrada, o vínculo fica salvo pelo identificador da Conta do Google.
-5. Execute `npm run banco:migrar` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
+5. Execute `npm run db:migrate` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
 
 A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
 
@@ -35,9 +35,9 @@ npm test
 npm run typecheck
 npm run build
 # Com o servidor local rodando e TEST_ADMIN_COOKIE definido:
-node scripts/teste-fumaca.mjs
+node scripts/smoke-test.mjs
 # Executa um backtest com dados reais públicos e verifica exportações:
-node scripts/verificar-backtest.mjs
+node scripts/verify-backtest.mjs
 ```
 
 Os testes unitários verificam as regras do laboratório, a autenticação e a união do histórico com os candles ao vivo. Para rodar os scripts locais, forneça em `TEST_ADMIN_COOKIE` o cabeçalho `Cookie` de uma sessão administrativa aberta com Google. O smoke test também verifica o acesso completo do orientador quando `TEST_ADVISOR_COOKIE` recebe o cabeçalho de uma sessão de orientação, e o acesso de leitura do avaliador quando `TEST_VIEWER_COOKIE` recebe o de uma sessão de avaliação.
@@ -46,7 +46,7 @@ Os testes unitários verificam as regras do laboratório, a autenticação e a u
 
 O repositório `matheus-sperling/prisma-lab` está vinculado ao projeto Vercel `tcc-projeto`, no workspace `matheus-sperlings-projects`. A branch de produção é `main`. Pushes nessa branch geram builds pela integração Git. O framework é Nuxt, Node.js 24 e região `gru1`.
 
-O banco `prisma-lab` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `npm run banco:migrar` (`scripts/migrar.ts`) com a `DATABASE_URL` do ambiente. A migração é transacional: cria a estrutura, converte as tabelas da versão anterior quando existirem e adiciona os quatro modelos iniciais somente quando ainda não há estratégias.
+O banco `prisma-lab` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `npm run db:migrate` (`scripts/migrate.ts`) com a `DATABASE_URL` do ambiente. A migração é transacional: cria a estrutura, converte as tabelas da versão anterior quando existirem e adiciona os quatro modelos iniciais somente quando ainda não há estratégias. Use `npm run db:migrate -- --dry-run` para ensaiar: o comando roda tudo, mostra a contagem de linhas de cada tabela e desfaz.
 
 Variáveis necessárias:
 

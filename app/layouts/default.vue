@@ -1,89 +1,89 @@
 <script setup lang="ts">
-import { MS_ESPERA_MENU } from '~/utils/pressao'
+import { MENU_WAIT_MS } from '~/utils/press'
 
-const { estado, carregando, erro, atualizar } = useLab()
-const mercado = useMercado()
-const { clear: limpar } = useUserSession()
-const rota = useRoute()
-const menuAberto = ref(false)
-const grupos = GRUPOS_NAVEGACAO
-useLuzSuperficie()
-const tituloPagina = computed(() => secaoNavegacao(rota.path).rotulo || 'Prisma Lab')
-useHead({ title: () => `${tituloPagina.value} · Prisma Lab` })
+const { state, isLoading, error, refresh } = useLab()
+const market = useMarket()
+const { clear } = useUserSession()
+const route = useRoute()
+const isMenuOpen = ref(false)
+const groups = NAVIGATION_GROUPS
+useSurfaceLight()
+const pageTitle = computed(() => getNavigationSection(route.path).label || 'Prisma Lab')
+useHead({ title: () => `${pageTitle.value} · Prisma Lab` })
 
-const rotuloSituacao = computed(() => ({
-  aoVivo: 'Mercado conectado',
-  conectando: 'Conectando',
-  reconectando: 'Reconectando',
-  desconectado: 'Mercado desconectado',
-})[mercado.situacao.value])
+const statusLabel = computed(() => ({
+  live: 'Mercado conectado',
+  connecting: 'Conectando',
+  reconnecting: 'Reconectando',
+  disconnected: 'Mercado desconectado',
+})[market.status.value])
 // No celular a pílula mostra só o essencial; o texto completo fica no title.
-const situacaoCurta = computed(() => ({
-  aoVivo: 'Ao vivo',
-  conectando: 'Conectando',
-  reconectando: 'Reconectando',
-  desconectado: 'Offline',
-})[mercado.situacao.value])
-const formatoAtualizacao = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-const atualizadoEm = computed(() => mercado.ultimaMensagem.value ? formatoAtualizacao.format(mercado.ultimaMensagem.value) : '')
+const shortStatus = computed(() => ({
+  live: 'Ao vivo',
+  connecting: 'Conectando',
+  reconnecting: 'Reconectando',
+  disconnected: 'Offline',
+})[market.status.value])
+const updateFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const updatedAt = computed(() => market.lastMessageAt.value ? updateFormat.format(market.lastMessageAt.value) : '')
 
-let temporizador: ReturnType<typeof setInterval> | undefined
-let fixado: MediaQueryList | undefined
-function sincronizarMenu() { if (fixado?.matches) menuAberto.value = false }
+let timer: ReturnType<typeof setInterval> | undefined
+let isHeld: MediaQueryList | undefined
+function syncMenu() { if (isHeld?.matches) isMenuOpen.value = false }
 onMounted(() => {
-  void atualizar()
-  mercado.iniciar()
-  fixado = window.matchMedia('(width > 64rem)')
-  fixado.addEventListener('change', sincronizarMenu)
-  temporizador = setInterval(() => {
-    const processando = estado.value?.experimentos.some(linha => ['ativo', 'encerrando'].includes(linha.experimento.status))
-      || estado.value?.backtests.some(teste => ['na_fila', 'executando'].includes(teste.status))
-    if (document.visibilityState === 'visible' && processando) void atualizar()
+  void refresh()
+  market.start()
+  isHeld = window.matchMedia('(width > 64rem)')
+  isHeld.addEventListener('change', syncMenu)
+  timer = setInterval(() => {
+    const isProcessing = state.value?.experiments.some(row => ['active', 'closing'].includes(row.experiment.status))
+      || state.value?.backtests.some(backtest => ['queued', 'running'].includes(backtest.status))
+    if (document.visibilityState === 'visible' && isProcessing) void refresh()
   }, 15000)
 })
 onBeforeUnmount(() => {
-  clearInterval(temporizador)
-  clearTimeout(temporizadorFechar)
-  fixado?.removeEventListener('change', sincronizarMenu)
-  mercado.parar()
+  clearInterval(timer)
+  clearTimeout(closeTimer)
+  isHeld?.removeEventListener('change', syncMenu)
+  market.stop()
 })
 // Toque num item do menu do celular: o menu espera a luz e o traço prisma do item aparecerem e só
-// então desliza para fora. A coreografia lê `menu-fecha-em` para a página nova entrar logo depois.
-const menuFechaEm = useState('menu-fecha-em', () => 0)
-let temporizadorFechar: ReturnType<typeof setTimeout> | undefined
-const MS_SAIDA_MENU = 240
-function fecharMenuAposToque() {
-  if (!menuAberto.value || temporizadorFechar) return
-  const espera = MS_ESPERA_MENU
-  menuFechaEm.value = performance.now() + espera + MS_SAIDA_MENU
-  temporizadorFechar = setTimeout(() => {
-    temporizadorFechar = undefined
-    menuAberto.value = false
-  }, espera)
+// então desliza para fora. A coreografia lê `menu-closes-at` para a página nova entrar logo depois.
+const menuClosesAt = useState('menu-closes-at', () => 0)
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+const MENU_EXIT_MS = 240
+function closeMenuAfterTap() {
+  if (!isMenuOpen.value || closeTimer) return
+  const wait = MENU_WAIT_MS
+  menuClosesAt.value = performance.now() + wait + MENU_EXIT_MS
+  closeTimer = setTimeout(() => {
+    closeTimer = undefined
+    isMenuOpen.value = false
+  }, wait)
 }
 // Outras navegações (voltar do navegador) fecham na hora; a do toque já tem hora marcada.
-watch(() => rota.path, () => { if (!temporizadorFechar) menuAberto.value = false })
-async function sair() {
-  await limpar()
-  menuAberto.value = false
-  estado.value = null
+watch(() => route.path, () => { if (!closeTimer) isMenuOpen.value = false })
+async function signOut() {
+  await clear()
+  isMenuOpen.value = false
+  state.value = null
   await navigateTo('/entrar')
 }
 </script>
 
 <template>
-  <div class="app-moldura">
-    <FundoTecidoCandles modo="app" />
-    <a class="pular-conteudo" href="#conteudo">Ir para o conteúdo</a>
-    <aside class="barra-lateral">
-      <NavegacaoLab :grupos="grupos" @sair="sair" />
+  <div class="app-shell">
+    <CandleFabricBackground mode="app" />
+    <a class="skip-to-content" href="#content">Ir para o conteúdo</a>
+    <aside class="sidebar">
+      <LabNavigation :groups="groups" @sign-out="signOut" />
     </aside>
-    <div class="moldura-principal">
-      <header class="barra-topo">
-        <div class="barra-topo-grupo controles-celular">
+    <div class="main-shell">
+      <header class="top-bar">
+        <div class="top-bar-group mobile-controls">
           <!-- Gaveta do vaul: arrastar para a esquerda fecha, acompanhando o dedo. -->
           <UDrawer
-            v-model:open="menuAberto"
+            v-model:open="isMenuOpen"
             direction="left"
             title="Menu do laboratório"
             close
@@ -98,48 +98,45 @@ async function sair() {
               header: 'absolute top-[calc(env(safe-area-inset-top)+1.5rem)] end-3 z-10 min-h-0 gap-0',
               wrapper: 'sr-only',
               overlay: 'bg-black/70',
-            }"
-          >
-            <button type="button" class="botao-icone" aria-label="Abrir navegação">
+            }">
+            <button type="button" class="icon-button" aria-label="Abrir navegação">
               <UIcon name="i-lucide-menu" aria-hidden="true" />
             </button>
             <template #body>
-              <NavegacaoLab :grupos="grupos" @navegar="fecharMenuAposToque" @sair="sair" />
+              <LabNavigation :groups="groups" @navigate="closeMenuAfterTap" @sign-out="signOut" />
             </template>
           </UDrawer>
-          <MarcaLab destino="/" />
+          <LabBrand to="/" />
         </div>
-        <div class="rotulo-ambiente">
+        <div class="environment-label">
           <UIcon name="i-lucide-flask-conical" aria-hidden="true" />
           <strong>Binance Spot Demo</strong>
           <span>Saldo virtual</span>
         </div>
-        <div class="barra-topo-grupo">
-          <span v-if="atualizadoEm && mercado.situacao.value === 'aoVivo'" class="mercado-atualizado" title="Última cotação recebida (horário de Cuiabá)">{{ atualizadoEm }}</span>
+        <div class="top-bar-group">
+          <span v-if="updatedAt && market.status.value === 'live'" class="market-updated" title="Última cotação recebida (horário de Cuiabá)">{{ updatedAt }}</span>
           <span
-            class="mercado-situacao"
-            :class="{ conectado: mercado.situacao.value === 'aoVivo', desconectado: mercado.situacao.value === 'desconectado' }"
+            class="market-status"
+            :class="{ connected: market.status.value === 'live', disconnected: market.status.value === 'disconnected' }"
             role="status"
-            :title="rotuloSituacao"
-          ><span class="ponto-status" aria-hidden="true" /><span class="status-longo">{{ rotuloSituacao }}</span><span class="status-curto">{{ situacaoCurta }}</span></span>
+            :title="statusLabel"><span class="status-dot" aria-hidden="true" /><span class="status-long">{{ statusLabel }}</span><span class="status-short">{{ shortStatus }}</span></span>
           <button
             type="button"
-            class="botao-icone"
+            class="icon-button"
             aria-label="Atualizar dados do laboratório"
-            :disabled="carregando"
-            @click="atualizar"
-          ><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': carregando }" aria-hidden="true" /></button>
+            :disabled="isLoading"
+            @click="refresh"><UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': isLoading }" aria-hidden="true" /></button>
         </div>
       </header>
-      <main id="conteudo" class="pagina-conteudo" tabindex="-1">
-        <div v-if="erro" class="aviso aviso-erro mb-5" role="alert">
+      <main id="content" class="page-content" tabindex="-1">
+        <div v-if="error" class="notice notice-error mb-5" role="alert">
           <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
-          <span class="aviso-mensagem">{{ erro }}</span>
-          <button type="button" class="link-texto" :disabled="carregando" @click="atualizar">Tentar novamente</button>
+          <span class="notice-message">{{ error }}</span>
+          <button type="button" class="text-link" :disabled="isLoading" @click="refresh">Tentar novamente</button>
         </div>
         <slot />
       </main>
-      <footer class="app-rodape">
+      <footer class="app-footer">
         <span>Prisma Lab · Pesquisa com dados Binance</span>
         <span>Horário de Cuiabá · USDT</span>
       </footer>
@@ -148,9 +145,9 @@ async function sair() {
 </template>
 
 <style scoped>
-.status-curto { display: none; }
+.status-short { display: none; }
 @media (max-width: 35rem) {
-  .status-longo { display: none; }
-  .status-curto { display: inline; }
+  .status-long { display: none; }
+  .status-short { display: inline; }
 }
 </style>

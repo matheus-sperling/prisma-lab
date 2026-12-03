@@ -1,21 +1,21 @@
-export type Intervalo = '1h' | '4h' | '1d'
-export const INTERVALO_MS: Record<Intervalo, number> = { '1h': 3600000, '4h': 14400000, '1d': 86400000 }
-export interface Candle { abertoEm: number; fechadoEm: number; abertura: number; maxima: number; minima: number; fechamento: number; volume: number; volumeCotacao: number }
-export type TipoSerie = 'fechamento' | 'volume' | 'sma' | 'ema' | 'rsi' | 'macd' | 'macdSinal' | 'macdHistograma' | 'bbSuperior' | 'bbCentral' | 'bbInferior' | 'atr'
-export interface OperandoSerie { tipo: 'serie'; indicador: TipoSerie; periodo: number; rapido: number; lento: number; sinal: number; desvio: number }
-export interface OperandoConstante { tipo: 'constante'; valor: number }
-export type Operando = OperandoSerie | OperandoConstante
-export type Operador = 'maior' | 'menor' | 'maiorIgual' | 'menorIgual' | 'cruzaAcima' | 'cruzaAbaixo'
-export type Logica = 'E' | 'OU'
-export interface Condicao { tipo: 'condicao'; esquerda: OperandoSerie; operador: Operador; direita: Operando }
-export interface GrupoRegras { tipo: 'grupo'; logica: Logica; filhos: NoRegra[] }
-export type NoRegra = Condicao | GrupoRegras
-export interface DefinicaoEstrategia { nome: string; descricao: string; intervalo: Intervalo; entrada: GrupoRegras; saida: GrupoRegras }
-export type Decisao = 'BUY' | 'SELL' | 'MANTER'
-export interface Avaliacao { decisao: Decisao; motivo: string; valores: Record<string, number | null> }
-export interface Negociacao { id: string; idExperimento?: string; simbolo: string; lado: 'BUY' | 'SELL'; tempo: number; preco: number; quantidade: number; valor: number; taxa: number; resultado: number | null; motivo: string; status: string; origem: 'BACKTEST' | 'DEMO' }
-export interface PontoPatrimonio { tempo: number; patrimonio: number; referencia: number; drawdown: number }
-export interface OpcoesBacktest { inicio: number; fim: number; capitalInicial: number; taxa: number; slippage: number }
-export interface CoberturaSimbolo { simbolo: string; candles: number; primeiro: number | null; ultimo: number | null; aviso: string | null }
-export interface ResultadoBacktest { capitalInicial: number; patrimonioFinal: number; resultadoLiquido: number; retornoPct: number; retornoReferenciaPct: number; drawdownMaximoPct: number; taxaAcerto: number | null; fatorLucro: number | null; operacoesFechadas: number; taxasTotais: number; negociacoes: Negociacao[]; patrimonio: PontoPatrimonio[]; cobertura: CoberturaSimbolo[]; versaoMotor: string; hashDados?: string; geradoEm: string }
-export interface CotacaoMercado { simbolo: string; preco: number; variacaoPct: number; maxima: number; minima: number; volume: number; volumeCotacao: number }
+export type Interval = '1h' | '4h' | '1d'
+export const INTERVAL_MS: Record<Interval, number> = { '1h': 3600000, '4h': 14400000, '1d': 86400000 }
+export interface Candle { openTime: number; closeTime: number; open: number; high: number; low: number; close: number; volume: number; quoteVolume: number }
+export type SeriesKind = 'close' | 'volume' | 'sma' | 'ema' | 'rsi' | 'macd' | 'macdSignal' | 'macdHistogram' | 'bollingerUpper' | 'bollingerMiddle' | 'bollingerLower' | 'atr'
+export interface SeriesOperand { type: 'series'; series: SeriesKind; period: number; fastPeriod: number; slowPeriod: number; signalPeriod: number; deviation: number }
+export interface ConstantOperand { type: 'constant'; value: number }
+export type Operand = SeriesOperand | ConstantOperand
+export type Operator = 'greaterThan' | 'lessThan' | 'greaterOrEqual' | 'lessOrEqual' | 'crossesAbove' | 'crossesBelow'
+export type Logic = 'AND' | 'OR'
+export interface Condition { type: 'condition'; left: SeriesOperand; operator: Operator; right: Operand }
+export interface RuleGroup { type: 'group'; logic: Logic; children: RuleNode[] }
+export type RuleNode = Condition | RuleGroup
+export interface StrategyDefinition { name: string; description: string; interval: Interval; entry: RuleGroup; exit: RuleGroup }
+export type Decision = 'BUY' | 'SELL' | 'HOLD'
+export interface Evaluation { decision: Decision; reason: string; values: Record<string, number | null> }
+export interface Trade { id: string; experimentId?: string; symbol: string; side: 'BUY' | 'SELL'; time: number; price: number; quantity: number; quoteAmount: number; fee: number; pnl: number | null; reason: string; status: string; source: 'BACKTEST' | 'DEMO' }
+export interface EquityPoint { time: number; equity: number; benchmark: number; drawdown: number }
+export interface BacktestOptions { startTime: number; endTime: number; initialCapital: number; feeRate: number; slippageRate: number }
+export interface SymbolCoverage { symbol: string; candleCount: number; firstTime: number | null; lastTime: number | null; warning: string | null }
+export interface BacktestResult { initialCapital: number; finalEquity: number; netPnl: number; returnPercent: number; benchmarkReturnPercent: number; maxDrawdownPercent: number; winRate: number | null; profitFactor: number | null; closedTradeCount: number; totalFees: number; trades: Trade[]; equityCurve: EquityPoint[]; coverage: SymbolCoverage[]; engineVersion: string; dataHash?: string; generatedAt: string }
+export interface MarketTicker { symbol: string; price: number; changePercent: number; high: number; low: number; volume: number; quoteVolume: number }

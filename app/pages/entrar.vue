@@ -2,11 +2,11 @@
 definePageMeta({ layout: false })
 useHead({ title: 'Entrar · Prisma Lab' })
 
-const rota = useRoute()
-const { loggedIn: conectado } = useUserSession()
-if (conectado.value && !rota.query.google) await navigateTo('/')
+const route = useRoute()
+const { loggedIn } = useUserSession()
+if (loggedIn.value && !route.query.google) await navigateTo('/')
 
-const mensagens: Record<string, string> = {
+const messages: Record<string, string> = {
   cancelada: 'Entrada cancelada. Você pode tentar novamente.',
   negada: 'Esta Conta do Google ainda não tem acesso ao laboratório.',
   convite: 'Este convite não pôde ser ativado. Confira a conta indicada ou, se já o ativou, entre com a mesma conta.',
@@ -14,15 +14,15 @@ const mensagens: Record<string, string> = {
   indisponivel: 'O acesso com Google ainda precisa ser configurado neste ambiente.',
   erro: 'Não foi possível entrar com o Google. Tente novamente.',
 }
-const retorno = computed(() => typeof rota.query.google === 'string' ? mensagens[rota.query.google] : undefined)
+const feedbackMessage = computed(() => typeof route.query.google === 'string' ? messages[route.query.google] : undefined)
 </script>
 
 <template>
-  <TelaAcesso titulo="Entre no Prisma Lab" descricao="Use a Conta do Google autorizada para acessar o laboratório.">
-    <div v-if="retorno" role="alert" class="aviso aviso-erro w-full">
+  <AccessScreen title="Entre no Prisma Lab" description="Use a Conta do Google autorizada para acessar o laboratório.">
+    <div v-if="feedbackMessage" role="alert" class="notice notice-error w-full">
       <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
-      <span class="aviso-mensagem">{{ retorno }}</span>
+      <span class="notice-message">{{ feedbackMessage }}</span>
     </div>
-    <BotaoEntrarGoogle destino="/api/auth/google" />
-  </TelaAcesso>
+    <GoogleSignInButton to="/api/auth/google" />
+  </AccessScreen>
 </template>

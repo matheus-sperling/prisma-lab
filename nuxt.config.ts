@@ -6,7 +6,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-11-05',
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
   css: ['@fontsource-variable/geist', '@fontsource-variable/geist-mono', '~/assets/css/main.css'],
-  icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue', 'app/utils/navegacao.ts'] } } },
+  icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue', 'app/utils/navigation.ts'] } } },
   devtools: { enabled: false },
   app: {
     head: {
@@ -21,7 +21,7 @@ export default defineNuxtConfig({
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       // Esconde a tela até a coreografia de entrada assumir (sem piscar o HTML do servidor).
       // Sem JS nada fica escondido; o CSS revela tudo se o JS falhar.
-      script: [{ innerHTML: "document.documentElement.dataset.coreografia='pendente'", tagPosition: 'head' }],
+      script: [{ innerHTML: "document.documentElement.dataset.choreography='pending'", tagPosition: 'head' }],
     },
   },
   colorMode: { preference: 'dark', fallback: 'dark' },

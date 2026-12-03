@@ -1,28 +1,28 @@
 <script setup lang="ts">
-import { FONTE_CARTEIRA } from '#shared/dados/carteira'
+import { PORTFOLIO_SOURCE } from '#shared/data/portfolio'
 
-const secoes = [
-  { id: 'universo', rotulo: 'Universo da pesquisa' },
-  { id: 'sinais', rotulo: 'Dados e sinais' },
-  { id: 'backtests', rotulo: 'Testes históricos' },
-  { id: 'execucao', rotulo: 'Execução e atribuição' },
-  { id: 'reproducao', rotulo: 'Reprodução e exportação' },
+const sections = [
+  { id: 'universo', label: 'Universo da pesquisa' },
+  { id: 'sinais', label: 'Dados e sinais' },
+  { id: 'backtests', label: 'Testes históricos' },
+  { id: 'execucao', label: 'Execução e atribuição' },
+  { id: 'reproducao', label: 'Reprodução e exportação' },
 ]
 </script>
 
 <template>
-  <TituloPagina titulo="Metodologia" descricao="Consulte os critérios da seleção, a formação dos sinais e as hipóteses usadas nos testes.">
-    <span class="etiqueta">Motor 1.0.0</span>
-  </TituloPagina>
-  <div class="detalhe-disposicao">
-    <NavegacaoSecoes :secoes="secoes" />
-    <article class="metodologia painel">
+  <PageTitle title="Metodologia" description="Consulte os critérios da seleção, a formação dos sinais e as hipóteses usadas nos testes.">
+    <span class="tag">Motor 1.0.0</span>
+  </PageTitle>
+  <div class="detail-layout">
+    <SectionNavigation :sections="sections" />
+    <article class="methodology panel">
       <section id="universo">
         <h2>Universo da pesquisa</h2>
         <p>A carteira contém exatamente as 40 moedas da seleção final da planilha, cotadas em USDT na Binance Spot. A classificação original usa volume acumulado multiplicado pelas aparições no top 40, dividido por sete, entre 26/09 e 02/10/2026. Stablecoins permanecem na seleção.</p>
         <h3>Composição fixa</h3>
-        <p>A versão {{ FONTE_CARTEIRA.versao }} é preservada durante os experimentos. Indisponibilidade de negociação fica identificada. O sistema não substitui moedas para melhorar retrospectivamente o desempenho.</p>
-        <a :href="`https://docs.google.com/spreadsheets/d/${FONTE_CARTEIRA.idPlanilha}/edit#gid=170850356`" target="_blank" rel="noopener noreferrer" class="link-texto">
+        <p>A versão {{ PORTFOLIO_SOURCE.version }} é preservada durante os experimentos. Indisponibilidade de negociação fica identificada. O sistema não substitui moedas para melhorar retrospectivamente o desempenho.</p>
+        <a :href="`https://docs.google.com/spreadsheets/d/${PORTFOLIO_SOURCE.spreadsheetId}/edit#gid=170850356`" target="_blank" rel="noopener noreferrer" class="text-link">
           Consultar planilha de origem <UIcon name="i-lucide-external-link" aria-hidden="true" />
         </a>
       </section>
@@ -71,10 +71,10 @@ const secoes = [
         <h2>Reprodução e exportação</h2>
         <p>Cada teste guarda uma cópia da estratégia, os parâmetros, a versão do motor, a carteira e um hash SHA-256 dos dados. As páginas de resultados oferecem operações em CSV, resultado completo em JSON e exportação dos dados de entrada.</p>
         <p>O cache de mercado é descartável e tem retenção de sete dias. Se os dados precisarem ser consultados novamente na Binance, a exportação informa se o novo hash corresponde ao original. Guarde os arquivos exportados junto aos materiais do TCC.</p>
-        <ul class="metodologia-links">
-          <li><a href="https://developers.binance.com/en/docs/products/spot/demo-mode/general-info" target="_blank" rel="noopener noreferrer" class="link-texto">API Spot Demo <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
-          <li><a href="https://developers.binance.com/en/docs/products/spot/web-socket-streams" target="_blank" rel="noopener noreferrer" class="link-texto">Dados por WebSocket <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
-          <li><a href="https://developers.binance.com/en/docs/products/spot/filters" target="_blank" rel="noopener noreferrer" class="link-texto">Regras de negociação <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
+        <ul class="methodology-links">
+          <li><a href="https://developers.binance.com/en/docs/products/spot/demo-mode/general-info" target="_blank" rel="noopener noreferrer" class="text-link">API Spot Demo <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
+          <li><a href="https://developers.binance.com/en/docs/products/spot/web-socket-streams" target="_blank" rel="noopener noreferrer" class="text-link">Dados por WebSocket <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
+          <li><a href="https://developers.binance.com/en/docs/products/spot/filters" target="_blank" rel="noopener noreferrer" class="text-link">Regras de negociação <UIcon name="i-lucide-external-link" aria-hidden="true" /></a></li>
         </ul>
       </section>
     </article>
@@ -83,40 +83,40 @@ const secoes = [
 
 <style scoped>
 /* Documento de leitura: uma superfície só, seções numeradas e coluna confortável (~68ch). */
-.metodologia { grid-column: 1; grid-row: 1; min-width: 0; padding: .5rem clamp(1.25rem, 3vw, 2.5rem) 1rem; counter-reset: section; }
-.metodologia section { max-width: 68ch; padding: 1.75rem 0 1.9rem; counter-increment: section; }
-.metodologia section + section { border-top: 1px solid var(--linha-suave); }
-.metodologia h2 { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .85rem; font-size: 1.375rem; letter-spacing: -.025em; }
-.metodologia h2::before {
+.methodology { grid-column: 1; grid-row: 1; min-width: 0; padding: .5rem clamp(1.25rem, 3vw, 2.5rem) 1rem; counter-reset: section; }
+.methodology section { max-width: 68ch; padding: 1.75rem 0 1.9rem; counter-increment: section; }
+.methodology section + section { border-top: 1px solid var(--soft-line); }
+.methodology h2 { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .85rem; font-size: 1.375rem; letter-spacing: -.025em; }
+.methodology h2::before {
   content: counter(section, decimal-leading-zero);
-  color: var(--destaque);
-  font-family: var(--fonte-mono);
+  color: var(--accent);
+  font-family: var(--font-mono);
   font-size: .8125rem;
   font-weight: 500;
   letter-spacing: 0;
 }
-.metodologia h3 {
+.methodology h3 {
   margin: 1.5rem 0 .45rem;
-  color: var(--texto);
+  color: var(--text);
   font-size: .75rem;
   font-weight: 600;
   letter-spacing: .08em;
   text-transform: uppercase;
 }
-.metodologia p, .metodologia li { color: var(--texto-suave); line-height: 1.75; }
-.metodologia p + p { margin-top: .8rem; }
-.metodologia ul:not(.metodologia-links) { display: grid; gap: .55rem; margin: 1rem 0; }
-.metodologia ul:not(.metodologia-links) li { position: relative; padding-inline-start: 1.2rem; }
-.metodologia ul:not(.metodologia-links) li::before {
+.methodology p, .methodology li { color: var(--muted-text); line-height: 1.75; }
+.methodology p + p { margin-top: .8rem; }
+.methodology ul:not(.methodology-links) { display: grid; gap: .55rem; margin: 1rem 0; }
+.methodology ul:not(.methodology-links) li { position: relative; padding-inline-start: 1.2rem; }
+.methodology ul:not(.methodology-links) li::before {
   position: absolute;
   inset: .72em auto auto .2rem;
   width: .3rem;
   height: .3rem;
   border-radius: 50%;
   content: '';
-  background: var(--destaque);
-  box-shadow: 0 0 8px rgb(var(--destaque-rgb) / .6);
+  background: var(--accent);
+  box-shadow: 0 0 8px rgb(var(--accent-rgb) / .6);
 }
-.metodologia-links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
-@media (max-width: 48rem) { .metodologia { grid-row: 2; } }
+.methodology-links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
+@media (max-width: 48rem) { .methodology { grid-row: 2; } }
 </style>

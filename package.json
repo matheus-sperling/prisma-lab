@@ -12,9 +12,9 @@
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
     "test": "vitest run",
-    "banco:migrar": "tsx --env-file=.env.local scripts/migrar.ts",
-    "preparar:local": "node scripts/preparar-local.mjs",
-    "trabalhador": "tsx --env-file=.env.local scripts/trabalhador.ts"
+    "db:migrate": "tsx --env-file=.env.local scripts/migrate.ts",
+    "setup:local": "node scripts/setup-local.mjs",
+    "worker": "tsx --env-file=.env.local scripts/worker.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
