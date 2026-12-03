@@ -94,4 +94,4 @@ O administrador ou o orientador pode copiar os valores em **Configurações → 
 
 Vercel Hobby, Neon Free e cron-job.org foram escolhidos para evitar assinaturas. O Neon Free pode suspender o compute ao atingir a cota mensal. Cache de mercado expira em sete dias; sinais MANTER e registros operacionais em 30 dias. Operações e resultados dos testes são preservados. Novos backtests são bloqueados a partir de 800 MB para manter margem de armazenamento. O aplicativo não promove upgrades automaticamente.
 
-Exporte os dados e os resultados usados no TCC. Após expirar o cache, a exportação consulta novamente os candles e verifica o hash original.
+Como o cache de candles expira, guarde os arquivos dos backtests citados no trabalho. Na página **Backtests**, **Operações CSV** e **Resultado JSON** baixam o resultado, e **Exportar dados de entrada** baixa os candles usados. Se o cache já tiver expirado, esses candles são buscados de novo na Binance e o arquivo indica se o hash confere com o registrado no backtest.
