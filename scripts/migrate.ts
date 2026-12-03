@@ -15,8 +15,9 @@ try {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    const portugueseCounts = await hasPortugueseDatabase(client) ? await countPortugueseRows(client) : null
+    // Renomeia `backtests` antes de contar: a contagem lê a tabela em português pelo nome novo.
     await preparePortugueseDatabase(client)
+    const portugueseCounts = await hasPortugueseDatabase(client) ? await countPortugueseRows(client) : null
     for (const file of MIGRATIONS) await client.query(await readFile(new URL(`../server/database/migrations/${file}`, import.meta.url), 'utf8'))
     const isConverted = await convertPortugueseDatabase(client)
     if (portugueseCounts) {
