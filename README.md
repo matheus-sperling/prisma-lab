@@ -21,12 +21,12 @@ npm run dev
 1. No [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure a tela de consentimento e crie um cliente OAuth do tipo **Aplicativo da Web**. Se o aplicativo estiver em teste, adicione as contas autorizadas como usuários de teste.
 2. Cadastre o URI de redirecionamento `http://127.0.0.1:3000/api/auth/google` para desenvolvimento e `https://SEU-DOMINIO/api/auth/google` para produção. O protocolo, domínio, porta e caminho devem coincidir exatamente.
 3. Configure `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` e `NUXT_OAUTH_GOOGLE_REDIRECT_URL` em `.env.local` e, para produção, nas variáveis de ambiente da Vercel. O Client Secret fica somente no servidor.
-4. Em um ambiente novo, defina `ADMIN_GOOGLE_EMAIL` com o e-mail Gmail ou Google Workspace do administrador. Em um ambiente com perfil já conectado, o primeiro acesso aproveita o vínculo existente usando o `ADMIN_PASSWORD_HASH` configurado. Após essa entrada, o vínculo fica salvo pelo identificador da Conta do Google.
+4. Em um ambiente novo, defina `ADMIN_GOOGLE_EMAIL` com o e-mail Gmail ou Google Workspace do administrador. Após a primeira entrada, o vínculo fica salvo pelo identificador da Conta do Google.
 5. Execute `npm run db:migrate` no banco do ambiente antes de disponibilizar a nova versão. Abra a página de entrada e use **Continuar com Google**.
 
 A integração solicita `openid`, `email` e `profile`. A sessão usa o identificador da conta e exibe o nome e a foto retornados pelo Google.
 
-Em **Configurações → Orientadores e avaliadores**, preencha o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso pelo link (completo para orientadores, de leitura para avaliadores) e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. O nome e a foto exibidos vêm da própria Conta do Google. Convites anteriores ainda pendentes podem ser ativados por uma Conta do Google. Avaliadores que já usaram um convite antes dessa mudança precisam receber um novo link.
+Em **Configurações → Orientadores e avaliadores**, preencha o e-mail da Conta do Google, o tipo de acesso e a validade. Copie o link gerado e envie-o ao e-mail informado. O convidado ativa o acesso pelo link (completo para orientadores, de leitura para avaliadores) e depois pode entrar diretamente com a mesma conta até a expiração ou revogação. O nome e a foto exibidos vêm da própria Conta do Google.
 
 ## Validação
 
@@ -46,7 +46,7 @@ Os testes unitários verificam as regras do laboratório, a autenticação e a u
 
 O repositório `matheus-sperling/prisma-lab` está vinculado ao projeto Vercel `tcc-projeto`, no workspace `matheus-sperlings-projects`. A branch de produção é `main`. Pushes nessa branch geram builds pela integração Git. O framework é Nuxt, Node.js 24 e região `gru1`.
 
-O banco `prisma-lab` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `npm run db:migrate` (`scripts/migrate.ts`) com a `DATABASE_URL` do ambiente. A migração é transacional: cria a estrutura, converte as tabelas da versão anterior quando existirem e adiciona os quatro modelos iniciais somente quando ainda não há estratégias. Use `npm run db:migrate -- --dry-run` para ensaiar: o comando roda tudo, mostra a contagem de linhas de cada tabela e desfaz.
+O banco `prisma-lab` foi provisionado no plano Neon Free pela integração da Vercel. Antes de publicar uma versão com alterações de banco, execute `npm run db:migrate` (`scripts/migrate.ts`) com a `DATABASE_URL` do ambiente. A migração é transacional: cria a estrutura e adiciona os quatro modelos iniciais somente quando ainda não há estratégias. Use `npm run db:migrate -- --dry-run` para ensaiar: o comando roda tudo, mostra a contagem de linhas de cada tabela e desfaz.
 
 Variáveis necessárias:
 

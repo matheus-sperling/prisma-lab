@@ -1,27 +1,17 @@
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { getDatabase } from '../database'
 import { invites, userProfiles } from '../database/schema'
 import { isInviteActive, ADMIN_PROFILE_ID } from './auth'
 import type { GoogleProfile } from './google-profile'
-import { hashToken } from './secrets'
 
 export async function authenticateGoogleAdmin({ googleSubject, name, email, avatarUrl, isEmailTrusted }: GoogleProfile) {
   const database = getDatabase()
-  const getLinkedSubject = async (id: string) => {
-    const [profile] = await database.select({ subject: userProfiles.googleSubject }).from(userProfiles).where(eq(userProfiles.id, id)).limit(1)
-    return profile?.subject
-  }
-
-  const linkedSubject = await getLinkedSubject(ADMIN_PROFILE_ID)
-  if (linkedSubject) {
-    if (googleSubject !== linkedSubject) return false
+  const [linkedProfile] = await database.select({ subject: userProfiles.googleSubject }).from(userProfiles).where(eq(userProfiles.id, ADMIN_PROFILE_ID)).limit(1)
+  if (linkedProfile) {
+    if (googleSubject !== linkedProfile.subject) return false
   } else {
     const adminEmail = process.env.ADMIN_GOOGLE_EMAIL?.trim().toLowerCase()
-    const legacyPasswordHash = process.env.ADMIN_PASSWORD_HASH
-    const canLink = adminEmail
-      ? isEmailTrusted && email === adminEmail
-      : Boolean(legacyPasswordHash && googleSubject === await getLinkedSubject(`admin:${hashToken(legacyPasswordHash).slice(0, 16)}`))
-    if (!canLink) return false
+    if (!adminEmail || !isEmailTrusted || email !== adminEmail) return false
   }
 
   const details = { name: name || 'Conta do Google', email, avatarUrl }
@@ -48,7 +38,7 @@ export async function authenticateGoogleInvite(profile: GoogleProfile, inviteHas
         isInviteActive(now),
         isNull(invites.redeemedAt),
         isNull(invites.googleSubject),
-        or(isNull(invites.email), eq(sql`lower(${invites.email})`, profile.email)),
+        eq(sql`lower(${invites.email})`, profile.email),
       )).returning(inviteAccess)
     return invite
   }
