@@ -76,6 +76,10 @@
 html {
   scroll-padding-top: 5rem;
   scrollbar-color: #2a2e36 transparent;
+  /* O espaço da barra de rolagem fica sempre reservado. Sem isso, ao trocar de uma página longa
+     para uma curta (ex.: Estratégias) a barra some, a janela ganha ~17px e o canvas do fundo é
+     redimensionado: o tecido redesenha esticado e o layout inteiro pula para o lado. */
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
