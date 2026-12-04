@@ -12,7 +12,7 @@
 :root,
 .dark {
   color-scheme: dark;
-  --sidebar-width: 15rem;
+  --sidebar-width: 16.5rem;
   --page-margin: clamp(1.25rem, 3.4vw, 3.25rem);
   --section-gap: 1.5rem;
   --panel-gap: 1.375rem;
