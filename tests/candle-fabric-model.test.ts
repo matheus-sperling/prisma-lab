@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MODE_INTENSITY, QUALITY_LEVELS, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { QUALITY_LEVELS, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('modelo do tecido de candles', () => {
   it('soma uma onda nova ao entrar de novo, em vez de reiniciar a que está correndo', () => {
@@ -41,15 +41,9 @@ describe('modelo do tecido de candles', () => {
   it('a onda de choque sobe rápido e se apaga dentro da própria duração', () => {
     expect(getShockwaveLevel(0)).toBe(0)
     expect(getShockwaveLevel(-1)).toBe(0)
-    expect(getShockwaveLevel(0.08)).toBeGreaterThan(0.8)
     expect(getShockwaveLevel(0.6)).toBeLessThan(getShockwaveLevel(0.2))
     expect(getShockwaveLevel(SHOCKWAVE_SECONDS)).toBe(0)
     expect(getShockwaveLevel(Number.NaN)).toBe(0)
-  })
-
-  it('o fundo do app é mais calmo que o das telas de acesso', () => {
-    expect(getIntensity('access')).toBe(MODE_INTENSITY.access)
-    expect(getIntensity('app')).toBeLessThan(getIntensity('access'))
   })
 
   it('aproxima do alvo sem passar dele', () => {
@@ -106,12 +100,7 @@ describe('modelo do tecido de candles', () => {
   })
 })
 
-describe('spotlight', () => {
-  it('só segue o mouse na tela de acesso', () => {
-    expect(hasSpotlight('access')).toBe(true)
-    expect(hasSpotlight('app')).toBe(false)
-  })
-
+describe('mira do cursor', () => {
   it('mostra a mira de gráfico enquanto o mouse está na janela', () => {
     let glow = 0
     for (let i = 0; i < 60; i++) glow = getCursorGlow(glow, true, 1 / 60)

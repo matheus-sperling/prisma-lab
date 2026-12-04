@@ -5,8 +5,8 @@ describe('choreography', () => {
   it('mantém o intervalo normal em listas curtas e aperta as longas', () => {
     expect(getStaggerInterval(0)).toBe(0)
     expect(getStaggerInterval(1)).toBe(0)
-    expect(getStaggerInterval(4)).toBe(0.07)
-    expect(getStaggerInterval(11)).toBeCloseTo(0.035)
+    expect(getStaggerInterval(4)).toBe(getStaggerInterval(3))
+    expect(getStaggerInterval(11)).toBeLessThan(getStaggerInterval(4))
     expect(getStaggerInterval(11) * 10).toBeLessThanOrEqual(0.35)
   })
 

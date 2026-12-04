@@ -2,11 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { createSectionHold } from '../app/utils/section-hold'
 
 describe('destaque do índice "Nesta página"', () => {
-  it('sem clique, o destaque segue a rolagem', () => {
-    const sectionHold = createSectionHold()
-    expect(sectionHold.getHeldSection(0)).toBeNull()
-  })
-
   it('durante a rolagem até a seção clicada, o destaque fica nela', () => {
     const sectionHold = createSectionHold()
     sectionHold.start('backtests')
@@ -24,8 +19,9 @@ describe('destaque do índice "Nesta página"', () => {
     expect(sectionHold.getHeldSection(1800)).toBeNull()
   })
 
-  it('rolagem interrompida pela pessoa devolve o destaque à rolagem', () => {
+  it('sem clique ou com a rolagem interrompida pela pessoa, o destaque segue a rolagem', () => {
     const sectionHold = createSectionHold()
+    expect(sectionHold.getHeldSection(0)).toBeNull()
     sectionHold.start('signals')
     sectionHold.release()
     expect(sectionHold.getHeldSection(300)).toBeNull()
