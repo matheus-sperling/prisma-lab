@@ -452,7 +452,9 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   box-shadow: var(--panel-shadow);
 }
 /* Borda viva: um anel de 1px aceso perto do cursor (--light-x/--light-y/--light vêm de useSurfaceLight),
-   claro no centro e com o filme fino do tecido nas bordas. Fica só sobre a borda. */
+   com as cores do prisma, como a borda do cartão de entrar. O espectro gira em volta do painel e se
+   repete três vezes, para o trecho aceso mostrar várias cores; ele é multiplicado por um degradê que
+   vai de branco (no cursor) a preto, e o modo screen some com o preto. Fica só sobre a borda. */
 .panel::before, .metrics-grid::before, [data-surface]::before {
   position: absolute;
   inset: -1px;
@@ -460,14 +462,18 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   border-radius: inherit;
   content: '';
   pointer-events: none;
-  background: radial-gradient(
-    20rem circle at var(--light-x, -100vmax) var(--light-y, -100vmax),
-    rgb(255 255 255 / .6),
-    rgb(182 236 134 / .32) 22%,
-    rgb(134 216 240 / .2) 40%,
-    rgb(185 156 245 / .11) 58%,
-    transparent 72%
-  );
+  background:
+    radial-gradient(
+      5rem circle at var(--light-x, -100vmax) var(--light-y, -100vmax),
+      rgb(255 255 255 / .3), transparent 70%
+    ),
+    radial-gradient(
+      20rem circle at var(--light-x, -100vmax) var(--light-y, -100vmax),
+      #fff 0%, #8c8c8c 35%, #000 75%
+    ),
+    conic-gradient(in oklab, var(--prism), var(--prism), var(--prism));
+  background-blend-mode: normal, multiply, normal;
+  mix-blend-mode: screen;
   opacity: var(--light, 0);
   transition: opacity .35s ease;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
