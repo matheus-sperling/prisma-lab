@@ -274,6 +274,10 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   font-weight: 500;
   isolation: isolate;
   transition: background-color .2s, color .2s, font-weight .2s;
+  /* Camada própria desde o início: o item costuma cair numa altura fracionária, e o navegador só
+     passava a desenhá-lo numa camada durante o afundar do clique, arredondando o texto para outro
+     pixel. O texto subia 1px enquanto o botão estava apertado. */
+  will-change: transform;
 }
 /* Destaque do item atual numa camada própria: gradiente não tem transição, então trocar o
    `background` fazia o verde sumir de um item e surgir no outro num quadro só (o "pisco" ao trocar
