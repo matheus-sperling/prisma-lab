@@ -39,7 +39,7 @@ const userRole = computed(() => getRoleLabel(user.value?.role))
       <div class="user-row">
         <UserAvatar :name="user?.name" :avatar-url="user?.avatarUrl" />
         <div class="user-details">
-          <strong>{{ user?.name }}</strong>
+          <strong :title="user?.name">{{ user?.name }}</strong>
           <small>{{ userRole }}</small>
         </div>
         <button type="button" class="icon-button" aria-label="Sair" @click="$emit('signOut')">

@@ -328,7 +328,18 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .user-details { flex: 1; min-width: 0; }
 .user-details { display: grid; gap: .125rem; }
 .user-details strong, .user-details small { display: block; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-details strong { font-size: .8125rem; font-weight: 580; }
+/* O nome quebra em até duas linhas antes de cortar; nomes longos cabem inteiros na barra estreita. */
+.user-details strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: .8125rem;
+  font-weight: 580;
+}
 .user-details small { font-size: .75rem; color: var(--dimmed); }
 .main-shell { min-width: 0; min-height: 100dvh; display: flex; flex-direction: column; }
 .top-bar {
