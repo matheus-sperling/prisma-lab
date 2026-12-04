@@ -1,6 +1,7 @@
 import type { Candle, Interval, MarketTicker } from '#shared/types/lab'
 import { PORTFOLIO_SYMBOLS, isPortfolioSymbol } from '#shared/data/portfolio'
 import { mergeMarketCandles } from '../utils/merge-market-candles'
+import { addMarketMessage, applyCandleUpdates, composeMarketBatch, hasMarketBatch } from '../utils/market-batch'
 
 export type MarketStatus = 'connecting' | 'live' | 'reconnecting' | 'disconnected'
 
@@ -10,12 +11,21 @@ let connection: WebSocket | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let renewTimer: ReturnType<typeof setTimeout> | undefined
 let generation = 0, failureCount = 0, isActive = false, historyRequestId = 0
+// As mensagens chegam às dezenas por segundo: ficam num lote e entram na tela juntas, no máximo a
+// cada FLUSH_MS. Com a aba oculta o lote só acumula (guardando o último valor de cada coisa) e é
+// aplicado quando ela volta.
+const FLUSH_MS = 200
+let batch = composeMarketBatch()
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+let flushBatch: (() => void) | undefined
+function handleVisibilityChange() { if (!document.hidden) flushBatch?.() }
 
 export function useMarket() {
   const symbol = useState('market-symbol', () => 'BTCUSDT')
   const interval = useState<Interval>('market-interval', () => '1h')
-  const tickers = useState<Record<string, MarketTicker>>('market-tickers', () => ({}))
-  const candles = useState<Candle[]>('market-candles', () => [])
+  // shallowRef: as escritas sempre trocam o objeto inteiro, sem tornar cada cotação reativa.
+  const tickers = useState<Record<string, MarketTicker>>('market-tickers', () => shallowRef({}))
+  const candles = useState<Candle[]>('market-candles', () => shallowRef([]))
   const status = useState<MarketStatus>('market-status', () => 'connecting')
   const lastMessageAt = useState('market-last-message', () => 0)
   const isLoading = useState('market-loading', () => true)
@@ -42,7 +52,7 @@ export function useMarket() {
     finally { if (requestId === historyRequestId) isLoading.value = false }
   }
   async function loadInitialTickers() {
-    try { const data = await $fetch<{ tickers: MarketTicker[] }>('/api/market/tickers'); for (const ticker of data.tickers) if (!tickers.value[ticker.symbol]) tickers.value[ticker.symbol] = ticker }
+    try { const data = await $fetch<{ tickers: MarketTicker[] }>('/api/market/tickers'); const missing = data.tickers.filter(ticker => !tickers.value[ticker.symbol]); if (missing.length) tickers.value = { ...Object.fromEntries(missing.map(ticker => [ticker.symbol, ticker])), ...tickers.value } }
     catch { /* A transmissão ao vivo ainda pode funcionar; o gráfico mostra o próprio estado de conexão. */ }
   }
   function connect(shouldReloadHistory = false) {
@@ -65,33 +75,45 @@ export function useMarket() {
       if (current !== generation) return
       try {
         const packet = JSON.parse(event.data), data = packet.data ?? packet
-        lastMessageAt.value = Date.now()
-        if (data.e === '24hrMiniTicker' && isPortfolioSymbol(data.s)) tickers.value[data.s] = { symbol: data.s, price: Number(data.c), changePercent: Number(data.o) ? (Number(data.c) / Number(data.o) - 1) * 100 : 0, high: Number(data.h), low: Number(data.l), volume: Number(data.v), quoteVolume: Number(data.q) }
-        if (data.s === symbol.value && data.b !== undefined && data.a !== undefined) book.value = { bid: Number(data.b), ask: Number(data.a) }
-        if (data.e === 'kline' && data.s === symbol.value && data.k.i === interval.value) {
-          const k = data.k, candle: Candle = { openTime: k.t, closeTime: k.T, open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c), volume: Number(k.v), quoteVolume: Number(k.q) }
-          if (!Object.values(candle).every(Number.isFinite)) return
-          const rows = candles.value
-          if (isLoading.value || !rows.length) {
-            const previous = pendingCandles.get(candle.openTime)
-            if (!previous || candle.volume >= previous.volume) pendingCandles.set(candle.openTime, candle)
-            if (pendingCandles.size > HISTORY_LIMIT) pendingCandles.delete(pendingCandles.keys().next().value!)
-          }
-          // O gráfico fica vazio até a primeira busca do histórico dar certo.
-          const last = rows.at(-1)
-          if (!last) return
-          if (last.openTime === candle.openTime && candle.volume >= last.volume) candles.value = [...rows.slice(0, -1), candle]
-          else if (candle.openTime > last.openTime) candles.value = [...rows.slice(-999), candle]
+        const candle = addMarketMessage(batch, data, { symbol: symbol.value, interval: interval.value, isTracked: isPortfolioSymbol }, Date.now())
+        // Enquanto o histórico carrega, o candle ao vivo fica guardado para entrar junto com ele.
+        if (candle && (isLoading.value || !candles.value.length)) {
+          const previous = pendingCandles.get(candle.openTime)
+          if (!previous || candle.volume >= previous.volume) pendingCandles.set(candle.openTime, candle)
+          if (pendingCandles.size > HISTORY_LIMIT) pendingCandles.delete(pendingCandles.keys().next().value!)
         }
+        scheduleFlush()
       } catch { /* Mensagem malformada é ignorada; preço de mercado nunca é substituído por valor inventado. */ }
     }
     connection.onerror = () => { if (current === generation) status.value = 'disconnected' }
     connection.onclose = () => { if (current !== generation || !isActive) return; status.value = 'reconnecting'; failureCount++; reconnectTimer = setTimeout(() => connect(true), Math.min(30000, 1000 * 2 ** Math.min(failureCount, 5))) }
   }
-  function start() { if (isActive) return; isActive = true; void loadInitialTickers(); void loadHistory(); connect() }
+  function flush() {
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+    if (!hasMarketBatch(batch)) return
+    const current = batch
+    batch = composeMarketBatch()
+    if (Object.keys(current.tickers).length) tickers.value = { ...tickers.value, ...current.tickers }
+    if (current.book) book.value = current.book
+    if (current.candles.length) {
+      const next = applyCandleUpdates(candles.value, current.candles)
+      if (next !== candles.value) candles.value = next
+    }
+    lastMessageAt.value = current.lastMessageAt
+  }
+  function scheduleFlush() {
+    if (flushTimer || document.hidden) return
+    flushTimer = setTimeout(flush, FLUSH_MS)
+  }
+  function start() { if (isActive) return; isActive = true; flushBatch = flush; document.addEventListener('visibilitychange', handleVisibilityChange); void loadInitialTickers(); void loadHistory(); connect() }
   function stop() {
     isActive = false
     generation++
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+    batch = composeMarketBatch()
     historyRequestId++
     pendingCandles.clear()
     clearTimeout(reconnectTimer)
@@ -103,6 +125,9 @@ export function useMarket() {
     if (!isPortfolioSymbol(nextSymbol) || (symbol.value === nextSymbol && interval.value === nextInterval)) return
     symbol.value = nextSymbol
     interval.value = nextInterval
+    // Candle e livro de ofertas do par anterior que ainda estão no lote não valem para o novo.
+    batch.candles = []
+    batch.book = null
     candles.value = []
     pendingCandles.clear()
     book.value = { bid: 0, ask: 0 }
