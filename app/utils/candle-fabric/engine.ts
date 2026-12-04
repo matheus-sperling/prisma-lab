@@ -14,7 +14,9 @@ const HOVER_TAU = 0.22
 const TILT_TAU = 0.18
 const PRESENCE_TAU = 0.5
 const SHOCKWAVE_LIGHT_TAU = 0.16
-const AUTO_REVEAL_SECONDS = 1.2 // telas de toque (sem hover) ganham cor sozinhas logo depois de abrir
+// Sem passada do mouse, a cor chega sozinha logo depois de abrir: telas de toque não têm hover, e o
+// Firefox não avisa a posição de um cursor parado sobre o cartão, o que deixava a tela preta.
+const AUTO_REVEAL_SECONDS = 1.2
 
 type UniformName = typeof UNIFORM_NAMES[number]
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions?]
@@ -59,7 +61,6 @@ export class CandleFabric {
   private shockwaveStart = -Infinity
   private revealStart: number | null = null
   private readonly bornAt: number
-  private readonly withoutHover: boolean
   private shockwaveTarget: Point = { x: 0.5, y: 0.5 }
   private cardVariables = ''
   private spotlight: boolean
@@ -69,7 +70,6 @@ export class CandleFabric {
     this.intensity = this.target = getIntensity(mode)
     this.spotlight = hasSpotlight(mode)
     this.bornAt = this.time
-    this.withoutHover = window.matchMedia('(hover: none)').matches
     this.canvas = document.createElement('canvas')
     this.canvas.className = 'candle-fabric'
     this.canvas.setAttribute('aria-hidden', 'true')
@@ -170,7 +170,7 @@ export class CandleFabric {
     const pointer = this.pointer
     const isInsideCard = !!pointer && isInside(box, pointer.x, pointer.y)
     if (isInsideCard && !this.isPointerInside) this.startWave()
-    else if (this.revealStart === null && this.withoutHover && this.time - this.bornAt > AUTO_REVEAL_SECONDS) this.startWave()
+    else if (this.revealStart === null && this.time - this.bornAt > AUTO_REVEAL_SECONDS) this.startWave()
     this.isPointerInside = isInsideCard
     const crosshair = isInsideCard && pointer ? getTiltDirection(box, pointer.x, pointer.y) : { x: 0, y: 0 }
     if (dt > 0) {
