@@ -81,7 +81,7 @@ onBeforeUnmount(() => undo?.())
     translateY(calc(var(--highlight) * -4px));
 }
 /* Borda holográfica: o mesmo filme fino do tecido, só no anel de 1px da borda, acesa perto da luz e
-   com um ponto quente branco onde ela bate, apenas com o mouse em cima. Fica abaixo do conteúdo.
+   com um ponto quente branco onde ela bate, mais forte com o mouse em cima. Fica abaixo do conteúdo.
    A única máscara é a do anel, que nunca muda. O esmaecer longe da luz fica no fundo: o espectro é
    multiplicado por um degradê que vai de branco (na luz) a preto, e o modo screen some com o preto.
    Uma máscara que seguia a luz, por cima de outra, deixava o Firefox acender a borda no lugar errado. */
@@ -105,8 +105,8 @@ onBeforeUnmount(() => undo?.())
     conic-gradient(from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab, var(--prism));
   background-blend-mode: normal, multiply, normal;
   mix-blend-mode: screen;
-  /* Só acende com o mouse em cima: sem hover, a luz que orbita deixava uma listra na borda de baixo. */
-  opacity: var(--highlight);
+  /* Acende ao aproximar o mouse (a luz segue o cursor e o degradê esmaece longe dela) e por inteiro em cima. */
+  opacity: calc(.7 + .3 * var(--highlight));
   /* Só o anel: a área do conteúdo é recortada. A sintaxe padrão vem por último e vale onde existir. */
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
