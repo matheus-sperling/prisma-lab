@@ -81,7 +81,7 @@ onBeforeUnmount(() => undo?.())
     translateY(calc(var(--highlight) * -4px));
 }
 /* Borda holográfica: o mesmo filme fino do tecido, só no anel de 1px da borda, acesa perto da luz e
-   com um ponto quente branco onde ela bate. Fica abaixo do conteúdo: nunca cobre o texto. */
+   com um ponto quente branco onde ela bate, apenas com o mouse em cima. Fica abaixo do conteúdo. */
 .access-border {
   position: absolute;
   inset: -1px;
@@ -106,7 +106,8 @@ onBeforeUnmount(() => undo?.())
     ),
     /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. */
     conic-gradient(from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab, var(--prism));
-  opacity: calc(.7 + .3 * var(--highlight));
+  /* Só acende com o mouse em cima: sem hover, a luz que orbita deixava uma listra na borda de baixo. */
+  opacity: var(--highlight);
   /* Só o anel: a área do conteúdo é recortada. A sintaxe padrão vem por último e vale onde existir. */
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
