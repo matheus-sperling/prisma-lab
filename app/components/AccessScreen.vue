@@ -81,31 +81,30 @@ onBeforeUnmount(() => undo?.())
     translateY(calc(var(--highlight) * -4px));
 }
 /* Borda holográfica: o mesmo filme fino do tecido, só no anel de 1px da borda, acesa perto da luz e
-   com um ponto quente branco onde ela bate, apenas com o mouse em cima. Fica abaixo do conteúdo. */
+   com um ponto quente branco onde ela bate, apenas com o mouse em cima. Fica abaixo do conteúdo.
+   A única máscara é a do anel, que nunca muda. O esmaecer longe da luz fica no fundo: o espectro é
+   multiplicado por um degradê que vai de branco (na luz) a preto, e o modo screen some com o preto.
+   Uma máscara que seguia a luz, por cima de outra, deixava o Firefox acender a borda no lugar errado. */
 .access-border {
   position: absolute;
   inset: -1px;
   z-index: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  mask-image: radial-gradient(
-    calc(13rem + 7rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-    #000 0%, rgb(0 0 0 / .35) 45%, transparent 80%
-  );
-}
-.access-border::before {
-  position: absolute;
-  inset: 0;
   padding: 1px;
   border-radius: inherit;
-  content: '';
+  pointer-events: none;
   background:
     radial-gradient(
       calc(4rem + 3rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
       rgb(255 255 255 / calc(.5 + .3 * var(--highlight))), transparent 70%
     ),
+    radial-gradient(
+      calc(13rem + 7rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+      #fff 0%, #595959 45%, #000 80%
+    ),
     /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. */
     conic-gradient(from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab, var(--prism));
+  background-blend-mode: normal, multiply, normal;
+  mix-blend-mode: screen;
   /* Só acende com o mouse em cima: sem hover, a luz que orbita deixava uma listra na borda de baixo. */
   opacity: var(--highlight);
   /* Só o anel: a área do conteúdo é recortada. A sintaxe padrão vem por último e vale onde existir. */
