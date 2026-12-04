@@ -240,8 +240,8 @@ void main() {
     float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
     float xC = gc.x * (uCssHeight / 26.) + t * (.55 + .5 * hash(vec2(bandC, 11.))) + seedC * 13.;
     float chosen = (1. - step(.5, abs(band - bandC))) * (1. - step(.5, abs(i - floor(xC)))) * crosshair;
-    float external = (1. - smoothstep(.27 + 2. * ax, .27 + 3. * ax, hx)) * (1. - smoothstep(2. * ay, 3. * ay, abs(py - middle) - bodyMiddle));
-    float outline = max(external - body, 0.);
+    float outerBody = (1. - smoothstep(.27 + 2. * ax, .27 + 3. * ax, hx)) * (1. - smoothstep(2. * ay, 3. * ay, abs(py - middle) - bodyMiddle));
+    float outline = max(outerBody - body, 0.);
     color += tone * candle * chosen * (.18 + .3 * lit) + mix(vec3(.9), tone, .5) * outline * chosen * .35;
   }
 
