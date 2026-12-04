@@ -94,15 +94,19 @@ onBeforeUnmount(() => undo?.())
   pointer-events: none;
   background:
     radial-gradient(
-      calc(4rem + 3rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-      rgb(255 255 255 / calc(.5 + .3 * var(--highlight))), transparent 70%
+      calc(2.5rem + 1.5rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+      rgb(255 255 255 / calc(.28 + .17 * var(--highlight))), transparent 70%
     ),
     radial-gradient(
-      calc(13rem + 7rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
-      #fff 0%, #595959 45%, #000 80%
+      calc(14rem + 8rem * var(--highlight)) circle at var(--fabric-light-x, 50%) var(--fabric-light-y, -20%),
+      #fff 0%, #8c8c8c 40%, #000 82%
     ),
-    /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. */
-    conic-gradient(from calc(var(--fabric-light-angle, 0deg) - 90deg) in oklab, var(--prism));
+    /* Cores suaves, interpoladas em oklab: o espectro corre sem divisões marcadas. Ele se repete três
+       vezes na volta, para que o trecho aceso perto da luz mostre várias cores do prisma, não uma só. */
+    conic-gradient(
+      from calc(var(--fabric-light-angle, 0deg) - 60deg) in oklab,
+      var(--prism), var(--prism), var(--prism)
+    );
   background-blend-mode: normal, multiply, normal;
   mix-blend-mode: screen;
   /* Acende ao aproximar o mouse (a luz segue o cursor e o degradê esmaece longe dela) e por inteiro em cima. */
