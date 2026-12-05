@@ -1,6 +1,10 @@
 // Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
-// reflexo estreito, mira de gráfico no mouse), com gráficos de candles impressos no lugar do halftone, das
+// reflexo estreito, lente ASCII no mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
+
+import { LENS_CELL_PX, LENS_RADIUS_PX, MAX_CURSOR_SPEED } from './model'
+
+const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
 // Cores de filme fino vistas no tecido, em ordem ao longo do ciclo (de holo-spectrum.js).
 const GLSL_SPECTRUM = /* glsl */ `
@@ -49,7 +53,8 @@ uniform float uTime;
 uniform vec2 uLight;
 uniform float uIntensity;
 uniform float uSpotlight;          // 1: luz concentrada perto de uLight; 0: luz difusa e uniforme
-uniform vec3 uCursor;         // cursor.xy, presença da mira (0..1)
+uniform vec3 uCursor;         // cursor.xy, presença da lente (0..1)
+uniform vec2 uCursorVelocity; // velocidade suavizada do cursor (alturas de tela por segundo)
 uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, meia-altura
 uniform vec2 uCardState;      // presença, mouse em cima (0..1)
 uniform vec4 uRipples;        // idade de cada onda do cartão em segundos (<0: vaga livre)
@@ -87,6 +92,55 @@ const vec3 EMA_COLOR = vec3(.92, .77, .5);      // --fast-ema #ebc480
 const float CHART_TILT = -.55;                // radianos (~32°)
 const vec2 AXIS = vec2(cos(CHART_TILT), sin(CHART_TILT));
 const vec2 NORMAL = vec2(-AXIS.y, AXIS.x);
+
+const float LENS_RADIUS = ${glslFloat(LENS_RADIUS_PX)};     // pixels CSS
+const float LENS_CELL = ${glslFloat(LENS_CELL_PX)};         // pixels CSS
+const float MAX_CURSOR_SPEED = ${glslFloat(MAX_CURSOR_SPEED)};
+
+// O candle (ou a média móvel) que cobre um ponto da estampa, sem derivadas: a lente chama isto
+// dentro de um desvio e para várias células. Devolve a cor e quanto o ponto está coberto (0..1).
+vec4 sampleChart(vec2 g, float t) {
+  float bands = max(3., uCssHeight / 240.);
+  float by = g.y * bands, band = floor(by), fy = fract(by);
+  float seed = hash(vec2(band, 3.)) * 40. + band;
+  float speed = .55 + .5 * hash(vec2(band, 11.));
+  float x = g.x * (uCssHeight / 26.) + t * speed + seed * 13.;
+  float i = floor(x), hx = abs(fract(x) - .5);
+  float mask = smoothstep(.04, .14, fy) * smoothstep(.96, .86, fy);
+  float open = price(i - 1., seed), close = price(i, seed);
+  float top = max(open, close), base = min(open, close);
+  float middle = .5 * (top + base), bodyMiddle = max(.5 * (top - base), .006);
+  float py = (fy - .16) / .68;
+  float body = (1. - smoothstep(.25, .32, hx)) * (1. - smoothstep(-.02, .02, abs(py - middle) - bodyMiddle));
+  float movingAverage = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
+  float averageLine = (1. - smoothstep(.015, .04, abs(py - movingAverage))) * (1. - body);
+  vec3 tone = (close >= open ? GREEN : RED) * body + EMA_COLOR * averageLine;
+  return vec4(tone, max(body, averageLine * .7) * mask);
+}
+
+// Distância até um traço de meio-comprimento h que passa pelo centro na direção u.
+float strokeDistance(vec2 q, vec2 u, float h) {
+  return length(q - u * clamp(dot(q, u), -h, h));
+}
+
+// Glifo da lente em coordenadas da célula (-0,5 a 0,5). Pouca energia: ponto cujo raio segue o
+// brilho. Muita energia: caractere de traços na direção do fluxo (- / | \), e + ou * no centro.
+float glyphCoverage(vec2 q, float coverage, float energy, vec2 flow, float aa) {
+  if (energy < .42) {
+    float radius = .07 + .27 * coverage + .08 * energy;
+    return 1. - smoothstep(-aa, aa, length(q) - radius);
+  }
+  float angle = atan(flow.y, flow.x);
+  float snapped = floor(angle / .7854 + .5) * .7854;
+  vec2 u = vec2(cos(snapped), sin(snapped));
+  float thickness = .055 + .03 * coverage;
+  float d = strokeDistance(q, u, .36);
+  if (energy > .78) {
+    d = min(d, strokeDistance(q, vec2(-u.y, u.x), .36));
+    if (energy > .9) d = min(d, strokeDistance(q, vec2(u.x - u.y, u.x + u.y) * .7071, .3));
+  }
+  return 1. - smoothstep(thickness - aa, thickness + aa, d);
+}
 
 void main() {
   vec2 fragment = gl_FragCoord.xy;
@@ -223,28 +277,6 @@ void main() {
   vec3 averageTone = mix(EMA_COLOR, iridescence, .25);
   color += averageTone * averageLine * displayed * (.03 + .16 * lit) * (1. - candle * .7);
 
-  // Mira de gráfico: duas linhas tracejadas impressas no pano, uma no eixo do tempo e outra
-  // no do preço, cruzando no cursor; o candle debaixo dele ganha brilho e contorno.
-  float crosshair = uCursor.z * (1. - isHovering) * I;
-  if (crosshair > .001) {
-    vec2 cq = uCursor.xy + .32 * deform(uCursor.xy, t);
-    vec2 gc = vec2(dot(cq, AXIS), dot(cq, NORMAL));
-    vec2 gw = fwidth(g) + 1e-5;
-    float reach = exp(-length(p - uCursor.xy) / .7);
-    float alongTime = (1. - smoothstep(.5 * px, .5 * px + gw.y, abs(g.y - gc.y))) * step(.5, fract(g.x / (6. * px)));
-    float alongPrice = (1. - smoothstep(.5 * px, .5 * px + gw.x, abs(g.x - gc.x))) * step(.5, fract(g.y / (6. * px)));
-    float ring = 1. - smoothstep(.6 * px, .6 * px + max(gw.x, gw.y), abs(length(g - gc) - 4. * px));
-    color += mix(vec3(.95), iridescence, .12) * (max(alongTime, alongPrice) * reach * .34 + ring * .7) * crosshair;
-
-    float bandC = floor(gc.y * bands);
-    float seedC = hash(vec2(bandC, 3.)) * 40. + bandC;
-    float xC = gc.x * (uCssHeight / 26.) + t * (.55 + .5 * hash(vec2(bandC, 11.))) + seedC * 13.;
-    float chosen = (1. - step(.5, abs(band - bandC))) * (1. - step(.5, abs(i - floor(xC)))) * crosshair;
-    float outerBody = (1. - smoothstep(.27 + 2. * ax, .27 + 3. * ax, hx)) * (1. - smoothstep(2. * ay, 3. * ay, abs(py - middle) - bodyMiddle));
-    float outline = max(outerBody - body, 0.);
-    color += tone * candle * chosen * (.18 + .3 * lit) + mix(vec3(.9), tone, .5) * outline * chosen * .35;
-  }
-
   // Onda de choque: a frente acende em filme fino por cima de tudo, acima do teto de luz.
   color += iridescence * shockwave * presence * .22;
   // A faixa da rajada de prisma, também acima do teto: verde e ciano na frente, até vermelho e âmbar
@@ -259,6 +291,46 @@ void main() {
   }
   color = color * isRevealed + prism;
 
+  // Lente ASCII: em volta do cursor o tecido vira uma grade de células. Cada célula é empurrada para
+  // longe do cursor e arrastada no sentido do movimento (um rastro); na borda vira ponto, perto do
+  // centro e no rastro vira caractere. A cor vem do gráfico sob o centro original da célula.
+  float lensStrength = uCursor.z * (1. - isHovering) * step(0., uReveal);
+  vec2 toCursor = p - uCursor.xy;
+  float lensRadius = LENS_RADIUS * px;
+  if (lensStrength > .001 && dot(toCursor, toCursor) < 1.44 * lensRadius * lensRadius) {
+    float cell = LENS_CELL * px;
+    vec2 flowVelocity = uCursorVelocity / MAX_CURSOR_SPEED;   // 0..1
+    float motion = length(flowVelocity);
+    float aa = 1.2 * px / cell;
+    vec3 glyphs = vec3(0.);
+    vec2 home = floor(p / cell);
+    // Uma só deformação para a lente inteira: o glifo de cada célula não racha entre duas cores.
+    vec2 lensWarp = .32 * deform(uCursor.xy, t);
+    for (int j = -1; j <= 1; j++) {
+      for (int k = -1; k <= 1; k++) {
+        vec2 center = (home + vec2(float(k), float(j)) + .5) * cell;
+        vec2 fromCursor = center - uCursor.xy;
+        float reach = length(fromCursor);
+        float pull = exp(-reach * reach / (.3 * lensRadius * lensRadius));
+        vec2 away = fromCursor / max(reach, 1e-5);
+        // Deslocamento de no máximo ~1 célula, para bastar olhar as 8 vizinhas.
+        vec2 offset = cell * pull * (.5 * away + .45 * flowVelocity);
+        float energy = clamp(pull * (.55 + 1.1 * motion), 0., 1.);
+        float edge = 1. - smoothstep(.7 * lensRadius, 1.1 * lensRadius, reach);
+        vec2 cq = center + lensWarp;
+        vec4 chart = sampleChart(vec2(dot(cq, AXIS), dot(cq, NORMAL)), t);
+        vec2 flow = offset + 1e-5 * away;
+        float coverage = glyphCoverage((p - center - offset) / cell, chart.a, energy, flow, aa) * edge;
+        vec3 ink = mix(vec3(.42, .45, .5) * (.5 + .5 * lit), chart.rgb * 1.5, chart.a);
+        ink = mix(ink, mix(vec3(1.), ink, .55), smoothstep(.42, .9, energy));
+        glyphs = max(glyphs, ink * coverage);
+      }
+    }
+    float lensMask = lensStrength * (1. - smoothstep(.8 * lensRadius, 1.2 * lensRadius, length(toCursor)));
+    vec3 lensColor = BACKGROUND * .5 + glyphs * (.45 + .55 * I) * mix(vec3(1.), iridescence, .08);
+    color = mix(color, lensColor, lensMask);
+  }
+
   float vignette = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   color *= .62 + .38 * vignette;
 
@@ -269,4 +341,4 @@ void main() {
   fragColor = vec4(color, 1.);
 }`
 
-export const UNIFORM_NAMES = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpotlight', 'uCursor', 'uCard', 'uCardState', 'uRipples', 'uShockwaveRing', 'uShockwave', 'uReveal'] as const
+export const UNIFORM_NAMES = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpotlight', 'uCursor', 'uCursorVelocity', 'uCard', 'uCardState', 'uRipples', 'uShockwaveRing', 'uShockwave', 'uReveal'] as const

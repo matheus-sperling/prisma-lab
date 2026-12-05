@@ -1,9 +1,9 @@
 // Tecido holográfico com gráficos de candles atrás do app, em WebGL2 puro (sem three.js).
-// O mouse move a luz e acende uma mira de gráfico; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
+// O mouse move a luz e abre uma lente ASCII em volta do cursor; sem mouse, a luz orbita sozinha. Pausa com a aba oculta,
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`acompanhar`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY_LEVELS, SHOCKWAVE_EVENT, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from './model'
+import { QUALITY_LEVELS, SHOCKWAVE_EVENT, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace, getCursorVelocity } from './model'
 import type { FabricMode, Point } from './model'
 import { FRAGMENT_SHADER_SOURCE, UNIFORM_NAMES, VERTEX_SHADER_SOURCE } from './shader'
 
@@ -39,7 +39,7 @@ export class CandleFabric {
   private last = 0
   private lastDrawAt = 0
   // Tamanho do canvas em pixels CSS. Não é innerWidth: com barra de rolagem o fundo fixo é mais
-  // estreito que a janela, e a mira do mouse e o cartão sairiam deslocados.
+  // estreito que a janela, e a lente do mouse e o cartão sairiam deslocados.
   private cssWidth = 0
   private cssHeight = 0
   private observer: ResizeObserver | null = null
@@ -47,6 +47,7 @@ export class CandleFabric {
   private light: Point = getOrbitingLight(7)
   private pointer: Point | null = null
   private cursor: Point = { x: 0, y: 0 }
+  private cursorVelocity: Point = { x: 0, y: 0 }
   private glow = 0
   private focus: HTMLElement | null = null
   private card = { x: 0, y: 0, halfWidth: 0, halfHeight: 0 }
@@ -284,7 +285,10 @@ export class CandleFabric {
     this.light = { x: approach(this.light.x, crosshair.x, dt, lightTau), y: approach(this.light.y, crosshair.y, dt, lightTau) }
     this.intensity = approach(this.intensity, this.target, dt, INTENSITY_TAU)
     this.glow = getCursorGlow(this.glow, !!this.pointer, dt)
-    if (this.pointer) this.cursor = toFabricSpace(this.pointer.x, this.pointer.y, this.viewWidth, this.viewHeight)
+    // Sem mouse o cursor fica onde estava e a velocidade decai até zero (o rastro da lente assenta).
+    const nextCursor = this.pointer ? toFabricSpace(this.pointer.x, this.pointer.y, this.viewWidth, this.viewHeight) : this.cursor
+    this.cursorVelocity = getCursorVelocity(this.cursorVelocity, this.cursor, nextCursor, dt)
+    this.cursor = nextCursor
     this.syncCard(dt)
     const interval = QUALITY_LEVELS[this.level]!.interval
     if (!interval || now - this.lastDrawAt >= interval - 2) { this.lastDrawAt = now; this.draw() }
@@ -315,6 +319,7 @@ export class CandleFabric {
     gl.uniform1f(u.uTime, this.time)
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
     gl.uniform3f(u.uCursor, this.cursor.x, this.cursor.y, this.isReducedMotion ? 0 : this.glow)
+    gl.uniform2f(u.uCursorVelocity, this.isReducedMotion ? 0 : this.cursorVelocity.x, this.isReducedMotion ? 0 : this.cursorVelocity.y)
     const shockwave = getShockwaveLevel(this.time - this.shockwaveStart)
     gl.uniform1f(u.uIntensity, this.intensity + 0.45 * shockwave)
     gl.uniform1f(u.uShockwave, shockwave)

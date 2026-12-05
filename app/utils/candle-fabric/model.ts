@@ -71,9 +71,28 @@ export function toFabricSpace(x: number, y: number, width: number, height: numbe
   return { x: (x - width / 2) / height, y: (height / 2 - y) / height }
 }
 
-// Presença da mira de gráfico: surge rápido com o mouse na janela e some devagar quando ele sai.
+// Presença da lente ASCII: surge rápido com o mouse na janela e some devagar quando ele sai.
 export function getCursorGlow(previous: number, isPresent: boolean, dt: number): number {
   return approach(previous, isPresent ? 1 : 0, dt, isPresent ? 0.25 : 0.6)
+}
+
+// Lente ASCII em volta do cursor: raio e tamanho de cada célula em pixels CSS.
+export const LENS_RADIUS_PX = 150
+export const LENS_CELL_PX = 9
+// Velocidade máxima do cursor (alturas de tela por segundo): um salto brusco não rasga a lente.
+export const MAX_CURSOR_SPEED = 4
+
+// Velocidade suavizada do cursor no espaço do tecido, para o rastro da lente seguir o movimento.
+export function getCursorVelocity(previous: Point, from: Point, to: Point, dt: number, tau = 0.12): Point {
+  if (!(dt > 0)) return previous
+  let x = (to.x - from.x) / dt
+  let y = (to.y - from.y) / dt
+  const speed = Math.hypot(x, y)
+  if (speed > MAX_CURSOR_SPEED) {
+    x *= MAX_CURSOR_SPEED / speed
+    y *= MAX_CURSOR_SPEED / speed
+  }
+  return { x: approach(previous.x, x, dt, tau), y: approach(previous.y, y, dt, tau) }
 }
 
 // Evento que a tela de acesso dispara ao continuar com o Google: detail = { x, y } em pixels CSS.

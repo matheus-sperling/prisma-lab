@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FRAGMENT_SHADER_SOURCE, VERTEX_SHADER_SOURCE } from '../app/utils/candle-fabric/shader'
+import { FRAGMENT_SHADER_SOURCE, UNIFORM_NAMES, VERTEX_SHADER_SOURCE } from '../app/utils/candle-fabric/shader'
 
 // Palavras reservadas do GLSL ES 3.00 (seção 3.7 da especificação) que não são tipos nem
 // qualificadores em uso. Usar qualquer uma como nome de variável faz o shader não compilar e o fundo
@@ -26,5 +26,19 @@ describe('shader do tecido de candles', () => {
   ])('o shader de %s não usa palavras reservadas do GLSL como nome', (_, source) => {
     const names = [...getDeclaredNames(source)]
     expect(names.filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+  })
+
+  it('todo uniform que o motor envia está declarado no shader de fragmento', () => {
+    const declared = [...FRAGMENT_SHADER_SOURCE.matchAll(/^uniform\s+\w+\s+(\w+)/gm)].map(match => match[1])
+    expect(UNIFORM_NAMES.filter(name => !declared.includes(name))).toEqual([])
+  })
+
+  it('o motor envia a velocidade do cursor para a lente ASCII', () => {
+    expect(UNIFORM_NAMES).toContain('uCursorVelocity')
+  })
+
+  it('o shader de vértice só posiciona o triângulo: as funções do tecido ficam no de fragmento', () => {
+    const functions = [...VERTEX_SHADER_SOURCE.matchAll(/^\s*(?:void|float|vec[234])\s+(\w+)\s*\(/gm)].map(match => match[1])
+    expect(functions).toEqual(['main'])
   })
 })

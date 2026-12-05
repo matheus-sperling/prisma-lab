@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { QUALITY_LEVELS, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { MAX_CURSOR_SPEED, QUALITY_LEVELS, getCursorVelocity, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('modelo do tecido de candles', () => {
   it('soma uma onda nova ao entrar de novo, em vez de reiniciar a que está correndo', () => {
@@ -112,5 +112,41 @@ describe('mira do cursor', () => {
     for (let i = 0; i < 300; i++) glow = getCursorGlow(glow, false, 1 / 60)
     expect(glow).toBeGreaterThanOrEqual(0)
     expect(glow).toBeLessThan(0.01)
+  })
+
+  it('a velocidade do cursor fica parada quando o mouse não se mexe', () => {
+    const point = { x: 0.2, y: -0.1 }
+    expect(getCursorVelocity({ x: 0, y: 0 }, point, point, 1 / 60)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('com movimento constante a velocidade converge para a real', () => {
+    let velocity = { x: 0, y: 0 }
+    let position = { x: 0, y: 0 }
+    for (let i = 0; i < 120; i++) {
+      const next = { x: position.x + 0.5 / 60, y: position.y - 0.25 / 60 }
+      velocity = getCursorVelocity(velocity, position, next, 1 / 60)
+      position = next
+    }
+    expect(velocity.x).toBeCloseTo(0.5, 3)
+    expect(velocity.y).toBeCloseTo(-0.25, 3)
+  })
+
+  it('sem tempo decorrido a velocidade não muda', () => {
+    const previous = { x: 0.3, y: 0.1 }
+    expect(getCursorVelocity(previous, { x: 0, y: 0 }, { x: 1, y: 1 }, 0)).toEqual(previous)
+  })
+
+  it('um salto brusco não passa da velocidade máxima', () => {
+    let velocity = { x: 0, y: 0 }
+    for (let i = 0; i < 60; i++) velocity = getCursorVelocity(velocity, { x: 0, y: 0 }, { x: 10, y: 0 }, 1 / 60)
+    expect(Math.hypot(velocity.x, velocity.y)).toBeLessThanOrEqual(MAX_CURSOR_SPEED + 1e-9)
+    expect(velocity.x).toBeCloseTo(MAX_CURSOR_SPEED, 2)
+  })
+
+  it('com o mouse parado a velocidade decai até zero', () => {
+    let velocity = { x: 1, y: -1 }
+    const point = { x: 0, y: 0 }
+    for (let i = 0; i < 120; i++) velocity = getCursorVelocity(velocity, point, point, 1 / 60)
+    expect(Math.hypot(velocity.x, velocity.y)).toBeLessThan(1e-3)
   })
 })
