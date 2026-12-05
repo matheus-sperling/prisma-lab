@@ -4,7 +4,7 @@ useHead({ title: 'Entrar · Prisma Lab' })
 
 const route = useRoute()
 const { loggedIn } = useUserSession()
-if (loggedIn.value && !route.query.google) await navigateTo('/')
+if (loggedIn.value && !route.query.google) await navigateTo('/painel')
 
 const messages: Record<string, string> = {
   cancelada: 'Entrada cancelada. Você pode tentar novamente.',

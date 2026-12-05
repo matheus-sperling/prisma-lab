@@ -269,7 +269,7 @@ export function enterAccessScreen(screen: HTMLElement | null): (() => void) | un
     if (brand) timeline.from(brand, { autoAlpha: 0, y: 8, duration: .5 }, .25)
     const eyebrow = screen.querySelector('.access-eyebrow')
     if (eyebrow) timeline.from(eyebrow, { autoAlpha: 0, x: -8, duration: .45 }, .32)
-    const title = screen.querySelector('.access-card h1')
+    const title = screen.querySelector('.access-card .access-title')
     if (title) splitTitle(timeline, title, .36)
     const rest = screen.querySelectorAll('.access-description, .access-actions > *')
     if (rest.length) timeline.from(rest, { autoAlpha: 0, y: 10, duration: .5, stagger: .07 }, .55)

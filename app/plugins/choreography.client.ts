@@ -15,9 +15,11 @@ export default defineNuxtPlugin((nuxtApp) => {
   nuxtApp.hook('page:finish', () => {
     const main = content()
     const isEntering = isFirstPage
-    if (isFirstPage) {
+    // Só a primeira página com o shell consome a entrada completa: quem chega pela landing
+    // (sem layout) e navega para o painel ainda vê o shell entrar.
+    if (isFirstPage && main) {
       isFirstPage = false
-      enterShell(main?.closest<HTMLElement>('.app-shell') ?? null)
+      enterShell(main.closest<HTMLElement>('.app-shell'))
     }
     // Telas de acesso (sem layout) têm a própria entrada na TelaAcesso.
     if (main) {

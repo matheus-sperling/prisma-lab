@@ -108,7 +108,7 @@ async function signOut() {
               <LabNavigation :groups="groups" @navigate="closeMenuAfterTap" @sign-out="signOut" />
             </template>
           </UDrawer>
-          <LabBrand to="/" />
+          <LabBrand to="/painel" />
         </div>
         <div class="environment-label">
           <UIcon name="i-lucide-flask-conical" aria-hidden="true" />

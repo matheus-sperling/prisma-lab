@@ -454,7 +454,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 
 /* Entrada das telas: a coreografia é do GSAP (composables/choreography.ts). Até ela assumir,
    o HTML do servidor fica escondido para não piscar; se o JS não vier, tudo aparece sozinho. */
-[data-choreography='pending'] :is(.sidebar-inner, .top-bar, .page-content, .app-footer, .access-veil, .access-card, .access-footer) {
+[data-choreography='pending'] :is(.sidebar-inner, .top-bar, .page-content, .app-footer, .access-veil, .access-card, .access-footer, .landing-topbar, .landing-hero, .landing-rail) {
   opacity: 0;
   animation: choreography-fallback .3s ease 1.6s forwards;
 }

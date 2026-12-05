@@ -1,159 +1,283 @@
 <script setup lang="ts">
-import { PORTFOLIO } from '#shared/data/portfolio'
-import { formatCompact, formatDateTime, formatMoney, formatPercent, formatPrice } from '../utils/format'
+// Landing pública: vitrine da pesquisa e porta do laboratório. Um canvas fixo com a cena do prisma
+// fica atrás do texto; a rolagem leva a câmera pelas 7 paradas. Resultados só dentro do lab.
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { SplitText } from 'gsap/SplitText'
+import { releaseChoreography } from '~/composables/choreography'
+import { STOP_COUNT } from '~/utils/prism-scene/model'
 
-const { state, canManage, error } = useLab()
-const market = useMarket()
-const openExperiments = computed(() => state.value?.experiments.filter(row => row.experiment.status !== 'closed') ?? [])
-const balances = computed(() => state.value?.positions.filter(position => openExperiments.value.some(row => row.experiment.id === position.experimentId)) ?? [])
-const equity = computed(() => balances.value.reduce((sum, p) => sum + Number(p.cash) + Number(p.quantity) * (market.tickers.value[p.symbol]?.price ?? Number(p.markPrice)), 0))
-const budget = computed(() => openExperiments.value.reduce((sum, row) => sum + Number(row.experiment.budget), 0))
-const result = computed(() => equity.value - budget.value)
-const openPositions = computed(() => balances.value.filter(p => Number(p.quantity) > 0).length)
-const completedBacktests = computed(() => state.value?.backtests.filter(backtest => backtest.status === 'completed') ?? [])
-const experimentName = (id: string) => state.value?.experiments.find(row => row.experiment.id === id)?.experiment.name ?? 'Experimento'
-const watchlist = computed(() => PORTFOLIO.slice(0, 6).map(coin => ({ ...coin, ticker: market.tickers.value[coin.symbol] })))
-const maxVolume = computed(() => Math.max(1, ...watchlist.value.map(coin => coin.ticker?.quoteVolume ?? 0)))
-const formatSignedMoney = (value: number) => `${value > 0 ? '+' : ''}${formatMoney(value)}`
-async function openMarket(symbol: string) {
-  market.select(symbol)
-  await navigateTo('/mercado')
+definePageMeta({ layout: false })
+useSeoMeta({
+  title: LANDING_SEO.title,
+  description: LANDING_SEO.description,
+  ogTitle: LANDING_SEO.title,
+  ogDescription: LANDING_SEO.description,
+  ogType: 'website',
+})
+
+const { loggedIn } = useUserSession()
+const [opening, ...middleStops] = LANDING_STOPS
+// A última parada não é um bloco de texto: é a própria tela de login, que entra no fim do voo.
+const door = middleStops.pop()!
+const stops = middleStops
+const authorshipRows = computed(() => [
+  { label: 'Autor', value: AUTHORSHIP.author },
+  { label: 'Orientador', value: AUTHORSHIP.advisor },
+  { label: 'Trabalho', value: AUTHORSHIP.thesisTitle },
+  { label: 'Curso', value: AUTHORSHIP.course },
+  { label: 'Instituição', value: AUTHORSHIP.institution },
+  { label: 'Ano', value: AUTHORSHIP.year },
+])
+
+const page = ref<HTMLElement | null>(null)
+const progress = ref(0)
+const activeStop = ref(0)
+const isReduced = ref(false)
+const isSceneReady = ref(false)
+const hasFallback = ref(false)
+/** 0..1: quanto a tela de login já tomou o lugar do prisma (do meio da autoria até a porta). */
+const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - (STOP_COUNT - 2.5)) / 1.5))
+// O tecido de candles do login só monta perto do fim, para não rodar dois WebGL a página toda.
+const hasDoor = ref(false)
+watch(() => activeStop.value >= STOP_COUNT - 2 || doorReveal.value > 0, (isNear) => { if (isNear) hasDoor.value = true })
+let context: gsap.Context | undefined
+let reducedQuery: MediaQueryList | undefined
+
+function handleReducedChange() {
+  isReduced.value = !!reducedQuery?.matches
+  setupScroll()
 }
+
+/**
+ * Liga a rolagem à cena. Normal: a câmera acompanha a rolagem com um leve atraso (scrub).
+ * "Reduzir movimento" (só nesta cena; o resto do app segue a decisão do projeto): sem voo, a cena
+ * pula para a parada visível e o canvas troca com um esmaecer curto.
+ */
+function setupScroll() {
+  context?.revert()
+  const root = page.value
+  if (!root) return
+  context = gsap.context(() => {
+    const track = root.querySelector('.landing-stops')
+    const sections = gsap.utils.toArray<HTMLElement>('.landing-stop', root)
+    sections.forEach((section, index) => {
+      ScrollTrigger.create({
+        trigger: section,
+        start: 'top 55%',
+        end: 'bottom 45%',
+        onToggle: (self) => { if (self.isActive) activeStop.value = index },
+      })
+    })
+    if (isReduced.value) return
+    const state = { progress: progress.value }
+    gsap.to(state, {
+      progress: 1,
+      ease: 'none',
+      scrollTrigger: { trigger: track, start: 'top top', end: 'bottom bottom', scrub: .9 },
+      onUpdate: () => { progress.value = state.progress },
+    })
+  }, root)
+}
+
+watch(activeStop, (stop) => {
+  if (isReduced.value) progress.value = stop / (STOP_COUNT - 1)
+})
+
+/** Entrada da abertura: o letreiro acende em pontos, o texto sobe palavra por palavra, os botões depois. */
+function enterOpening(root: HTMLElement) {
+  return gsap.context(() => {
+    const timeline = gsap.timeline({ defaults: { ease: 'expo.out', clearProps: 'opacity,visibility,transform,filter' } })
+    timeline.from('.landing-topbar', { autoAlpha: 0, y: -10, duration: .6 }, .1)
+    timeline.from('.landing-wordmark', { autoAlpha: 0, filter: 'blur(10px)', scale: 1.04, duration: 1.1 }, .15)
+    const lead = root.querySelector('.landing-lead')
+    if (lead) {
+      const split = SplitText.create(lead, { type: 'words', mask: 'words' })
+      timeline.from(split.words, { yPercent: 115, duration: .62, stagger: .03, onComplete: () => split.revert() }, .45)
+    }
+    timeline.from('.landing-hero .landing-text, .landing-hero .landing-actions > *', { autoAlpha: 0, y: 10, duration: .5, stagger: .07 }, .7)
+    timeline.from('.landing-rail', { autoAlpha: 0, duration: .6 }, 1)
+  }, root)
+}
+
+let openingContext: gsap.Context | undefined
+onMounted(() => {
+  gsap.registerPlugin(ScrollTrigger, SplitText)
+  const root = page.value
+  if (root) openingContext = enterOpening(root)
+  releaseChoreography()
+  reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
+  isReduced.value = reducedQuery.matches
+  reducedQuery.addEventListener('change', handleReducedChange)
+  setupScroll()
+  // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
+  document.fonts?.ready.then(() => ScrollTrigger.refresh())
+  if (import.meta.dev) {
+    const missing = getMissingAuthorship(AUTHORSHIP)
+    if (missing.length) console.warn(`[landing] Autoria ainda provisória: ${missing.join(', ')} (app/utils/landing-content.ts)`)
+  }
+})
+
+onBeforeUnmount(() => {
+  reducedQuery?.removeEventListener('change', handleReducedChange)
+  openingContext?.revert()
+  context?.revert()
+})
 </script>
 
 <template>
-  <PageTitle title="Visão geral" description="Acompanhe o capital em teste, as cotações e as últimas operações do laboratório.">
-    <UButton v-if="canManage" :to="{ path: '/operacoes', query: { novo: '1' } }" icon="i-lucide-plus">Novo experimento demo</UButton>
-  </PageTitle>
-  <div class="page-stack">
-    <dl class="metrics-grid" data-tilt aria-label="Resumo do laboratório">
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-wallet" aria-hidden="true" /> Patrimônio em teste</dt>
-        <dd class="metric-value"><AnimatedCounter v-if="state" :value="equity" :formatter="formatMoney" /><template v-else>—</template><small>USDT</small></dd>
-        <dd class="metric-footer">{{ state ? `${openExperiments.length} ${openExperiments.length === 1 ? 'experimento aberto' : 'experimentos abertos'}` : 'Capital dos experimentos demo' }}</dd>
-      </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-trending-up" aria-hidden="true" /> Resultado demo</dt>
-        <dd class="metric-value" :class="{ positive: state && result > 0, negative: state && result < 0 }">
-          <AnimatedCounter v-if="state" :value="result" :formatter="formatSignedMoney" /><template v-else>—</template><small>USDT</small>
-        </dd>
-        <dd class="metric-footer">
-          <template v-if="budget">
-            <span class="card-sheet" :class="{ positive: result > 0, negative: result < 0 }">{{ formatPercent(result / budget * 100) }}</span> sobre o capital inicial
-          </template>
-          <template v-else>Patrimônio menos capital inicial</template>
-        </dd>
-      </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-chart-no-axes-combined" aria-hidden="true" /> Posições abertas</dt>
-        <dd class="metric-value"><AnimatedCounter v-if="state" :value="openPositions" /><template v-else>—</template></dd>
-        <dd class="metric-footer">Carteira de 40 pares Spot / USDT</dd>
-      </div>
-      <div class="metric-card">
-        <dt class="metric-top"><UIcon name="i-lucide-flask-conical" aria-hidden="true" /> Testes concluídos</dt>
-        <dd class="metric-value"><AnimatedCounter v-if="state" :value="completedBacktests.length" /><template v-else>—</template></dd>
-        <dd class="metric-footer">{{ state?.backtests.some(backtest => backtest.status === 'running') ? 'Há um teste em processamento' : 'Testes históricos finalizados' }}</dd>
-      </div>
-    </dl>
-    <div class="chart-layout">
-      <MarketPanel />
-      <OrderPanel class="overview-order" />
+  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady }">
+    <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
+
+    <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
+      <PrismFallback class="landing-fallback" />
+      <PrismSceneCanvas v-if="!hasFallback" :progress="progress" :is-reduced="isReduced" :is-paused="doorReveal >= 1" @ready="isSceneReady = true" @fallback="hasFallback = true; isSceneReady = false" />
+      <div class="landing-veil" />
     </div>
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Últimas ordens demo</h2>
-        <NuxtLink to="/operacoes#historico" class="text-link">Ver histórico <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
-      </div>
-      <OrderTable :limit="5" />
-    </section>
-    <div class="bottom-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Carteira de pesquisa</h2>
-            <p>Primeiros ativos da seleção por liquidez e frequência.</p>
+
+    <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
+      <LabBrand />
+      <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
+      <UButton v-else to="#porta" size="md" color="neutral" variant="outline">Entrar</UButton>
+    </header>
+
+    <main class="landing-stops">
+      <section id="abertura" class="landing-stop landing-hero" :class="{ 'is-active': activeStop === 0 }" aria-labelledby="abertura-titulo">
+        <div class="landing-block">
+          <h1 id="abertura-titulo" class="landing-wordmark">Prisma Lab</h1>
+          <p class="landing-lead">{{ opening!.title }}</p>
+          <p class="landing-text">{{ opening!.text }}</p>
+          <div class="landing-actions">
+            <UButton to="#luz" color="neutral" variant="ghost" trailing-icon="i-lucide-arrow-down">Como funciona</UButton>
           </div>
-          <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
         </div>
-        <div class="table-wrapper">
-          <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa" data-rows="simple">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th scope="col" role="columnheader">Ativo</th>
-                <th scope="col" role="columnheader" class="align-right">Preço (USDT)</th>
-                <th scope="col" role="columnheader" class="align-right">Variação 24h</th>
-                <th scope="col" role="columnheader" class="align-right">Volume 24h</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              <tr v-for="coin in watchlist" :key="coin.symbol" role="row">
-                <td role="cell" class="table-identity">
-                  <button type="button" class="table-coin active-button" @click="openMarket(coin.symbol)">
-                    <CoinAvatar :asset="coin.asset" small />
-                    <span class="table-name"><strong>{{ coin.name }}</strong><small>{{ coin.asset }} / USDT</small></span>
-                    <span class="sr-only">Abrir gráfico</span>
-                  </button>
-                </td>
-                <td role="cell" class="align-right main-cell" data-label="Preço (USDT)">
-                  {{ coin.ticker ? formatPrice(coin.ticker.price) : '—' }}
-                  <span class="mobile-only" :class="{ positive: coin.ticker && coin.ticker.changePercent > 0, negative: coin.ticker && coin.ticker.changePercent < 0 }">{{ formatPercent(coin.ticker?.changePercent) }}</span>
-                </td>
-                <td role="cell" class="align-right desktop-cell" :class="{ positive: coin.ticker && coin.ticker.changePercent > 0, negative: coin.ticker && coin.ticker.changePercent < 0 }" data-label="Variação 24h">{{ formatPercent(coin.ticker?.changePercent) }}</td>
-                <td role="cell" class="align-right muted desktop-cell" data-label="Volume 24h">
-                  <span class="volume-cell">
-                    {{ coin.ticker ? formatCompact(coin.ticker.quoteVolume) : '—' }}
-                    <span class="volume-bar" aria-hidden="true"><i :style="{ width: `${coin.ticker ? Math.max(4, coin.ticker.quoteVolume / maxVolume * 100) : 0}%` }" /></span>
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="table-footer"><span>Fonte das cotações · Binance Spot</span></div>
       </section>
-      <section class="panel">
-        <div class="panel-header">
-          <div><h2>Sinais recentes</h2><p>Decisões calculadas no fechamento das velas.</p></div>
-        </div>
-        <div v-if="!state && error" class="loading-line" role="status">Sinais indisponíveis.</div>
-        <LoadingSkeleton v-else-if="!state" variant="list" :quantity="4" label="Carregando sinais…" />
-        <ul v-else-if="state.signals.length" class="activity-list">
-          <li v-for="signal in state.signals.slice(0, 6)" :key="signal.id" class="activity-item">
-            <StatusBadge :status="signal.decision" />
-            <div>
-              <strong>{{ signal.symbol.replace('USDT', ' / USDT') }}</strong>
-              <p class="help">{{ signal.reason }}</p>
-              <div class="meta-text mt-1">{{ experimentName(signal.experimentId) }} · {{ formatDateTime(signal.createdAt) }}</div>
+
+      <section
+        v-for="(stop, index) in stops" :id="stop.id" :key="stop.id"
+        class="landing-stop" :class="{ 'is-active': activeStop === index + 1 }" :aria-labelledby="`${stop.id}-titulo`">
+        <div class="landing-block">
+          <h2 :id="`${stop.id}-titulo`">{{ stop.title }}</h2>
+          <p class="landing-text">{{ stop.text }}</p>
+
+          <dl v-if="stop.id === 'autoria'" class="landing-authorship">
+            <div v-for="row in authorshipRows" :key="row.label">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
             </div>
-          </li>
-        </ul>
-        <div v-else class="empty-state">
-          <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-radio" /></span>
-          <h3>Nenhum sinal registrado</h3>
-          <p>Os sinais e seus motivos aparecem quando um experimento começa a avaliar as regras da estratégia.</p>
-          <NuxtLink to="/estrategias" class="text-link">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
-        </div>
-        <div v-if="state" class="table-footer">
-          <span>{{ state?.settings.isTradingEnabled ? 'Envio demo habilitado' : 'Envio demo suspenso' }}</span>
-          <span>{{ state?.settings.lastWorkerAt ? formatDateTime(state.settings.lastWorkerAt) : 'Sem processamento recente' }}</span>
+          </dl>
+
         </div>
       </section>
-    </div>
+
+      <!-- Fim do voo: a tela de login de sempre, com o tecido de candles surgindo por trás. -->
+      <section :id="door.id" class="landing-stop landing-door" :class="{ 'is-active': activeStop === STOP_COUNT - 1 }" :style="{ '--door-reveal': doorReveal }" aria-label="Entrar no laboratório">
+        <AccessScreen v-if="hasDoor" :title="door.title" :description="door.text" is-embedded>
+          <UButton v-if="loggedIn" to="/painel" size="lg" block trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
+          <GoogleSignInButton v-else to="/api/auth/google" />
+        </AccessScreen>
+      </section>
+    </main>
+
+    <nav class="landing-rail" aria-label="Paradas da página">
+      <a v-for="(stop, index) in LANDING_STOPS" :key="stop.id" :href="`#${stop.id}`" :aria-current="activeStop === index ? 'step' : undefined">
+        <span class="sr-only">{{ index === 0 ? 'Início' : stop.title }}</span>
+      </a>
+    </nav>
+
   </div>
 </template>
 
 <style scoped>
-.active-button { min-height: 2.75rem; }
-/* No celular o boleto fica só no Mercado, para a visão geral não virar um rolo. */
-@media (max-width: 48rem) { .overview-order { display: none; } }
-.active-button:hover strong { color: var(--accent); }
-/* Sinais como linha do tempo: um trilho vertical ligando os eventos. */
-.activity-list { position: relative; padding: .5rem var(--panel-gap); }
-.activity-list::before { position: absolute; inset: 1.4rem auto 1.4rem calc(var(--panel-gap) + 2.1rem); width: 1px; content: ''; background: linear-gradient(var(--line), var(--soft-line)); }
-.activity-item { position: relative; display: flex; align-items: start; gap: .75rem; padding: .8rem 0; overflow-wrap: anywhere; }
-.activity-item .status-badge { flex: none; min-width: 4.25rem; justify-content: center; margin-top: .05rem; background: var(--panel); }
-.activity-item strong { font-size: .875rem; font-weight: 560; }
-.volume-cell { display: inline-grid; justify-items: end; gap: .3rem; }
-.volume-bar { display: block; width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(255 255 255 / .06); }
-.volume-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--accent-rgb) / .35), var(--accent)); }
+.landing { position: relative; isolation: isolate; min-height: 100dvh; background: var(--background); color: var(--text); }
+
+.landing-skip { position: fixed; top: .75rem; left: .75rem; z-index: 30; padding: .5rem .85rem; border-radius: var(--control-radius); background: var(--accent); color: var(--on-accent); font-weight: 600; translate: 0 -200%; }
+.landing-skip:focus-visible { translate: 0 0; }
+
+/* Palco fixo: prisma em CSS por baixo, canvas 3D por cima quando estiver pronto. */
+.landing-stage { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+@supports (height: 100lvh) { .landing-stage { bottom: auto; height: 100lvh; } }
+.landing-fallback { transition: opacity .9s ease; }
+.is-scene-ready .landing-fallback { opacity: 0; }
+/* Escurece o lado do texto para ele ler bem sobre o feixe e os raios. */
+.landing-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(7 8 10 / .82), rgb(7 8 10 / .35) 38%, transparent 60%),
+    linear-gradient(0deg, rgb(7 8 10 / .7), transparent 22%);
+}
+
+.landing-topbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: max(1rem, env(safe-area-inset-top)) var(--page-margin) 1rem;
+  background: linear-gradient(180deg, rgb(7 8 10 / .75), transparent);
+}
+
+.landing-stop {
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  padding: 6rem var(--page-margin) 4rem;
+}
+.landing-block { width: min(100%, 34rem); transition: opacity .5s cubic-bezier(.16, 1, .3, 1), translate .5s cubic-bezier(.16, 1, .3, 1); }
+/* A parada fora de foco apaga, sem sumir: quem rola rápido ainda lê. */
+.landing-stop:not(.is-active) .landing-block { opacity: .28; }
+
+.landing-wordmark {
+  margin-bottom: 1.5rem;
+  font-family: var(--font-mono);
+  font-size: clamp(3rem, 7.5vw, 6.25rem);
+  font-weight: 800;
+  line-height: .9;
+  letter-spacing: -.02em;
+  text-transform: uppercase;
+  /* Letreiro de LED: o texto vira uma grade de pontos acesos (o texto real continua no DOM). */
+  background: radial-gradient(circle, var(--text) 42%, transparent 48%) 0 0 / .1em .1em;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 18px rgb(255 255 255 / .12));
+}
+.landing-hero { align-items: flex-end; }
+.landing-lead { max-width: 22ch; margin-bottom: 1rem; font-size: clamp(1.5rem, 2.6vw, 2.125rem); font-weight: 600; line-height: 1.12; letter-spacing: -.03em; text-wrap: balance; }
+.landing-stop h2 { max-width: 20ch; margin-bottom: 1rem; font-size: clamp(2rem, 4.4vw, 3.5rem); font-weight: 640; line-height: 1.02; letter-spacing: -.045em; text-wrap: balance; }
+.landing-text { max-width: 46ch; color: var(--muted-text); font-size: 1.0625rem; line-height: 1.6; text-wrap: pretty; }
+.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 2rem; }
+
+/* A porta é a tela de login inteira: sem padding nem véu próprios, fundo transparente para o
+   prisma esmaecer por trás enquanto o tecido de candles acende. */
+.landing-door { display: block; padding: 0; }
+.landing-door :deep(.access-screen) { background: transparent; }
+.landing-door :deep(:is(.candle-fabric-host, .access-veil)) { opacity: var(--door-reveal, 0); }
+.landing-door:not(.is-active) .landing-block { opacity: 1; }
+
+.landing-authorship { display: grid; gap: .1rem; margin-top: 2rem; border-top: 1px solid var(--line); }
+.landing-authorship > div { display: grid; grid-template-columns: 7.5rem 1fr; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid var(--soft-line); }
+.landing-authorship dt { color: var(--muted); font-size: .875rem; }
+.landing-authorship dd { color: var(--text); font-weight: 520; }
+
+/* Trilho das paradas: mostra onde se está no voo e leva direto a qualquer parada. */
+.landing-rail { position: fixed; top: 50%; right: max(.75rem, calc(var(--page-margin) / 2)); z-index: 20; display: grid; gap: .25rem; translate: 0 -50%; }
+.landing-rail a { display: grid; place-items: center; width: 2rem; height: 1.75rem; border-radius: .5rem; }
+.landing-rail a::before { content: ""; width: .375rem; height: .375rem; border-radius: 50%; background: rgb(255 255 255 / .28); transition: background-color .2s ease, scale .2s ease; }
+.landing-rail a:hover::before { background: rgb(255 255 255 / .6); }
+.landing-rail a[aria-current]::before { background: var(--accent); scale: 1.5; }
+.landing-rail a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+
+/* Celular: a cena fica em cima, o texto embaixo, com o véu de baixo para cima. */
+@media (max-width: 720px) {
+  .landing-stop { align-items: flex-end; padding-bottom: 5rem; }
+  .landing-veil { background: linear-gradient(0deg, rgb(7 8 10 / .92), rgb(7 8 10 / .6) 45%, transparent 70%); }
+  .landing-rail { display: none; }
+  .landing-door { padding: 0; }
+  .landing-authorship > div { grid-template-columns: 1fr; gap: .15rem; }
+}
 </style>

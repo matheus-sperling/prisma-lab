@@ -145,7 +145,7 @@ async function showScheduler() {
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
     <p>Avaliadores acompanham a pesquisa sem alterar o laboratório. Você pode consultar a carteira, os testes e as operações.</p>
-    <NuxtLink to="/" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+    <NuxtLink to="/painel" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
   </section>
   <div v-else ref="content" class="detail-layout">
     <SectionNavigation :sections="sections" />

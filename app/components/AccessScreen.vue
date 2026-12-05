@@ -1,10 +1,30 @@
 <script setup lang="ts">
-defineProps<{ title: string; description?: string }>()
+// `isEmbedded`: a mesma tela no fim da landing. O título vira h2 (a landing já tem o h1) e a
+// entrada só toca quando o cartão aparece na rolagem, não ao montar.
+const props = defineProps<{ title: string; description?: string; isEmbedded?: boolean }>()
 const card = ref<HTMLElement | null>(null)
 const screen = ref<HTMLElement | null>(null)
 let undo: (() => void) | undefined
-onMounted(() => { undo = enterAccessScreen(screen.value) })
-onBeforeUnmount(() => undo?.())
+let observer: IntersectionObserver | undefined
+onMounted(() => {
+  if (!props.isEmbedded) {
+    undo = enterAccessScreen(screen.value)
+    return
+  }
+  // Escondida até a entrada, para o cartão não aparecer pronto e depois sumir para entrar.
+  screen.value?.classList.add('is-waiting')
+  observer = new IntersectionObserver(([entry]) => {
+    if (!entry?.isIntersecting) return
+    observer?.disconnect()
+    screen.value?.classList.remove('is-waiting')
+    undo = enterAccessScreen(screen.value)
+  }, { threshold: .35 })
+  if (card.value) observer.observe(card.value)
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  undo?.()
+})
 </script>
 
 <template>
@@ -16,7 +36,7 @@ onBeforeUnmount(() => undo?.())
       <LabBrand />
       <div class="access-header">
         <p class="access-eyebrow">Laboratório de estratégias cripto</p>
-        <h1>{{ title }}</h1>
+        <component :is="isEmbedded ? 'h2' : 'h1'" class="access-title">{{ title }}</component>
         <p v-if="description" class="access-description">{{ description }}</p>
       </div>
       <div class="access-actions">
@@ -46,6 +66,7 @@ onBeforeUnmount(() => undo?.())
   user-select: none;
 }
 .access-screen :is(input, textarea) { user-select: text; }
+.access-screen.is-waiting :is(.access-card, .access-footer) { opacity: 0; }
 
 /* Escurece só o centro, onde fica o cartão: o tecido continua vivo nas bordas. */
 .access-veil {
@@ -153,7 +174,7 @@ onBeforeUnmount(() => undo?.())
   letter-spacing: .08em;
   text-transform: uppercase;
 }
-.access-card h1 { font-size: 2.125rem; line-height: 1.1; }
+.access-card .access-title { font-size: 2.125rem; font-weight: 600; line-height: 1.1; letter-spacing: -.04em; text-wrap: balance; }
 .access-description { color: var(--muted); font-size: .9375rem; max-width: 36ch; }
 
 .access-actions { display: grid; justify-items: start; gap: 1rem; }
@@ -189,7 +210,7 @@ onBeforeUnmount(() => undo?.())
     transform: none;
   }
   .access-header { gap: .65rem; }
-  .access-card h1 { font-size: 1.875rem; }
+  .access-card .access-title { font-size: 1.875rem; }
   .access-description { max-width: none; font-size: 1rem; line-height: 1.5; }
   .access-actions { gap: .85rem; }
   .access-actions :deep(.google-sign-in) { min-height: 3.25rem; font-size: 1rem; }

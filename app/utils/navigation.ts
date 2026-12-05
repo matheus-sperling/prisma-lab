@@ -6,7 +6,7 @@ export const NAVIGATION_GROUPS: NavigationGroup[] = [
   {
     title: 'Acompanhamento',
     links: [
-      { to: '/', label: 'Visão geral', icon: 'i-lucide-layout-dashboard' },
+      { to: '/painel', label: 'Visão geral', icon: 'i-lucide-layout-dashboard' },
       { to: '/mercado', label: 'Mercado ao vivo', icon: 'i-lucide-chart-candlestick' },
       { to: '/operacoes', label: 'Operações demo', icon: 'i-lucide-arrow-left-right' },
     ],

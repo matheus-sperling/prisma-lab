@@ -31,7 +31,7 @@ const google = defineOAuthGoogleEventHandler({
         avatarUrl: profile.avatarUrl ?? undefined,
       },
     }, { maxAge: duration })
-    return sendRedirect(event, '/')
+    return sendRedirect(event, '/painel')
   },
   onError(event) {
     deleteCookie(event, INVITE_COOKIE, COOKIE_PATH)

@@ -13,7 +13,7 @@ const userRole = computed(() => getRoleLabel(user.value?.role))
 
 <template>
   <div class="sidebar-inner">
-    <LabBrand to="/" @click="$emit('navigate')" />
+    <LabBrand to="/painel" @click="$emit('navigate')" />
     <nav class="navigation-list" aria-label="Navegação principal">
       <div v-for="group in groups" :key="group.title" class="navigation-group">
         <p class="navigation-group-title">{{ group.title }}</p>

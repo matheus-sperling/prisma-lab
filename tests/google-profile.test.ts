@@ -80,7 +80,7 @@ describe('Entrada no laboratório pelo Google', () => {
       secure: { googleSubject: profile.sub },
       user: { id: 'admin:google', role: 'admin', name: profile.name, email: profile.email, avatarUrl: profile.picture },
     }, { maxAge: 86400 })
-    expect(simulated.sendRedirect).toHaveBeenCalledWith(event, '/')
+    expect(simulated.sendRedirect).toHaveBeenCalledWith(event, '/painel')
   })
 
   it('abre uma sessão de orientador limitada à validade do convite', async () => {
