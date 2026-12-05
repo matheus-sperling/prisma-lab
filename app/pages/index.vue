@@ -228,7 +228,18 @@ onBeforeUnmount(() => {
 }
 .landing-block { width: min(100%, 34rem); transition: opacity .5s cubic-bezier(.16, 1, .3, 1), translate .5s cubic-bezier(.16, 1, .3, 1); }
 /* A parada fora de foco apaga, sem sumir: quem rola rápido ainda lê. */
-.landing-stop:not(.is-active) .landing-block { opacity: .28; }
+.landing-stop:not(.is-active) .landing-block { opacity: .45; }
+/* Texto sobre a cena: um painel de vidro escuro atrás, para ler bem com qualquer coisa passando
+   por trás (feixe, raios, moedas). A abertura e a porta têm composição própria. */
+.landing-stop:not(.landing-hero, .landing-door) .landing-block {
+  padding: clamp(1.25rem, 2.6vw, 2rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgb(7 8 10 / .72);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: var(--floating-shadow);
+}
 
 .landing-wordmark {
   margin-bottom: 1.5rem;
@@ -260,7 +271,7 @@ onBeforeUnmount(() => {
 
 .landing-authorship { display: grid; gap: .1rem; margin-top: 2rem; border-top: 1px solid var(--line); }
 .landing-authorship > div { display: grid; grid-template-columns: 7.5rem 1fr; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid var(--soft-line); }
-.landing-authorship dt { color: var(--muted); font-size: .875rem; }
+.landing-authorship dt { color: var(--muted-text); font-size: .875rem; }
 .landing-authorship dd { color: var(--text); font-weight: 520; }
 
 /* Trilho das paradas: mostra onde se está no voo e leva direto a qualquer parada. */
