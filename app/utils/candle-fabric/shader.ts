@@ -327,7 +327,10 @@ void main() {
       }
     }
     float lensMask = lensStrength * (1. - smoothstep(.8 * lensRadius, 1.2 * lensRadius, length(toCursor)));
-    vec3 lensColor = BACKGROUND * .5 + glyphs * (.45 + .55 * I) * mix(vec3(1.), iridescence, .08);
+    // O brilho dos glifos cai com a intensidade ao quadrado: no app (tecido apagado) os pontos ficam
+    // discretos como o resto do fundo; no login (tecido aceso) continuam como antes.
+    float glyphBrightness = .19 + 1.1 * I * I;
+    vec3 lensColor = BACKGROUND * .5 + glyphs * glyphBrightness * mix(vec3(1.), iridescence, .08);
     color = mix(color, lensColor, lensMask);
   }
 
