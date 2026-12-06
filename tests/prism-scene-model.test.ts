@@ -130,10 +130,11 @@ describe('modelo da cena do prisma', () => {
     }
   })
 
-  it('começa no celular sem a refração cara e nunca volta a subir de qualidade', () => {
+  it('começa no celular sem a superfície líquida animada e nunca volta a subir de qualidade', () => {
     expect(getInitialTier({ isMobile: true, cpuCount: 8 })).not.toBe('high')
     expect(getInitialTier({ isMobile: false, cpuCount: 8 })).toBe('high')
-    expect(QUALITY_TIERS.low.hasTransmission).toBe(false)
+    expect(QUALITY_TIERS.low.hasLiquidSurface).toBe(false)
+    expect(QUALITY_TIERS.high.hasLiquidSurface).toBe(true)
     expect(getNextTier('high', 40)).toBe('medium')
     expect(getNextTier('medium', 40)).toBe('low')
     expect(getNextTier('low', 40)).toBe('low')

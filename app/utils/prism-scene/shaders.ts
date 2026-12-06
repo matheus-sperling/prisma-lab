@@ -1,7 +1,8 @@
-// GLSL da cena da landing: a fumaça do fundo, o feixe de luz e o leque do espectro. O feixe e o
-// leque são luz atravessando a fumaça: o brilho é modulado pelo mesmo ruído que move a névoa.
+// GLSL da cena da landing: o fundo de candles em ASCII, o feixe de luz e o leque do espectro. O feixe
+// e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
+import { GLSL_CANDLE_CHART, GLSL_FABRIC, GLSL_GLYPH } from '../candle-fabric/shader'
 
-/** Ruído de valor 2D e fbm de 3 oitavas, compartilhados pelos três shaders. */
+/** Ruído de valor 2D e fbm de 3 oitavas, do feixe e do leque. */
 const NOISE = /* glsl */ `
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -23,7 +24,7 @@ float fbm(vec2 p) {
 `
 
 /** Plano em tela cheia, desenhado no fundo (profundidade máxima) e antes de tudo. */
-export const SMOKE_VERTEX = /* glsl */ `
+export const BACKDROP_VERTEX = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = uv;
@@ -31,31 +32,45 @@ void main() {
 }
 `
 
+/** Lado de cada célula do fundo ASCII e escala dos gráficos nele (maior que no tecido, para ler em células). */
+export const ASCII_CELL_PX = 10
+const ASCII_CHART_SCALE = 0.6
+
 /**
- * Fumaça preta: névoa escura que desliza devagar, um pouco mais clara onde a luz da cena passa
- * (uLight: ponto de luz na tela) e com grão de filme. uTime fica parado com "reduzir movimento".
+ * Fundo de candles em ASCII: a tela vira uma grade de células, cada uma com um glifo do mesmo
+ * gráfico de candles do tecido do login, rolando em faixas inclinadas. Corpo de candle vira traço
+ * (verde ou vermelho), a média móvel vira ponto âmbar e o vazio, ponto cinza miúdo. Tudo apagado,
+ * para não disputar com o texto e o prisma; clareia perto de onde a luz entra no prisma (uLight).
+ * uTime fica parado com "reduzir movimento".
  */
-export const SMOKE_FRAGMENT = /* glsl */ `
+export const ASCII_CANDLES_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform vec2 uResolution;
+uniform float uPixelRatio;
 uniform vec2 uLight;
 varying vec2 vUv;
-${NOISE}
+${GLSL_FABRIC}
+${GLSL_CANDLE_CHART}
+${GLSL_GLYPH}
 void main() {
+  vec2 fragment = vUv * uResolution;
+  float cell = ${ASCII_CELL_PX.toFixed(1)} * uPixelRatio;
+  vec2 center = (floor(fragment / cell) + 0.5) * cell;
+  // Espaço do tecido: centrado, y para cima, uma unidade = altura da tela.
+  vec2 p = (center - 0.5 * uResolution) / uResolution.y;
+  vec2 g = vec2(dot(p, AXIS), dot(p, NORMAL)) * ${ASCII_CHART_SCALE.toFixed(1)};
+  vec4 chart = sampleChart(g, uTime * 0.8, uResolution.y / uPixelRatio);
+  float isBody = step(0.75, chart.a);
+  // Corpo: o "|" do candle; resto: ponto do tamanho da cobertura.
+  float coverage = glyphCoverage((fragment - center) / cell, chart.a, 0.6 * isBody, vec2(0.0, 1.0), 1.2 / cell);
   vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
-  vec2 p = vUv * aspect * 2.2;
-  float drift = uTime * 0.035;
-  // Duas camadas que se deformam uma na outra: dobras de fumaça, não manchas redondas.
-  vec2 warp = vec2(fbm(p + vec2(drift, -drift * 0.6)), fbm(p * 1.3 - vec2(drift * 0.8, drift)));
-  float smoke = fbm(p * 1.1 + warp * 1.6 + vec2(drift * 0.5, 0.0));
-  smoke = smoothstep(0.32, 0.86, smoke);
-  float glow = exp(-2.4 * length((vUv - uLight) * aspect));
+  float glow = exp(-2.2 * length((vUv - uLight) * aspect));
+  vec3 ink = mix(vec3(0.2, 0.22, 0.25), chart.rgb, step(0.05, chart.a));
+  float brightness = (0.16 + 0.34 * isBody) * (0.55 + 0.9 * glow);
+  vec2 centered = vUv - 0.5;
+  float vignette = smoothstep(0.95, 0.2, length(centered * vec2(1.1, 1.0)));
   vec3 base = vec3(0.027, 0.031, 0.039);
-  vec3 lit = vec3(0.16, 0.17, 0.19);
-  vec3 color = base + lit * smoke * (0.3 + 0.45 * glow);
-  float grain = hash(vUv * uResolution + fract(uTime * 7.0) * 61.0) - 0.5;
-  color += grain * 0.018;
-  gl_FragColor = vec4(color, 1.0);
+  gl_FragColor = vec4(base + ink * coverage * brightness * (0.45 + 0.55 * vignette), 1.0);
 }
 `
 

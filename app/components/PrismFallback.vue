@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Prisma desenhado só com CSS: aparece no HTML do servidor, sem JavaScript e quando não há WebGL.
-// Mesma composição da abertura 3D: névoa escura, feixe descendo do alto à esquerda, vidro à
-// direita e o espectro saindo para baixo.
+// Mesma composição da abertura 3D: fundo escuro, feixe descendo do alto à esquerda, prisma de cromo
+// à direita e o espectro saindo para baixo.
 </script>
 
 <template>
@@ -60,10 +60,11 @@
   height: calc(var(--size) * .866);
   translate: 0 -62%;
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
-  background:
-    linear-gradient(118deg, transparent 42%, rgb(255 255 255 / .4) 49%, transparent 56%),
-    linear-gradient(160deg, rgb(255 255 255 / .16), rgb(255 255 255 / .03) 50%, rgb(var(--accent-rgb) / .08));
-  backdrop-filter: blur(3px) saturate(1.5);
+  /* Cromo: faixas de reflexo preto e branco de alto contraste, como o metal líquido da cena 3D. */
+  background: linear-gradient(
+    160deg,
+    #f2f4f7 0%, #5b6068 18%, #101215 30%, #d9dde3 44%, #2a2d33 58%, #0b0c0e 70%, #aeb3ba 86%, #3a3e45 100%
+  );
 }
 @media (max-width: 720px) {
   .prism-fallback { --size: 58vw; --center-x: 50%; --center-y: 30%; }

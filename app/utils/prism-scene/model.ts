@@ -154,12 +154,18 @@ export function getAtlasLayout(count: number) {
 
 export type QualityTier = 'high' | 'medium' | 'low'
 
-/** Alto e médio usam vidro com refração de verdade (transmission); o baixo usa um shader barato. */
-export const QUALITY_TIERS: Record<QualityTier, { pixelRatioCap: number; particleCount: number; hasTransmission: boolean }> = {
-  high: { pixelRatioCap: 2, particleCount: 2400, hasTransmission: true },
-  medium: { pixelRatioCap: 1.5, particleCount: 1200, hasTransmission: true },
-  low: { pixelRatioCap: 1, particleCount: 500, hasTransmission: false },
+/**
+ * O prisma é de metal líquido. Alto e médio ondulam a superfície na GPU; o baixo (celular fraco ou
+ * queda de desempenho) mostra o mesmo cromo parado, sem o deslocamento por vértice.
+ */
+export const QUALITY_TIERS: Record<QualityTier, { pixelRatioCap: number; particleCount: number; hasLiquidSurface: boolean }> = {
+  high: { pixelRatioCap: 2, particleCount: 2400, hasLiquidSurface: true },
+  medium: { pixelRatioCap: 1.5, particleCount: 1200, hasLiquidSurface: true },
+  low: { pixelRatioCap: 1, particleCount: 500, hasLiquidSurface: false },
 }
+
+/** Quanto a superfície do metal sobe e desce, em unidades da cena: o triângulo segue lido como prisma. */
+export const LIQUID_AMPLITUDE = 0.05
 
 export function getInitialTier({ isMobile, cpuCount }: { isMobile: boolean; cpuCount: number }): QualityTier {
   if (isMobile) return cpuCount >= 8 ? 'medium' : 'low'

@@ -18,8 +18,8 @@ vec3 spectrum(float k) {
   return mix(a, b, f);
 }`
 
-// Ruído e a deformação lenta do tecido.
-const GLSL_FABRIC = /* glsl */ `
+// Ruído e a deformação lenta do tecido. Também vai para o fundo ASCII da landing (GLSL 1 e 3).
+export const GLSL_FABRIC = /* glsl */ `
 float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
@@ -40,6 +40,72 @@ const float ROT_C = .82, ROT_S = .57;
 vec2 deform(vec2 p, float t) {
   return vec2(fbm(p * 1.15 + vec2(0., t * .035)), fbm(p * 1.15 + vec2(5.2, 1.3) - vec2(t * .028, 0.))) - .5;
 }`
+
+// Gráfico de candles e glifos ASCII, compartilhados com o fundo da cena da landing. Só funções puras
+// (sem fwidth, out nem uniforms), para compilar tanto no GLSL ES 3.00 daqui quanto no GLSL 1 do three.
+// Dependem de hash e noise1 (GLSL_FABRIC).
+export const GLSL_CANDLE_CHART = /* glsl */ `
+const vec3 GREEN = vec3(.10, .95, .52);       // verde saturado
+const vec3 RED = vec3(1., .18, .30);          // vermelho saturado
+const vec3 EMA_COLOR = vec3(.92, .77, .5);      // --fast-ema #ebc480
+// Inclinação dos gráficos: o eixo do tempo desce da esquerda para a direita, em "\\".
+const float CHART_TILT = -.55;                // radianos (~32°)
+const vec2 AXIS = vec2(cos(CHART_TILT), sin(CHART_TILT));
+const vec2 NORMAL = vec2(-AXIS.y, AXIS.x);
+
+// Preço de fechamento do candle i num gráfico: um passeio suave entre 0 e 1.
+float price(float i, float seed) {
+  return noise1(i * .17 + seed * 37., seed) * .58 + noise1(i * .93 + seed * 11., seed + 5.) * .42;
+}
+
+// O candle (ou a média móvel) que cobre um ponto da estampa, sem derivadas: a lente chama isto
+// dentro de um desvio e para várias células; o fundo ASCII da landing, uma vez por célula.
+// Devolve a cor e quanto o ponto está coberto (0..1).
+vec4 sampleChart(vec2 g, float t, float cssHeight) {
+  float bands = max(3., cssHeight / 240.);
+  float by = g.y * bands, band = floor(by), fy = fract(by);
+  float seed = hash(vec2(band, 3.)) * 40. + band;
+  float speed = .55 + .5 * hash(vec2(band, 11.));
+  float x = g.x * (cssHeight / 26.) + t * speed + seed * 13.;
+  float i = floor(x), hx = abs(fract(x) - .5);
+  float mask = smoothstep(.04, .14, fy) * smoothstep(.96, .86, fy);
+  float open = price(i - 1., seed), close = price(i, seed);
+  float top = max(open, close), base = min(open, close);
+  float middle = .5 * (top + base), bodyMiddle = max(.5 * (top - base), .006);
+  float py = (fy - .16) / .68;
+  float body = (1. - smoothstep(.25, .32, hx)) * (1. - smoothstep(-.02, .02, abs(py - middle) - bodyMiddle));
+  float movingAverage = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
+  float averageLine = (1. - smoothstep(.015, .04, abs(py - movingAverage))) * (1. - body);
+  vec3 tone = (close >= open ? GREEN : RED) * body + EMA_COLOR * averageLine;
+  return vec4(tone, max(body, averageLine * .7) * mask);
+}
+`
+
+export const GLSL_GLYPH = /* glsl */ `
+// Distância até um traço de meio-comprimento h que passa pelo centro na direção u.
+float strokeDistance(vec2 q, vec2 u, float h) {
+  return length(q - u * clamp(dot(q, u), -h, h));
+}
+
+// Glifo da lente em coordenadas da célula (-0,5 a 0,5). Pouca energia: ponto cujo raio segue o
+// brilho. Muita energia: caractere de traços na direção do fluxo (- / | \), e + ou * no centro.
+float glyphCoverage(vec2 q, float coverage, float energy, vec2 flow, float aa) {
+  if (energy < .42) {
+    float radius = .07 + .27 * coverage + .08 * energy;
+    return 1. - smoothstep(-aa, aa, length(q) - radius);
+  }
+  float angle = atan(flow.y, flow.x);
+  float snapped = floor(angle / .7854 + .5) * .7854;
+  vec2 u = vec2(cos(snapped), sin(snapped));
+  float thickness = .055 + .03 * coverage;
+  float d = strokeDistance(q, u, .36);
+  if (energy > .78) {
+    d = min(d, strokeDistance(q, vec2(-u.y, u.x), .36));
+    if (energy > .9) d = min(d, strokeDistance(q, vec2(u.x - u.y, u.x + u.y) * .7071, .3));
+  }
+  return 1. - smoothstep(thickness - aa, thickness + aa, d);
+}
+`
 
 export const VERTEX_SHADER_SOURCE = /* glsl */ `#version 300 es
 in vec2 aPosition;
@@ -65,6 +131,8 @@ out vec4 fragColor;
 
 ${GLSL_FABRIC}
 ${GLSL_SPECTRUM}
+${GLSL_CANDLE_CHART}
+${GLSL_GLYPH}
 
 // Dobras longas na diagonal, que respiram devagar.
 float folds(vec2 d, float t) {
@@ -79,68 +147,11 @@ float roundedRectDistance(vec2 p, vec2 b, float r) {
   return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
 }
 
-// Preço de fechamento do candle i num gráfico: um passeio suave entre 0 e 1.
-float price(float i, float seed) {
-  return noise1(i * .17 + seed * 37., seed) * .58 + noise1(i * .93 + seed * 11., seed + 5.) * .42;
-}
-
 const vec3 BACKGROUND = vec3(.018, .019, .022);      // preto fosco
-const vec3 GREEN = vec3(.10, .95, .52);       // verde saturado
-const vec3 RED = vec3(1., .18, .30);          // vermelho saturado
-const vec3 EMA_COLOR = vec3(.92, .77, .5);      // --fast-ema #ebc480
-// Inclinação dos gráficos: o eixo do tempo desce da esquerda para a direita, em "\".
-const float CHART_TILT = -.55;                // radianos (~32°)
-const vec2 AXIS = vec2(cos(CHART_TILT), sin(CHART_TILT));
-const vec2 NORMAL = vec2(-AXIS.y, AXIS.x);
 
 const float LENS_RADIUS = ${glslFloat(LENS_RADIUS_PX)};     // pixels CSS
 const float LENS_CELL = ${glslFloat(LENS_CELL_PX)};         // pixels CSS
 const float MAX_CURSOR_SPEED = ${glslFloat(MAX_CURSOR_SPEED)};
-
-// O candle (ou a média móvel) que cobre um ponto da estampa, sem derivadas: a lente chama isto
-// dentro de um desvio e para várias células. Devolve a cor e quanto o ponto está coberto (0..1).
-vec4 sampleChart(vec2 g, float t) {
-  float bands = max(3., uCssHeight / 240.);
-  float by = g.y * bands, band = floor(by), fy = fract(by);
-  float seed = hash(vec2(band, 3.)) * 40. + band;
-  float speed = .55 + .5 * hash(vec2(band, 11.));
-  float x = g.x * (uCssHeight / 26.) + t * speed + seed * 13.;
-  float i = floor(x), hx = abs(fract(x) - .5);
-  float mask = smoothstep(.04, .14, fy) * smoothstep(.96, .86, fy);
-  float open = price(i - 1., seed), close = price(i, seed);
-  float top = max(open, close), base = min(open, close);
-  float middle = .5 * (top + base), bodyMiddle = max(.5 * (top - base), .006);
-  float py = (fy - .16) / .68;
-  float body = (1. - smoothstep(.25, .32, hx)) * (1. - smoothstep(-.02, .02, abs(py - middle) - bodyMiddle));
-  float movingAverage = noise1((x - .5) * .17 + seed * 37., seed) * .58 + .21;
-  float averageLine = (1. - smoothstep(.015, .04, abs(py - movingAverage))) * (1. - body);
-  vec3 tone = (close >= open ? GREEN : RED) * body + EMA_COLOR * averageLine;
-  return vec4(tone, max(body, averageLine * .7) * mask);
-}
-
-// Distância até um traço de meio-comprimento h que passa pelo centro na direção u.
-float strokeDistance(vec2 q, vec2 u, float h) {
-  return length(q - u * clamp(dot(q, u), -h, h));
-}
-
-// Glifo da lente em coordenadas da célula (-0,5 a 0,5). Pouca energia: ponto cujo raio segue o
-// brilho. Muita energia: caractere de traços na direção do fluxo (- / | \), e + ou * no centro.
-float glyphCoverage(vec2 q, float coverage, float energy, vec2 flow, float aa) {
-  if (energy < .42) {
-    float radius = .07 + .27 * coverage + .08 * energy;
-    return 1. - smoothstep(-aa, aa, length(q) - radius);
-  }
-  float angle = atan(flow.y, flow.x);
-  float snapped = floor(angle / .7854 + .5) * .7854;
-  vec2 u = vec2(cos(snapped), sin(snapped));
-  float thickness = .055 + .03 * coverage;
-  float d = strokeDistance(q, u, .36);
-  if (energy > .78) {
-    d = min(d, strokeDistance(q, vec2(-u.y, u.x), .36));
-    if (energy > .9) d = min(d, strokeDistance(q, vec2(u.x - u.y, u.x + u.y) * .7071, .3));
-  }
-  return 1. - smoothstep(thickness - aa, thickness + aa, d);
-}
 
 void main() {
   vec2 fragment = gl_FragCoord.xy;
@@ -318,7 +329,7 @@ void main() {
         float energy = clamp(pull * (.55 + 1.1 * motion), 0., 1.);
         float edge = 1. - smoothstep(.7 * lensRadius, 1.1 * lensRadius, reach);
         vec2 cq = center + lensWarp;
-        vec4 chart = sampleChart(vec2(dot(cq, AXIS), dot(cq, NORMAL)), t);
+        vec4 chart = sampleChart(vec2(dot(cq, AXIS), dot(cq, NORMAL)), t, uCssHeight);
         vec2 flow = offset + 1e-5 * away;
         float coverage = glyphCoverage((p - center - offset) / cell, chart.a, energy, flow, aa) * edge;
         vec3 ink = mix(vec3(.42, .45, .5) * (.5 + .5 * lit), chart.rgb * 1.5, chart.a);
