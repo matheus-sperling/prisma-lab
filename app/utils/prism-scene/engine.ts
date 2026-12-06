@@ -49,6 +49,8 @@ const PRISM_TARGET_SCALE: Record<QualityTier, number> = { high: 0.5, medium: 0.5
 const MAX_SCATTER_STEP = 1 / 30
 /** Quanto o cursor parado leva para parar de soprar (amortecimento exponencial, por segundo). */
 const POINTER_VELOCITY_DECAY = 14
+/** Quanto o feixe avança além da face esquerda, em unidades da cena. */
+const BEAM_OVERSHOOT = 0.9
 
 /**
  * Superfície líquida: o vértice sobe e desce ao longo da normal por ondas que se cruzam, e a normal
@@ -135,6 +137,8 @@ export class PrismScene {
   private beamPoints!: Points
   private beamStart = new Vector3(...BEAM_START)
   private beamEntry = new Vector3(...BEAM_ENTRY)
+  /** Fim do feixe dentro do prisma: quando o giro recua a face, a luz ainda encosta nela. */
+  private beamEnd = this.beamEntry.clone().add(this.beamEntry.clone().sub(this.beamStart).setLength(BEAM_OVERSHOOT))
   private projected = new Vector3()
   private cameraSpace = new Vector3()
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
@@ -524,10 +528,9 @@ export class PrismScene {
       this.projected.copy(this.beamStart).lerp(this.beamEntry, step / 8)
     }
     toBuffer(this.projected, uniforms.uFrom!.value)
-    // A ponta segue o prisma girando: a luz encosta sempre na face.
-    this.prism.updateMatrixWorld()
-    this.prism.localToWorld(this.projected.set(...BEAM_ENTRY))
-    toBuffer(this.projected, uniforms.uTo!.value)
+    // A ponta fica parada no mundo, um pouco além da face: o feixe não acompanha o prisma girando,
+    // e a máscara do prisma (isOutside no shader) corta a luz onde a face estiver.
+    toBuffer(this.beamEnd, uniforms.uTo!.value)
     uniforms.uIntensity!.value = lightAmount
   }
 
