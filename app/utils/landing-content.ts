@@ -41,16 +41,15 @@ export const LANDING_STOPS: readonly LandingStop[] = [
   },
 ]
 
-export interface Authorship { author: string; advisor: string; thesisTitle: string; course: string; institution: string; year: string }
+export interface Authorship { author: string; advisor: string; course: string; institution: string; year: string }
 
-// PREENCHER antes de divulgar: troque cada '[PREENCHER: …]' pelo valor real.
+// Um campo novo pode entrar como '[PREENCHER: …]': a landing avisa no console até ser trocado.
 export const AUTHORSHIP: Authorship = {
-  author: '[PREENCHER: nome do autor]',
-  advisor: '[PREENCHER: nome do orientador, com título]',
-  thesisTitle: '[PREENCHER: título do TCC]',
-  course: '[PREENCHER: curso]',
-  institution: '[PREENCHER: instituição]',
-  year: '[PREENCHER: ano]',
+  author: 'Matheus Rogério Sperling',
+  advisor: 'Ângelo Darcy',
+  course: 'Sistemas de Informação',
+  institution: 'UFMS - Campus Coxim',
+  year: '2026-2027',
 }
 
 const PLACEHOLDER_PREFIX = '[PREENCHER'

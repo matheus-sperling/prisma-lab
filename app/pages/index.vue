@@ -24,7 +24,6 @@ const stops = middleStops
 const authorshipRows = computed(() => [
   { label: 'Autor', value: AUTHORSHIP.author },
   { label: 'Orientador', value: AUTHORSHIP.advisor },
-  { label: 'Trabalho', value: AUTHORSHIP.thesisTitle },
   { label: 'Curso', value: AUTHORSHIP.course },
   { label: 'Instituição', value: AUTHORSHIP.institution },
   { label: 'Ano', value: AUTHORSHIP.year },

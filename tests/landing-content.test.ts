@@ -19,4 +19,8 @@ describe('conteúdo da landing', () => {
     expect(getMissingAuthorship({ ...AUTHORSHIP, author: 'Fulano', advisor: '[PREENCHER: orientador]' })).toContain('advisor')
     expect(getMissingAuthorship({ ...AUTHORSHIP, author: 'Fulano' })).not.toContain('author')
   })
+
+  it('publica a autoria completa, sem texto provisório', () => {
+    expect(getMissingAuthorship(AUTHORSHIP)).toEqual([])
+  })
 })
