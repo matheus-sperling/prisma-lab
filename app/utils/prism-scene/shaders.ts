@@ -314,7 +314,8 @@ void main() {
   float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
   float inPulse = fract(lane / 7.0);
   float pulse = step(0.45, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * smoothstep(0.65, 0.35, inPulse);
-  vInk = pulseSeed > 0.9 ? vec3(1.0, 0.70, 0.74) : pulseSeed > 0.78 ? vec3(0.78, 0.94, 0.58) : vec3(1.0, 0.99, 0.96);
+  // Verde e vermelho saturados: com a mistura aditiva, cada canal satura sozinho e a cor não lava para o branco.
+  vInk = pulseSeed > 0.9 ? vec3(1.0, 0.16, 0.24) : pulseSeed > 0.78 ? vec3(0.22, 1.0, 0.36) : vec3(1.0, 0.99, 0.96);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
   vBrightness = clamp(core * (0.7 + 0.2 * flicker) + pulse * 0.3, 0.0, 1.0);
