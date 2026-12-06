@@ -132,8 +132,8 @@ export class CandleFabric {
   }
 
   private move(e: PointerEvent) {
-    // Lente e hover são da tela de login: no app o tecido nem acompanha o mouse.
-    if (e.pointerType !== 'mouse' || !this.spotlight) return
+    // A lente segue o mouse no login e no fundo do app; a luz só segue o mouse no login (spotlight).
+    if (e.pointerType !== 'mouse') return
     if (!this.pointer || this.pointer.x !== e.clientX || this.pointer.y !== e.clientY) this.lastPointerMoveTime = this.time
     this.mouse = { x: e.clientX / this.viewWidth, y: e.clientY / this.viewHeight }
     this.pointer = { x: e.clientX, y: e.clientY }
@@ -246,7 +246,6 @@ export class CandleFabric {
     if (!this.isActive) return
     this.target = getIntensity(mode)
     this.spotlight = hasSpotlight(mode)
-    if (!this.spotlight) this.mouse = this.pointer = null
     this.canvas.dataset.mode = mode
     if (immediate || this.isReducedMotion) this.intensity = this.target
     if (this.isReducedMotion) this.draw()
