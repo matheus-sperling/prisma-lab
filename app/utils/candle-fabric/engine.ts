@@ -3,7 +3,7 @@
 // baixa a resolução em máquinas lentas e, sem WebGL2, sai de cena e deixa o fundo sólido do body.
 // Um elemento acompanhado (`acompanhar`) vira um objeto sobre o pano: projeta sombra, afunda as dobras
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
-import { QUALITY_LEVELS, SHOCKWAVE_EVENT, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace, getCursorVelocity } from './model'
+import { CARD_SETTLE_SECONDS, QUALITY_LEVELS, SHOCKWAVE_EVENT, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace, getCursorVelocity, isDeliberateEntry } from './model'
 import type { FabricMode, Point } from './model'
 import { FRAGMENT_SHADER_SOURCE, UNIFORM_NAMES, VERTEX_SHADER_SOURCE } from './shader'
 
@@ -55,6 +55,11 @@ export class CandleFabric {
   private isHovering = 0
   private tilt: Point = { x: 0, y: 0 }
   private isPointerInside = false
+  // Quando o mouse se mexeu e quando o cartão saiu do lugar pela última vez (no relógio do tecido):
+  // só o mouse mexido sobre um cartão parado revela a tela (isDeliberateEntry).
+  private lastPointerMoveTime = -Infinity
+  private lastCardMoveTime: number
+  private cardAnchor: Point | null = null
   private ripples = createEmptyWaves()
   private shockwaveRing = -1
   private shockwaveStart = -Infinity
@@ -69,7 +74,7 @@ export class CandleFabric {
     this.isReducedMotion = isReducedMotion
     this.intensity = this.target = getIntensity(mode)
     this.spotlight = hasSpotlight(mode)
-    this.bornAt = this.time
+    this.bornAt = this.lastCardMoveTime = this.time
     this.withoutHover = window.matchMedia('(hover: none)').matches
     this.canvas = document.createElement('canvas')
     this.canvas.className = 'candle-fabric'
@@ -128,6 +133,7 @@ export class CandleFabric {
 
   private move(e: PointerEvent) {
     if (e.pointerType !== 'mouse') return
+    if (!this.pointer || this.pointer.x !== e.clientX || this.pointer.y !== e.clientY) this.lastPointerMoveTime = this.time
     this.mouse = { x: e.clientX / this.viewWidth, y: e.clientY / this.viewHeight }
     this.pointer = { x: e.clientX, y: e.clientY }
   }
@@ -156,6 +162,16 @@ export class CandleFabric {
     this.draw()
   }
 
+  // Posição do contêiner do cartão, que anda com a rolagem mas não com a inclinação nem com o
+  // hover (o cartão em si muda de caixa com o transform e pareceria nunca parar).
+  private trackCardMotion(element: HTMLElement) {
+    const anchorBox = (element.parentElement ?? element).getBoundingClientRect()
+    const anchor = { x: anchorBox.left, y: anchorBox.top }
+    const previous = this.cardAnchor
+    if (previous && Math.abs(previous.x - anchor.x) + Math.abs(previous.y - anchor.y) > 0.5) this.lastCardMoveTime = this.time
+    this.cardAnchor = anchor
+  }
+
   private clearCardVariables(element: HTMLElement) {
     for (const name of ['--fabric-light-x', '--fabric-light-y', '--fabric-light-angle', '--fabric-hover', '--fabric-tilt-x', '--fabric-tilt-y']) element.style.removeProperty(name)
     this.cardVariables = ''
@@ -168,10 +184,17 @@ export class CandleFabric {
     const box = element.getBoundingClientRect()
     if (!box.width || !box.height) return
     this.card = boxToFabric(box, this.viewWidth, this.viewHeight)
+    this.trackCardMotion(element)
     const pointer = this.pointer
     const isInsideCard = !!pointer && isInside(box, pointer.x, pointer.y)
-    if (isInsideCard && !this.isPointerInside) this.startWave()
-    else if (this.revealStart === null && this.withoutHover && this.time - this.bornAt > AUTO_REVEAL_SECONDS) this.startWave()
+    const cardIdleSeconds = this.time - this.lastCardMoveTime
+    if (this.revealStart === null) {
+      // Ainda preta: só o gesto de verdade revela (ou, no toque, o cartão parado depois de abrir).
+      const isDeliberate = isDeliberateEntry({ isInsideCard, pointerIdleSeconds: this.time - this.lastPointerMoveTime, cardIdleSeconds })
+      const isTouchReady = this.withoutHover && this.time - this.bornAt > AUTO_REVEAL_SECONDS && cardIdleSeconds >= CARD_SETTLE_SECONDS
+      if (isDeliberate || isTouchReady) this.startWave()
+    }
+    else if (isInsideCard && !this.isPointerInside) this.startWave()
     this.isPointerInside = isInsideCard
     const crosshair = isInsideCard && pointer ? getTiltDirection(box, pointer.x, pointer.y) : { x: 0, y: 0 }
     if (dt > 0) {

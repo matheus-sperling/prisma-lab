@@ -150,6 +150,17 @@ export function getRevealAge(isDark: boolean, revealStart: number | null, time: 
   return revealStart === null ? -1 : time - revealStart
 }
 
+// O gesto que revela a tela de acesso é o mouse se mexendo para dentro de um cartão parado. Um
+// cartão que rola para baixo de um cursor parado (o fim da landing) não conta: a cor surgiria no
+// meio da rolagem e a surpresa iria embora. O cartão conta como parado depois de CARD_SETTLE_SECONDS
+// sem sair do lugar; o mouse conta como mexido se o último movimento foi há no máximo um ou dois quadros.
+export const CARD_SETTLE_SECONDS = 0.4
+export const POINTER_FRESH_SECONDS = 0.1
+
+export function isDeliberateEntry({ isInsideCard, pointerIdleSeconds, cardIdleSeconds }: { isInsideCard: boolean; pointerIdleSeconds: number; cardIdleSeconds: number }): boolean {
+  return isInsideCard && pointerIdleSeconds <= POINTER_FRESH_SECONDS && cardIdleSeconds >= CARD_SETTLE_SECONDS
+}
+
 /** Retângulo na tela. Os campos seguem o DOMRect para aceitar getBoundingClientRect() direto. */
 export interface Box { left: number; top: number; width: number; height: number }
 

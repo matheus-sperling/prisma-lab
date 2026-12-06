@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_CURSOR_SPEED, QUALITY_LEVELS, getCursorVelocity, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
+import { CARD_SETTLE_SECONDS, isDeliberateEntry, MAX_CURSOR_SPEED, QUALITY_LEVELS, getCursorVelocity, REVEALED, WAVE_INTERVAL, WAVE_SECONDS, WAVE_SLOTS, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace } from '../app/utils/candle-fabric/model'
 
 describe('modelo do tecido de candles', () => {
   it('soma uma onda nova ao entrar de novo, em vez de reiniciar a que está correndo', () => {
@@ -148,5 +148,27 @@ describe('mira do cursor', () => {
     const point = { x: 0, y: 0 }
     for (let i = 0; i < 120; i++) velocity = getCursorVelocity(velocity, point, point, 1 / 60)
     expect(Math.hypot(velocity.x, velocity.y)).toBeLessThan(1e-3)
+  })
+})
+
+describe('gesto que revela a tela de acesso', () => {
+  const settled = CARD_SETTLE_SECONDS + 0.1
+
+  it('não revela quando o cartão rola para baixo de um cursor parado', () => {
+    expect(isDeliberateEntry({ isInsideCard: true, pointerIdleSeconds: 3, cardIdleSeconds: 0 })).toBe(false)
+    expect(isDeliberateEntry({ isInsideCard: true, pointerIdleSeconds: 3, cardIdleSeconds: settled })).toBe(false)
+  })
+
+  it('revela quando o mouse se mexe para dentro do cartão já parado', () => {
+    expect(isDeliberateEntry({ isInsideCard: true, pointerIdleSeconds: 0.016, cardIdleSeconds: settled })).toBe(true)
+  })
+
+  it('não revela com o mouse mexendo enquanto o cartão ainda anda ou acabou de parar', () => {
+    expect(isDeliberateEntry({ isInsideCard: true, pointerIdleSeconds: 0, cardIdleSeconds: 0 })).toBe(false)
+    expect(isDeliberateEntry({ isInsideCard: true, pointerIdleSeconds: 0, cardIdleSeconds: CARD_SETTLE_SECONDS - 0.1 })).toBe(false)
+  })
+
+  it('não revela com o mouse mexendo fora do cartão', () => {
+    expect(isDeliberateEntry({ isInsideCard: false, pointerIdleSeconds: 0, cardIdleSeconds: settled })).toBe(false)
   })
 })
