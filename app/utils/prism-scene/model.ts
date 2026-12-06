@@ -15,43 +15,82 @@ export const PRISM_SIDE = 3
 export const PRISM_DEPTH = 2.4
 export const PRISM_HEIGHT = PRISM_SIDE * Math.sqrt(3) / 2
 
-/** O feixe branco vem da esquerda (x negativo) e o espectro sai para a direita. */
-export const BEAM_START_X = -16
-export const RAY_LENGTH = 22
-
-/**
- * Um quadro-chave por parada. A câmera abre de lado (como o desenho de um prisma), desce até o
- * feixe, entra no vidro, sai pelos raios, recua para a autoria e termina mergulhando na parede de
- * candles do fundo, que dá lugar ao tecido de candles da tela de login.
- */
-export const CAMERA_KEYFRAMES: readonly CameraPose[] = [
-  { position: [-2.6, -0.9, 9.5], target: [-2.6, -1.5, 0], fov: 42 },
-  { position: [-7.5, 0.5, 2.6], target: [0, 0, 0], fov: 46 },
-  { position: [0, -0.05, 0.2], target: [6, 0, 0], fov: 70 },
-  { position: [3.2, 0.3, -1.8], target: [12, 0, 0.6], fov: 58 },
-  { position: [8, 2.2, -5.5], target: [14, -0.4, 1], fov: 50 },
-  { position: [4, 1.6, 15], target: [3, 0, 0], fov: 44 },
-  { position: [3, -1, -5.5], target: [3, -1, -12], fov: 52 },
-]
-
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const clampProgress = (progress: number) => Number.isFinite(progress) ? clamp(progress, 0, 1) : 0
 const mix = (from: number, to: number, amount: number) => from + (to - from) * amount
 const smoothstep = (t: number) => t * t * (3 - 2 * t)
 
+/**
+ * O feixe branco desce do alto à esquerda e toca a face esquerda do prisma; o espectro sai pela
+ * face direita, inclinado para baixo. Assim, na abertura, o feixe passa por cima do texto (que
+ * fica embaixo à esquerda) em vez de cortá-lo.
+ */
+const pointOnFace = (from: [number, number], to: [number, number], amount: number): Vector3 => [mix(from[0], to[0], amount), mix(from[1], to[1], amount), 0]
+const BOTTOM_LEFT: [number, number] = [-PRISM_SIDE / 2, -PRISM_HEIGHT / 3]
+const BOTTOM_RIGHT: [number, number] = [PRISM_SIDE / 2, -PRISM_HEIGHT / 3]
+const APEX: [number, number] = [0, PRISM_HEIGHT * 2 / 3]
+export const BEAM_ENTRY: Vector3 = pointOnFace(BOTTOM_LEFT, APEX, 0.55)
+export const BEAM_ANGLE = -0.36
+export const BEAM_LENGTH = 18
+export const BEAM_START: Vector3 = [BEAM_ENTRY[0] - Math.cos(BEAM_ANGLE) * BEAM_LENGTH, BEAM_ENTRY[1] - Math.sin(BEAM_ANGLE) * BEAM_LENGTH, 0]
+export const RAY_EXIT: Vector3 = pointOnFace(BOTTOM_RIGHT, APEX, 0.42)
+export const RAY_BASE_ANGLE = -0.32
+export const RAY_SPREAD = 0.5
+export const RAY_LENGTH = 22
+
+/**
+ * Um quadro-chave por parada, compostos para tela em paisagem (o enquadramento por proporção vem
+ * depois, em getCameraPose). A câmera abre de frente, sobe pelo feixe, contorna o prisma bem de
+ * perto pela frente (sem entrar no vidro), segue os raios, recua para a autoria e termina olhando
+ * só a fumaça, enquanto a tela de login assume.
+ */
+export const CAMERA_KEYFRAMES: readonly CameraPose[] = [
+  { position: [3.4, 1.6, 9.4], target: [0.2, 0.3, 0], fov: 40 },
+  { position: [-8, 4.6, 4.2], target: [-0.6, 0.5, 0], fov: 46 },
+  { position: [0.6, -0.4, 4.8], target: [0.3, 0.3, 0], fov: 48 },
+  { position: [4, 0.4, -2.6], target: [12, -3.2, 0.6], fov: 56 },
+  { position: [9.5, 1.4, -6], target: [15, -4.6, 1], fov: 50 },
+  { position: [4, 1.6, 15], target: [3, -0.4, 0], fov: 44 },
+  { position: [2, -0.4, -7], target: [2, -0.6, -20], fov: 52 },
+]
+
+/**
+ * Quanto cada parada abre espaço para o texto: 1 desloca a cena por inteiro (para a direita em
+ * paisagem, para cima na tela em pé), 0 deixa a composição como está.
+ */
+const FRAMING_WEIGHTS = [1, 0.5, 0.45, 0.5, 0.5, 1, 0]
+const LANDSCAPE_SHIFT_X = -2.4
+const PORTRAIT_SHIFT_Y = -2.4
+
+/** 0 na tela em pé, 1 em paisagem, transição entre 0,85 e 1,25. */
+function getLandscapeAmount(aspect: number) {
+  return smoothstep(clamp((aspect - 0.85) / 0.4, 0, 1))
+}
+
 export function getStopFromProgress(progress: number): number {
   return Math.round(clampProgress(progress) * (STOP_COUNT - 1))
 }
 
-/** Pose da câmera para a rolagem 0..1; entre duas paradas o movimento acelera e freia (smoothstep). */
-export function getCameraPose(progress: number): CameraPose {
+/**
+ * Pose da câmera para a rolagem 0..1; entre duas paradas o movimento acelera e freia (smoothstep).
+ * `aspect` (largura/altura) desloca o alvo para a cena sair de trás do texto; sem ele,
+ * a pose é a dos quadros-chave.
+ */
+export function getCameraPose(progress: number, aspect?: number): CameraPose {
   const scaled = clampProgress(progress) * (STOP_COUNT - 1)
   const index = Math.min(STOP_COUNT - 2, Math.floor(scaled))
   const amount = smoothstep(scaled - index)
   const from = CAMERA_KEYFRAMES[index]!
   const to = CAMERA_KEYFRAMES[index + 1]!
   const mixVector = (a: Vector3, b: Vector3): Vector3 => [mix(a[0], b[0], amount), mix(a[1], b[1], amount), mix(a[2], b[2], amount)]
-  return { position: mixVector(from.position, to.position), target: mixVector(from.target, to.target), fov: mix(from.fov, to.fov, amount) }
+  const weight = mix(FRAMING_WEIGHTS[index]!, FRAMING_WEIGHTS[index + 1]!, amount)
+  // Sem proporção, a pose é a dos quadros-chave puros.
+  const landscape = aspect === undefined ? 0 : getLandscapeAmount(aspect)
+  const framed = aspect === undefined ? 0 : weight
+  const shift: Vector3 = [LANDSCAPE_SHIFT_X * landscape * framed, PORTRAIT_SHIFT_Y * (1 - landscape) * framed, 0]
+  const add = (a: Vector3): Vector3 => [a[0] + shift[0], a[1] + shift[1], a[2]]
+  // Só o alvo se move: a câmera gira um pouco em vez de andar, então o caminho nunca chega mais perto do vidro.
+  return { position: mixVector(from.position, to.position), target: add(mixVector(from.target, to.target)), fov: mix(from.fov, to.fov, amount) }
 }
 
 /** Proporção de tela para a qual os quadros-chave foram compostos (paisagem). */
@@ -93,11 +132,11 @@ export function getPrismColor(position: number): Color {
 
 export interface Ray { angle: number; direction: Vector3; color: Color }
 
-/** Leque de raios saindo do prisma para a direita, do mais alto ao mais baixo, abrindo `spread` radianos. */
-export function getRayLayout(count: number, spread: number): Ray[] {
+/** Leque de raios saindo do prisma, do mais alto ao mais baixo, abrindo `spread` radianos em volta de `baseAngle`. */
+export function getRayLayout(count: number, spread: number, baseAngle = 0): Ray[] {
   return Array.from({ length: count }, (_, index) => {
     const position = count > 1 ? index / (count - 1) : 0.5
-    const angle = spread / 2 - position * spread
+    const angle = baseAngle + spread / 2 - position * spread
     return { angle, direction: [Math.cos(angle), Math.sin(angle), 0], color: getPrismColor(position) }
   })
 }
@@ -135,10 +174,15 @@ export function getNextTier(tier: QualityTier, averageFrameMs: number): QualityT
   return tier === 'high' ? 'medium' : 'low'
 }
 
-export interface BeamCandle { offset: number; height: number; isRising: boolean }
+export type ParticleTone = 'white' | 'green' | 'red'
+export interface BeamParticle { offset: number; spread: number; angle: number; size: number; tone: ParticleTone }
 
-/** Candles do feixe de mercado: posição ao longo do feixe (0..1), altura e direção, sorteados com semente. */
-export function getBeamCandles(count: number, seed: number): BeamCandle[] {
+/**
+ * Pontos de luz do feixe (os dados de mercado chegando): posição ao longo do feixe (0..1), quanto
+ * se afastam do eixo, ângulo em volta dele, tamanho e tom. A maioria é branca; alguns pontos levam
+ * o verde e o vermelho dos candles. Sorteados com semente, para serem sempre iguais.
+ */
+export function getBeamParticles(count: number, seed: number): BeamParticle[] {
   let state = seed >>> 0
   const random = () => {
     // mulberry32: rápido e determinístico, suficiente para enfeite.
@@ -148,5 +192,11 @@ export function getBeamCandles(count: number, seed: number): BeamCandle[] {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-  return Array.from({ length: count }, () => ({ offset: random(), height: 0.15 + random() * 0.85, isRising: random() > 0.45 }))
+  return Array.from({ length: count }, () => {
+    const toneRoll = random()
+    const tone: ParticleTone = toneRoll < 0.72 ? 'white' : toneRoll < 0.87 ? 'green' : 'red'
+    // Raio com cauda: quase todos rentes ao feixe, poucos soltos em volta.
+    const spread = 0.02 + Math.pow(random(), 2.4) * 0.9
+    return { offset: random(), spread, angle: random() * Math.PI * 2, size: 0.4 + random() * 0.6, tone }
+  })
 }

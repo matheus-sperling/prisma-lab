@@ -101,8 +101,14 @@ function enterOpening(root: HTMLElement) {
 }
 
 let openingContext: gsap.Context | undefined
+let previousScrollRestoration: ScrollRestoration | undefined
 onMounted(() => {
   gsap.registerPlugin(ScrollTrigger, SplitText)
+  // Recarregar começa o voo do início: sem isso o navegador devolve a rolagem do meio, a cena abre
+  // no meio e o login do fim aparece sem a entrada. Quem chega por âncora (#porta) vai direto a ela.
+  previousScrollRestoration = history.scrollRestoration
+  history.scrollRestoration = 'manual'
+  if (!location.hash) window.scrollTo(0, 0)
   const root = page.value
   if (root) openingContext = enterOpening(root)
   releaseChoreography()
@@ -119,6 +125,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
   reducedQuery?.removeEventListener('change', handleReducedChange)
   openingContext?.revert()
   context?.revert()

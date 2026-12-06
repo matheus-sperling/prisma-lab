@@ -1,11 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CAMERA_KEYFRAMES, PRISM_COLORS, STOP_COUNT, QUALITY_TIERS,
-  getAtlasLayout, getBeamCandles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getStopFromProgress, isInsidePrism,
+  BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
+  getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  getStopFromProgress, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
+
+/** Projeta um ponto da cena na tela (-1..1 nos dois eixos, y para cima) com uma câmera pinhole. */
+function project(point: Vector3, pose: CameraPose, aspect: number) {
+  const subtract = (a: Vector3, b: Vector3): Vector3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const dot = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const normalize = (a: Vector3): Vector3 => { const length = Math.hypot(...a); return [a[0] / length, a[1] / length, a[2] / length] }
+  const cross = (a: Vector3, b: Vector3): Vector3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const forward = normalize(subtract(pose.target, pose.position))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const offset = subtract(point, pose.position)
+  const depth = dot(offset, forward)
+  const halfHeight = Math.tan(getFittedFov(pose.fov, aspect) * Math.PI / 360)
+  return { x: dot(offset, right) / depth / (halfHeight * aspect), y: dot(offset, up) / depth / halfHeight, depth }
+}
+
+const PRISM_POINTS: Vector3[] = [[0, PRISM_HEIGHT * 2 / 3, 0], [-PRISM_SIDE / 2, -PRISM_HEIGHT / 3, 0], [PRISM_SIDE / 2, -PRISM_HEIGHT / 3, 0]]
+const ASPECTS = { portrait: 9 / 19.5, landscape: 16 / 10, wide: 21 / 9 }
 
 describe('modelo da cena do prisma', () => {
   it('liga cada trecho da rolagem a uma parada, inclusive as pontas', () => {
@@ -40,16 +58,53 @@ describe('modelo da cena do prisma', () => {
     expect(getCameraPose(Number.NaN)).toEqual(getCameraPose(0))
   })
 
-  it('atravessa o prisma: a parada das regras fica dentro do vidro', () => {
-    expect(isInsidePrism(getCameraPose(stopProgress(2)).position)).toBe(true)
-    expect(isInsidePrism(getCameraPose(0).position)).toBe(false)
+  it('contorna o prisma sem nunca entrar no vidro', () => {
+    for (const aspect of Object.values(ASPECTS)) {
+      for (let p = 0; p <= 1; p += .002) {
+        const [x, y, z] = getCameraPose(p, aspect).position
+        // Margem: o vidro visto de muito perto vira faces chapadas, então a câmera fica longe das paredes.
+        expect(isInsidePrism([x / 1.35, (y - PRISM_HEIGHT / 6) / 1.35 + PRISM_HEIGHT / 6, z / 1.6]), `p=${p.toFixed(3)}, proporção ${aspect.toFixed(2)}`).toBe(false)
+      }
+    }
+  })
+
+  it('mantém o prisma inteiro no quadro na abertura e na autoria, em qualquer tela', () => {
+    for (const stop of [0, 5]) {
+      for (const aspect of Object.values(ASPECTS)) {
+        const pose = getCameraPose(stopProgress(stop), aspect)
+        const label = `parada ${stop}, proporção ${aspect.toFixed(2)}`
+        for (const point of PRISM_POINTS) {
+          const { x, y, depth } = project(point, pose, aspect)
+          expect(depth, label).toBeGreaterThan(0)
+          expect(Math.abs(x), label).toBeLessThan(.92)
+          // Margem de cima para a barra superior.
+          expect(y, label).toBeLessThan(.8)
+          expect(y, label).toBeGreaterThan(-.92)
+        }
+      }
+    }
+  })
+
+  it('deixa o lado do texto livre na abertura: o prisma à direita em paisagem e em cima na tela em pé', () => {
+    const center: Vector3 = [0, 0, 0]
+    expect(project(center, getCameraPose(0, ASPECTS.landscape), ASPECTS.landscape).x).toBeGreaterThan(.15)
+    expect(project(center, getCameraPose(0, ASPECTS.wide), ASPECTS.wide).x).toBeGreaterThan(.15)
+    expect(project(center, getCameraPose(0, ASPECTS.portrait), ASPECTS.portrait).y).toBeGreaterThan(.1)
+  })
+
+  it('traz o feixe do alto à esquerda até a face esquerda do prisma', () => {
+    expect(BEAM_START[0]).toBeLessThan(BEAM_ENTRY[0])
+    expect(BEAM_START[1]).toBeGreaterThan(BEAM_ENTRY[1])
+    expect(BEAM_ENTRY[0]).toBeLessThan(0)
+    expect(RAY_EXIT[0]).toBeGreaterThan(0)
+    expect(RAY_BASE_ANGLE).toBeLessThan(0)
   })
 
   it('abre um raio por moeda, em leque simétrico e em ordem', () => {
-    const rays = getRayLayout(40, .6)
+    const rays = getRayLayout(40, .6, -.2)
     expect(rays).toHaveLength(40)
-    expect(rays[0]!.angle).toBeCloseTo(.3)
-    expect(rays[39]!.angle).toBeCloseTo(-.3)
+    expect(rays[0]!.angle).toBeCloseTo(.1)
+    expect(rays[39]!.angle).toBeCloseTo(-.5)
     for (let i = 1; i < rays.length; i++) expect(rays[i]!.angle).toBeLessThan(rays[i - 1]!.angle)
     for (const ray of rays) expect(Math.hypot(...ray.direction)).toBeCloseTo(1)
   })
@@ -85,15 +140,19 @@ describe('modelo da cena do prisma', () => {
     expect(getNextTier('medium', 8)).toBe('medium')
   })
 
-  it('gera os candles do feixe sempre iguais para a mesma semente', () => {
-    const candles = getBeamCandles(64, 7)
-    expect(candles).toEqual(getBeamCandles(64, 7))
-    expect(candles).not.toEqual(getBeamCandles(64, 8))
-    for (const candle of candles) {
-      expect(candle.offset).toBeGreaterThanOrEqual(0)
-      expect(candle.offset).toBeLessThan(1)
-      expect(candle.height).toBeGreaterThan(0)
+  it('gera os pontos de luz do feixe sempre iguais para a mesma semente', () => {
+    const particles = getBeamParticles(64, 7)
+    expect(particles).toEqual(getBeamParticles(64, 7))
+    expect(particles).not.toEqual(getBeamParticles(64, 8))
+    for (const particle of particles) {
+      expect(particle.offset).toBeGreaterThanOrEqual(0)
+      expect(particle.offset).toBeLessThan(1)
+      expect(particle.spread).toBeGreaterThan(0)
+      expect(particle.size).toBeGreaterThan(0)
+      expect(['white', 'green', 'red']).toContain(particle.tone)
     }
+    // A maioria é luz branca; o verde e o vermelho do mercado só tingem alguns pontos.
+    expect(particles.filter(particle => particle.tone === 'white').length).toBeGreaterThan(particles.length / 2)
   })
 
   it('abre o campo de visão na tela em pé para o prisma não sair dos lados', () => {

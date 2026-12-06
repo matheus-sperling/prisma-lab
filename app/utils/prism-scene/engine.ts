@@ -1,32 +1,72 @@
-// Cena 3D da landing com three.js: um feixe branco de mercado (com candles correndo) entra num
-// prisma de vidro e sai em 40 raios coloridos, um por moeda. A rolagem move a câmera
-// (setProgress); o resto anda sozinho enquanto a aba está visível. Este é o único arquivo que
-// importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
+// Cena 3D da landing com three.js: fumaça preta ao fundo, um feixe de luz branca (com pontos de
+// luz correndo, os dados de mercado) desce até um prisma de vidro e sai em 40 raios coloridos, um
+// por moeda, que acendem a fumaça. A rolagem move a câmera (setProgress); o resto anda sozinho
+// enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
+// import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, CanvasTexture, Color, CylinderGeometry, FrontSide,
-  ExtrudeGeometry, Group, InstancedMesh, Material, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, Object3D,
-  PerspectiveCamera, PlaneGeometry, PMREMGenerator, Scene, Shape, SRGBColorSpace, Sprite, SpriteMaterial,
-  Texture, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, DoubleSide,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, InstancedMesh, Material, Mesh, MeshBasicMaterial,
+  MeshPhysicalMaterial, Object3D, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  Shape, SRGBColorSpace, Sprite, SpriteMaterial, Texture, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_START_X, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_LENGTH, STOP_COUNT,
-  getAtlasLayout, getBeamCandles, getCameraPose, getFittedFov, getInitialTier, getNextTier, getRayLayout,
+  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
+  getAtlasLayout, getBeamParticles, getCameraPose, getFittedFov, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   type QualityTier,
 } from './model'
+import { BEAM_FRAGMENT, FAN_FRAGMENT, LIGHT_VERTEX, SMOKE_FRAGMENT, SMOKE_VERTEX } from './shaders'
 
-const RAY_SPREAD = 0.55
-const BEAM_CANDLE_COUNT = 140
 const ATLAS_CELL_PX = 128
 /** Moedas viajando pelos raios: entre estas distâncias do prisma, em unidades da cena. */
 const COIN_NEAR = 2.2
 const COIN_FAR = 15
 const FRAME_SAMPLE = 90
+const FAN_SEGMENTS = 48
+/** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
+const PARTICLE_SHARE = 0.38
 
-/** Ponto em que o feixe toca a face esquerda do prisma e em que o espectro sai pela direita. */
-const ENTRY_X = -PRISM_SIDE / 3
-const EXIT = new Vector3(PRISM_SIDE / 3, 0, 0)
+const PARTICLE_COLORS = { white: new Color('#f4f6f2'), green: new Color('#c8ef94'), red: new Color('#ffb3bc') }
+
+/** Pontos do feixe: andam na GPU (sem laço por quadro na CPU) e se apertam até virar luz perto do prisma. */
+const PARTICLE_VERTEX = /* glsl */ `
+uniform float uTime;
+uniform float uPixelRatio;
+uniform vec3 uStart;
+uniform vec3 uDirection;
+uniform float uLength;
+attribute float aOffset;
+attribute float aSpread;
+attribute float aAngle;
+attribute float aSize;
+attribute vec3 color;
+varying vec3 vColor;
+varying float vFade;
+void main() {
+  float offset = fract(aOffset + uTime * 0.045);
+  vec3 side = normalize(vec3(-uDirection.y, uDirection.x, 0.0));
+  vec3 depth = vec3(0.0, 0.0, 1.0);
+  float spread = aSpread * pow(1.0 - offset, 1.3);
+  vec3 position = uStart + uDirection * offset * uLength + (side * sin(aAngle) * 0.6 + depth * cos(aAngle)) * spread;
+  vec4 view = viewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * view;
+  gl_PointSize = aSize * uPixelRatio * 46.0 / -view.z;
+  vColor = color;
+  vFade = smoothstep(0.0, 0.12, offset) * smoothstep(1.0, 0.9, offset);
+}
+`
+const PARTICLE_FRAGMENT = /* glsl */ `
+varying vec3 vColor;
+varying float vFade;
+void main() {
+  float distance = length(gl_PointCoord - 0.5) * 2.0;
+  float light = exp(-distance * distance * 5.0) * vFade;
+  if (light < 0.01) discard;
+  gl_FragColor = vec4(vColor * light, 1.0);
+}
+`
 
 export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; isReduced: boolean }
 
@@ -38,11 +78,13 @@ export class PrismScene {
   private tier: QualityTier
   private prism!: Mesh
   private glass!: MeshPhysicalMaterial
-  private candles!: InstancedMesh
+  private smoke!: ShaderMaterial
+  /** Materiais com uTime (fumaça, feixe, leque, pontos). */
+  private animated: ShaderMaterial[] = []
+  private particles!: ShaderMaterial
   private coins: Sprite[] = []
   private coinPhases: number[] = []
-  private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD)
-  private beamCandles = getBeamCandles(BEAM_CANDLE_COUNT, 11)
+  private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   private progress = 0
   private isReduced: boolean
   private isVisible = !document.hidden
@@ -55,7 +97,7 @@ export class PrismScene {
   private observer?: ResizeObserver
   private disposables: { dispose: () => void }[] = []
   private dummy = new Object3D()
-  private glowTexture?: CanvasTexture
+  private lightPoint = new Vector3()
   private onFallback: () => void
   private onReady: () => void
 
@@ -67,11 +109,11 @@ export class PrismScene {
     this.tier = getInitialTier({ isMobile, cpuCount: navigator.hardwareConcurrency ?? 4 })
     this.canvas.className = 'prism-scene'
     this.canvas.setAttribute('aria-hidden', 'true')
-    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: this.tier === 'high', alpha: true, powerPreference: 'high-performance' })
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: this.tier === 'high', alpha: false, powerPreference: 'high-performance' })
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
-    this.renderer.setClearColor(0x000000, 0)
+    this.renderer.setClearColor(0x07080a, 1)
     this.applyPixelRatio()
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost)
     document.addEventListener('visibilitychange', this.handleVisibility)
@@ -88,8 +130,13 @@ export class PrismScene {
     if (this.isVisible) this.requestFrame()
   }
 
+  private getPixelRatio() {
+    return Math.min(window.devicePixelRatio || 1, QUALITY_TIERS[this.tier].pixelRatioCap)
+  }
+
   private applyPixelRatio() {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_TIERS[this.tier].pixelRatioCap))
+    this.renderer.setPixelRatio(this.getPixelRatio())
+    if (this.particles) this.particles.uniforms.uPixelRatio!.value = this.getPixelRatio()
   }
 
   private track<T extends { dispose: () => void }>(resource: T): T {
@@ -98,73 +145,48 @@ export class PrismScene {
   }
 
   private build() {
+    // Ambiente só para os reflexos do vidro, bem fraco: forte demais, as faces viram placas cinza.
     const pmrem = new PMREMGenerator(this.renderer)
     const room = new RoomEnvironment()
     this.scene.environment = this.track(pmrem.fromScene(room, 0.04).texture)
-    this.scene.environmentIntensity = 0.2
+    this.scene.environmentIntensity = 0.12
     room.dispose()
     pmrem.dispose()
 
-    this.buildBackdrop()
+    this.buildSmoke()
     this.buildPrism()
     this.buildBeam()
     this.buildRays()
     this.buildCoins()
   }
 
-  /** Parede de candles bem apagada atrás do prisma: é ela que o vidro entorta e separa em cores. */
-  private buildBackdrop() {
-    const canvas = document.createElement('canvas')
-    canvas.width = 2048
-    canvas.height = 512
-    const context = canvas.getContext('2d')!
-    context.fillStyle = '#07080a'
-    context.fillRect(0, 0, canvas.width, canvas.height)
-    const candles = getBeamCandles(170, 3)
-    let level = 256
-    candles.forEach((candle, index) => {
-      const x = 8 + index * 12
-      const body = candle.height * 46
-      level = Math.min(420, Math.max(90, level + (candle.isRising ? -1 : 1) * body * 0.6))
-      context.fillStyle = candle.isRising ? 'rgba(182,230,106,.13)' : 'rgba(255,154,166,.1)'
-      context.fillRect(x + 4, level - body * 0.9, 1, body * 1.8)
-      context.fillRect(x, level - body / 2, 9, body)
-    })
-    const texture = this.track(new CanvasTexture(canvas))
-    texture.colorSpace = SRGBColorSpace
-    const wall = new Mesh(this.track(new PlaneGeometry(80, 20)), this.track(new MeshBasicMaterial({ map: texture, toneMapped: false })))
-    wall.position.set(4, -1, -12)
-    this.scene.add(wall)
-  }
-
-  /** Textura de brilho: forte no centro e sumindo para as bordas, para os planos aditivos não virarem faixas. */
-  private getGlowTexture(): CanvasTexture {
-    if (this.glowTexture) return this.glowTexture
-    const canvas = document.createElement('canvas')
-    canvas.width = 4
-    canvas.height = 128
-    const context = canvas.getContext('2d')!
-    const gradient = context.createLinearGradient(0, 0, 0, 128)
-    gradient.addColorStop(0, 'rgba(255,255,255,0)')
-    gradient.addColorStop(0.5, 'rgba(255,255,255,1)')
-    gradient.addColorStop(1, 'rgba(255,255,255,0)')
-    context.fillStyle = gradient
-    context.fillRect(0, 0, 4, 128)
-    this.glowTexture = this.track(new CanvasTexture(canvas))
-    return this.glowTexture
+  /** Fumaça preta em tela cheia, opaca e no fundo: é ela que o vidro do prisma refrata. */
+  private buildSmoke() {
+    this.smoke = this.track(new ShaderMaterial({
+      vertexShader: SMOKE_VERTEX,
+      fragmentShader: SMOKE_FRAGMENT,
+      uniforms: { uTime: { value: 0 }, uResolution: { value: new Vector2(1, 1) }, uLight: { value: new Vector2(0.6, 0.55) } },
+      depthWrite: false,
+      depthTest: false,
+    }))
+    const smoke = new Mesh(this.track(new PlaneGeometry(2, 2)), this.smoke)
+    smoke.frustumCulled = false
+    smoke.renderOrder = -1
+    this.animated.push(this.smoke)
+    this.scene.add(smoke)
   }
 
   private createGlass(tier: QualityTier): MeshPhysicalMaterial {
     const base = {
-      color: new Color('#ffffff'), roughness: 0.015, metalness: 0, ior: 1.5,
-      clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.35, iridescenceIOR: 1.25, side: FrontSide,
+      color: new Color('#ffffff'), roughness: 0.02, metalness: 0, ior: 1.5,
+      clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 0.4, iridescenceIOR: 1.25, side: FrontSide,
       specularIntensity: 1, envMapIntensity: 1,
     }
     if (QUALITY_TIERS[tier].hasTransmission) {
-      return new MeshPhysicalMaterial({ ...base, transmission: 1, thickness: 1.1, dispersion: tier === 'high' ? 6 : 3, attenuationColor: new Color('#e6f7d2'), attenuationDistance: 8 })
+      return new MeshPhysicalMaterial({ ...base, transmission: 1, thickness: 1.2, dispersion: tier === 'high' ? 6 : 3, attenuationColor: new Color('#eef6e4'), attenuationDistance: 10 })
     }
     // Sem refração (celular fraco ou queda de desempenho): vidro claro com reflexo e borda irisada.
-    return new MeshPhysicalMaterial({ ...base, transparent: true, opacity: 0.32, depthWrite: false })
+    return new MeshPhysicalMaterial({ ...base, transparent: true, opacity: 0.28, depthWrite: false })
   }
 
   private buildPrism() {
@@ -182,61 +204,111 @@ export class PrismScene {
     this.scene.add(this.prism)
   }
 
+  /** Material de luz aditiva (feixe e leque): soma na fumaça, sem escrever profundidade. */
+  private createLightMaterial(fragmentShader: string, intensity: number) {
+    const material = this.track(new ShaderMaterial({
+      vertexShader: LIGHT_VERTEX,
+      fragmentShader,
+      uniforms: { uTime: { value: 0 }, uIntensity: { value: intensity } },
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      side: DoubleSide,
+    }))
+    this.animated.push(material)
+    return material
+  }
+
+  /** Feixe em dois planos cruzados ao longo do eixo, para não sumir quando visto de lado. */
+  private createBeamSegment(from: Vector3, to: Vector3, width: number, intensity: number) {
+    const length = from.distanceTo(to)
+    const material = this.createLightMaterial(BEAM_FRAGMENT, intensity)
+    const geometry = this.track(new PlaneGeometry(length, width))
+    const group = new Group()
+    for (const angle of [0, Math.PI / 2]) {
+      const plane = new Mesh(geometry, material)
+      plane.rotation.x = angle
+      group.add(plane)
+    }
+    group.position.copy(from).add(to).multiplyScalar(0.5)
+    group.rotation.z = Math.atan2(to.y - from.y, to.x - from.x)
+    return group
+  }
+
   private buildBeam() {
-    const length = ENTRY_X - BEAM_START_X
-    const core = new Mesh(this.track(new CylinderGeometry(0.022, 0.022, length, 8, 1, true)), this.track(new MeshBasicMaterial({ color: '#ffffff', toneMapped: false })))
-    core.rotation.z = Math.PI / 2
-    core.position.set(BEAM_START_X + length / 2, 0, 0)
-    // Dentro do vidro o feixe segue fino até a face de saída.
-    const inner = new Mesh(this.track(new CylinderGeometry(0.012, 0.012, EXIT.x - ENTRY_X, 6, 1, true)), this.track(new MeshBasicMaterial({ color: '#f4f8ef', toneMapped: false })))
-    inner.rotation.z = Math.PI / 2
-    inner.position.set((ENTRY_X + EXIT.x) / 2, 0, 0)
-    const glow = new Mesh(this.track(new PlaneGeometry(length, 0.36)), this.track(new MeshBasicMaterial({ map: this.getGlowTexture(), color: '#ffffff', transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false, toneMapped: false })))
-    glow.position.copy(core.position)
-    this.scene.add(core, inner, glow)
+    const start = new Vector3(...BEAM_START)
+    const entry = new Vector3(...BEAM_ENTRY)
+    const exit = new Vector3(...RAY_EXIT)
+    // Dentro do vidro só um filete fraco, visto de fora através das faces.
+    this.scene.add(this.createBeamSegment(start, entry, 0.7, 1), this.createBeamSegment(entry, exit, 0.12, 0.45))
 
-    // Candles correndo junto do feixe, verdes e vermelhos, como um gráfico que vira luz.
-    this.candles = new InstancedMesh(this.track(new BoxGeometry(0.045, 1, 0.045)), this.track(new MeshBasicMaterial({ toneMapped: false })), BEAM_CANDLE_COUNT)
-    const rising = new Color('#b6e66a')
-    const falling = new Color('#ff9aa6')
-    this.beamCandles.forEach((candle, index) => this.candles.setColorAt(index, candle.isRising ? rising : falling))
-    this.scene.add(this.candles)
-    this.placeCandles(0)
+    const count = Math.round(QUALITY_TIERS[this.tier].particleCount * PARTICLE_SHARE)
+    const particles = getBeamParticles(count, 11)
+    const geometry = this.track(new BufferGeometry())
+    geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(count * 3), 3))
+    geometry.setAttribute('aOffset', new Float32BufferAttribute(particles.map(particle => particle.offset), 1))
+    geometry.setAttribute('aSpread', new Float32BufferAttribute(particles.map(particle => particle.spread), 1))
+    geometry.setAttribute('aAngle', new Float32BufferAttribute(particles.map(particle => particle.angle), 1))
+    geometry.setAttribute('aSize', new Float32BufferAttribute(particles.map(particle => particle.size), 1))
+    geometry.setAttribute('color', new Float32BufferAttribute(particles.flatMap(particle => PARTICLE_COLORS[particle.tone].toArray()), 3))
+    this.particles = this.track(new ShaderMaterial({
+      vertexShader: PARTICLE_VERTEX,
+      fragmentShader: PARTICLE_FRAGMENT,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: this.getPixelRatio() },
+        uStart: { value: start },
+        uDirection: { value: new Vector3(Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0) },
+        uLength: { value: BEAM_LENGTH },
+      },
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    }))
+    this.animated.push(this.particles)
+    const points = new Points(geometry, this.particles)
+    points.frustumCulled = false
+    this.scene.add(points)
   }
 
-  private placeCandles(time: number) {
-    const length = ENTRY_X - BEAM_START_X
-    this.beamCandles.forEach((candle, index) => {
-      const offset = (candle.offset + time * 0.035) % 1
-      // Espalhados em volta do feixe longe do prisma, apertando até virarem só luz perto dele.
-      const spread = (1 - offset) * 0.9
-      const angle = index * 2.399
-      const scale = candle.height * 0.38 * (1 - offset * 0.8)
-      this.dummy.position.set(BEAM_START_X + offset * length, Math.sin(angle) * spread * 0.55, Math.cos(angle) * spread)
-      this.dummy.scale.set(1, scale, 1)
-      this.dummy.updateMatrix()
-      this.candles.setMatrixAt(index, this.dummy.matrix)
-    })
-    this.candles.instanceMatrix.needsUpdate = true
-  }
-
+  /** Leque de luz colorida na fumaça (um triângulo por fatia, cor do raio) e os 40 filetes por cima. */
   private buildRays() {
+    const positions: number[] = []
+    const uvs: number[] = []
+    const colors: number[] = []
+    const fanSpread = RAY_SPREAD * 1.12
+    const pointAt = (t: number) => {
+      const angle = RAY_BASE_ANGLE + fanSpread / 2 - t * fanSpread
+      return [RAY_EXIT[0] + Math.cos(angle) * RAY_LENGTH, RAY_EXIT[1] + Math.sin(angle) * RAY_LENGTH, 0]
+    }
+    for (let index = 0; index < FAN_SEGMENTS; index++) {
+      const from = index / FAN_SEGMENTS
+      const to = (index + 1) / FAN_SEGMENTS
+      const middle = (from + to) / 2
+      positions.push(...RAY_EXIT, ...pointAt(from), ...pointAt(to))
+      uvs.push(0, middle, 1, from, 1, to)
+      colors.push(...getPrismColor(middle), ...getPrismColor(from), ...getPrismColor(to))
+    }
+    const fanGeometry = this.track(new BufferGeometry())
+    fanGeometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    fanGeometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
+    fanGeometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
+    this.scene.add(new Mesh(fanGeometry, this.createLightMaterial(FAN_FRAGMENT, 0.55)))
+
     const count = this.rays.length
-    const cores = new InstancedMesh(this.track(new BoxGeometry(1, 0.016, 0.016)), this.track(new MeshBasicMaterial({ toneMapped: false })), count)
-    const glows = new InstancedMesh(this.track(new PlaneGeometry(1, 0.2)), this.track(new MeshBasicMaterial({ map: this.getGlowTexture(), transparent: true, opacity: 0.3, blending: AdditiveBlending, depthWrite: false, toneMapped: false })), count)
+    const cores = new InstancedMesh(this.track(new BoxGeometry(1, 0.011, 0.011)), this.track(new MeshBasicMaterial({ toneMapped: false })), count)
     const color = new Color()
+    const exit = new Vector3(...RAY_EXIT)
     this.rays.forEach((ray, index) => {
-      this.dummy.position.copy(EXIT).addScaledVector(new Vector3(...ray.direction), RAY_LENGTH / 2)
+      this.dummy.position.copy(exit).addScaledVector(new Vector3(...ray.direction), RAY_LENGTH / 2)
       this.dummy.rotation.set(0, 0, ray.angle)
       this.dummy.scale.set(RAY_LENGTH, 1, 1)
       this.dummy.updateMatrix()
       cores.setMatrixAt(index, this.dummy.matrix)
-      glows.setMatrixAt(index, this.dummy.matrix)
       color.setRGB(...ray.color, SRGBColorSpace)
       cores.setColorAt(index, color)
-      glows.setColorAt(index, color)
     })
-    this.scene.add(cores, glows)
+    this.scene.add(cores)
   }
 
   /** Um ícone por moeda viajando no seu raio. Os ícones vêm de /coins num atlas só. */
@@ -286,11 +358,12 @@ export class PrismScene {
     // As moedas aparecem quando a câmera chega ao espectro e somem antes da autoria.
     const stop = this.progress * (STOP_COUNT - 1)
     const visibility = Math.max(0, Math.min(1, stop - 2.2, 4.8 - stop))
+    const exit = new Vector3(...RAY_EXIT)
     this.coins.forEach((sprite, index) => {
       const ray = this.rays[index]!
       const phase = (this.coinPhases[index]! + time * 0.025) % 1
       const distance = COIN_NEAR + phase * (COIN_FAR - COIN_NEAR)
-      sprite.position.copy(EXIT).addScaledVector(new Vector3(...ray.direction), distance)
+      sprite.position.copy(exit).addScaledVector(new Vector3(...ray.direction), distance)
       sprite.position.y += 0.18
       // Nasce e morre em fade nas pontas do raio.
       const edge = Math.min(1, phase * 6, (1 - phase) * 6)
@@ -313,6 +386,7 @@ export class PrismScene {
     const height = Math.max(1, host.clientHeight)
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
+    this.smoke.uniforms.uResolution!.value.set(width, height)
     this.needsRender = true
     this.requestFrame()
   }
@@ -353,14 +427,17 @@ export class PrismScene {
     const isAnimated = !this.isReduced
     if (!isAnimated && !this.needsRender) return
     const time = isAnimated ? (now - this.startTime) / 1000 : 0
-    const pose = getCameraPose(this.progress)
+    const pose = getCameraPose(this.progress, this.camera.aspect)
     this.camera.position.set(...pose.position)
     this.camera.lookAt(...pose.target)
     this.camera.fov = getFittedFov(pose.fov, this.camera.aspect)
     this.camera.updateProjectionMatrix()
     this.prism.rotation.y = Math.sin(time * 0.35) * 0.06
     this.prism.rotation.x = Math.sin(time * 0.23) * 0.03
-    this.placeCandles(time)
+    for (const material of this.animated) material.uniforms.uTime!.value = time
+    // A fumaça clareia onde a luz entra no prisma, acompanhando a câmera.
+    this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
+    this.smoke.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
     this.placeCoins(time)
     this.renderer.render(this.scene, this.camera)
     if (this.canvas.dataset.ready === undefined) {
@@ -398,7 +475,7 @@ export class PrismScene {
     document.removeEventListener('visibilitychange', this.handleVisibility)
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
     this.scene.traverse((object) => {
-      if (object instanceof Mesh || object instanceof Sprite) {
+      if (object instanceof Mesh || object instanceof Sprite || object instanceof Points) {
         object.geometry?.dispose()
         const materials: Material[] = Array.isArray(object.material) ? object.material : [object.material]
         for (const material of materials) {

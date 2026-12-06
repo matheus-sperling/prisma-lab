@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Prisma desenhado só com CSS: aparece no HTML do servidor, sem JavaScript e quando não há WebGL.
-// Mesma composição da abertura 3D: feixe branco pela esquerda, vidro no meio, espectro à direita.
+// Mesma composição da abertura 3D: névoa escura, feixe descendo do alto à esquerda, vidro à
+// direita e o espectro saindo para baixo.
 </script>
 
 <template>
@@ -13,45 +14,58 @@
 
 <style scoped>
 .prism-fallback {
-  --size: min(34vw, 26rem);
+  --size: min(30vw, 24rem);
+  --center-x: 66%;
+  --center-y: 46%;
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: radial-gradient(ellipse 60% 50% at 62% 50%, #10131a, transparent 70%);
+  /* Fumaça: manchas escuras sobrepostas, mais clara onde a luz entra no vidro. */
+  background:
+    radial-gradient(ellipse 34% 30% at 60% 42%, rgb(255 255 255 / .07), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 25% 70%, rgb(255 255 255 / .03), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 85% 20%, rgb(255 255 255 / .025), transparent 70%),
+    #07080a;
 }
-.prism-fallback > span { position: absolute; top: 50%; }
+.prism-fallback > span { position: absolute; }
 .prism-fallback-beam {
-  left: 0;
-  width: calc(62% - var(--size) * .2);
+  left: -5%;
+  top: calc(var(--center-y) - 1px);
+  width: calc(var(--center-x) - var(--size) * .2 + 5%);
   height: 2px;
-  translate: 0 -50%;
-  background: linear-gradient(90deg, transparent, #fff 70%);
-  box-shadow: 0 0 14px 2px rgb(255 255 255 / .35);
+  transform-origin: right center;
+  rotate: 20deg;
+  translate: 0 -2.2rem;
+  background: linear-gradient(90deg, transparent, #fff 75%);
+  box-shadow: 0 0 18px 3px rgb(255 255 255 / .28);
 }
 .prism-fallback-fan {
-  left: calc(62% + var(--size) * .18);
-  width: 60vw;
-  height: calc(var(--size) * 1.3);
+  left: calc(var(--center-x) + var(--size) * .15);
+  top: var(--center-y);
+  width: 55vw;
+  height: calc(var(--size) * 1.2);
+  transform-origin: left center;
+  rotate: 18deg;
   translate: 0 -50%;
   clip-path: polygon(0 50%, 100% 0, 100% 100%);
   background: linear-gradient(in oklab 180deg, var(--prism));
-  opacity: .5;
+  opacity: .42;
   -webkit-mask: linear-gradient(90deg, #000, transparent 85%);
   mask: linear-gradient(90deg, #000, transparent 85%);
 }
 .prism-fallback-glass {
-  left: calc(62% - var(--size) / 2);
+  left: calc(var(--center-x) - var(--size) / 2);
+  top: var(--center-y);
   width: var(--size);
   height: calc(var(--size) * .866);
-  translate: 0 -55%;
+  translate: 0 -62%;
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
   background:
-    linear-gradient(118deg, transparent 42%, rgb(255 255 255 / .5) 49%, transparent 56%),
-    linear-gradient(160deg, rgb(255 255 255 / .22), rgb(255 255 255 / .04) 50%, rgb(var(--accent-rgb) / .1));
+    linear-gradient(118deg, transparent 42%, rgb(255 255 255 / .4) 49%, transparent 56%),
+    linear-gradient(160deg, rgb(255 255 255 / .16), rgb(255 255 255 / .03) 50%, rgb(var(--accent-rgb) / .08));
   backdrop-filter: blur(3px) saturate(1.5);
 }
 @media (max-width: 720px) {
-  .prism-fallback { --size: 62vw; }
-  .prism-fallback > span { top: 34%; }
+  .prism-fallback { --size: 58vw; --center-x: 50%; --center-y: 30%; }
 }
 </style>
