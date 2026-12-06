@@ -4,6 +4,8 @@
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
+import Lenis from 'lenis'
+import 'lenis/dist/lenis.css'
 import { releaseChoreography } from '~/composables/choreography'
 import { STOP_COUNT } from '~/utils/prism-scene/model'
 
@@ -35,17 +37,93 @@ const activeStop = ref(0)
 const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
-/** 0..1: quanto a tela de login já tomou o lugar do prisma (do meio da autoria até a porta). */
-const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - (STOP_COUNT - 2.5)) / 1.5))
+/** Parada (0..6) em que a tela de login começa a tomar o lugar do prisma: depois da autoria sair de foco. */
+const DOOR_REVEAL_START = STOP_COUNT - 1.8
+/** 0..1: quanto a tela de login já tomou o lugar do prisma (do fim da autoria até a porta). */
+const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - DOOR_REVEAL_START) / (STOP_COUNT - 1 - DOOR_REVEAL_START)))
 // O tecido de candles do login só monta perto do fim, para não rodar dois WebGL a página toda.
 const hasDoor = ref(false)
 watch(() => activeStop.value >= STOP_COUNT - 2 || doorReveal.value > 0, (isNear) => { if (isNear) hasDoor.value = true })
 let context: gsap.Context | undefined
 let reducedQuery: MediaQueryList | undefined
+let lenis: Lenis | undefined
+
+/** Voo entre âncoras: acelera e freia como a câmera, com duração pela distância. */
+const MIN_FLIGHT_SECONDS = .8
+const MAX_FLIGHT_SECONDS = 2.2
+const easeInOutExpo = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t < .5 ? 2 ** (20 * t - 10) / 2 : (2 - 2 ** (-20 * t + 10)) / 2
+
+function handleTick(time: number) {
+  lenis?.raf(time * 1000)
+}
+
+/** Rolagem suave na landing (Lenis), ligada ao relógio do GSAP. "Reduzir movimento" fica sem ela. */
+function setupSmoothScroll() {
+  stopSmoothScroll()
+  if (isReduced.value) return
+  lenis = new Lenis({ lerp: .1, anchors: false })
+  lenis.on('scroll', ScrollTrigger.update)
+  gsap.ticker.add(handleTick)
+  gsap.ticker.lagSmoothing(0)
+}
+
+function stopSmoothScroll() {
+  if (!lenis) return
+  gsap.ticker.remove(handleTick)
+  gsap.ticker.lagSmoothing(500, 33)
+  lenis.destroy()
+  lenis = undefined
+}
 
 function handleReducedChange() {
   isReduced.value = !!reducedQuery?.matches
+  setupSmoothScroll()
   setupScroll()
+}
+
+const waitFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
+
+/**
+ * Leva a uma parada sem pulo seco. Com movimento, a página voa até lá (a câmera atravessa as
+ * paradas no caminho); com "reduzir movimento", a tela esmaece, troca e volta. Para a porta, o login
+ * é montado e pintado antes de sair, e o foco vai para ele ao pousar.
+ */
+async function flyTo(id: string) {
+  const root = page.value
+  const isDoor = id === door.id
+  if (isDoor) {
+    hasDoor.value = true
+    await nextTick()
+    await waitFrame()
+    await waitFrame()
+  }
+  const target = document.getElementById(id)
+  if (!root || !target) return
+  history.replaceState(history.state, '', `#${id}`)
+  const focusDoor = () => {
+    if (isDoor) target.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus({ preventScroll: true })
+  }
+  if (!lenis) {
+    await gsap.to(root, { autoAlpha: 0, duration: .25, ease: 'power1.in' })
+    target.scrollIntoView({ behavior: 'instant' })
+    await waitFrame()
+    await gsap.to(root, { autoAlpha: 1, duration: .35, ease: 'power1.out', clearProps: 'opacity,visibility' })
+    focusDoor()
+    return
+  }
+  const distance = Math.abs(target.getBoundingClientRect().top) / innerHeight
+  const duration = Math.min(MAX_FLIGHT_SECONDS, Math.max(MIN_FLIGHT_SECONDS, .6 + distance * .35))
+  lenis.scrollTo(target, { duration, easing: easeInOutExpo, force: true, onComplete: focusDoor })
+}
+
+/** Links internos da landing (#porta, #luz, trilho) voam em vez de pular, antes do roteador agir. */
+function handleAnchorClick(event: MouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"], a[href^="/#"]')
+  const id = link?.getAttribute('href')?.split('#')[1]
+  if (!id || !document.getElementById(id) && id !== door.id) return
+  event.preventDefault()
+  flyTo(id)
 }
 
 /**
@@ -73,7 +151,8 @@ function setupScroll() {
     gsap.to(state, {
       progress: 1,
       ease: 'none',
-      scrollTrigger: { trigger: track, start: 'top top', end: 'bottom bottom', scrub: .9 },
+      // Com a rolagem suave o Lenis já amacia: o scrub curto evita somar dois atrasos.
+      scrollTrigger: { trigger: track, start: 'top top', end: 'bottom bottom', scrub: lenis ? .4 : .9 },
       onUpdate: () => { progress.value = state.progress },
     })
   }, root)
@@ -114,6 +193,8 @@ onMounted(() => {
   reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
   isReduced.value = reducedQuery.matches
   reducedQuery.addEventListener('change', handleReducedChange)
+  root?.addEventListener('click', handleAnchorClick, { capture: true })
+  setupSmoothScroll()
   setupScroll()
   // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
   document.fonts?.ready.then(() => ScrollTrigger.refresh())
@@ -126,6 +207,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
   reducedQuery?.removeEventListener('change', handleReducedChange)
+  page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
+  stopSmoothScroll()
   openingContext?.revert()
   context?.revert()
 })
@@ -211,7 +294,9 @@ onBeforeUnmount(() => {
   inset: 0;
   background:
     linear-gradient(90deg, rgb(7 8 10 / .82), rgb(7 8 10 / .35) 38%, transparent 60%),
-    linear-gradient(0deg, rgb(7 8 10 / .7), transparent 22%);
+    linear-gradient(0deg, rgb(7 8 10 / .7), transparent 22%),
+    /* Escurecimento geral leve: nenhum ponto do fundo chega perto do branco do texto. */
+    rgb(7 8 10 / .2);
 }
 
 .landing-topbar {
@@ -233,15 +318,16 @@ onBeforeUnmount(() => {
   padding: 6rem var(--page-margin) 4rem;
 }
 .landing-block { width: min(100%, 34rem); transition: opacity .5s cubic-bezier(.16, 1, .3, 1), translate .5s cubic-bezier(.16, 1, .3, 1); }
-/* A parada fora de foco apaga, sem sumir: quem rola rápido ainda lê. */
-.landing-stop:not(.is-active) .landing-block { opacity: .45; }
+/* A parada fora de foco apaga, sem sumir: quem rola rápido ainda lê. A autoria não apaga: ela
+   fica na tela enquanto o login acende por trás. */
+.landing-stop:not(.is-active, #autoria) .landing-block { opacity: .45; }
 /* Texto sobre a cena: um painel de vidro escuro atrás, para ler bem com qualquer coisa passando
    por trás (feixe, raios, moedas). A abertura e a porta têm composição própria. */
 .landing-stop:not(.landing-hero, .landing-door) .landing-block {
   padding: clamp(1.25rem, 2.6vw, 2rem);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: rgb(7 8 10 / .72);
+  background: rgb(7 8 10 / .86);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
   backdrop-filter: blur(16px) saturate(1.2);
   box-shadow: var(--floating-shadow);
@@ -269,9 +355,11 @@ onBeforeUnmount(() => {
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 2rem; }
 
 /* A porta é a tela de login inteira: sem padding nem véu próprios, fundo transparente para o
-   prisma esmaecer por trás enquanto o tecido de candles acende. */
+   prisma esmaecer por trás enquanto o tecido de candles acende. Sem o isolamento da tela de login,
+   o tecido e o véu (fixos, z-index -1) ficam atrás do texto da landing, e não por cima do cartão
+   da autoria. */
 .landing-door { display: block; padding: 0; }
-.landing-door :deep(.access-screen) { background: transparent; }
+.landing-door :deep(.access-screen) { background: transparent; isolation: auto; }
 .landing-door :deep(:is(.candle-fabric-host, .access-veil)) { opacity: var(--door-reveal, 0); }
 .landing-door:not(.is-active) .landing-block { opacity: 1; }
 
