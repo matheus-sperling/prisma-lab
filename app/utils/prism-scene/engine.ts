@@ -124,7 +124,10 @@ void main() {
 }
 `
 
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; isReduced: boolean }
+/** Caixa do prisma na tela, em px CSS da janela. */
+export interface PrismScreenRect { left: number; top: number; width: number; height: number }
+
+export interface PrismSceneOptions { onFallback: () => void; onReady: (prismRect: PrismScreenRect) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -198,7 +201,7 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private lightPoint = new Vector3()
   private onFallback: () => void
-  private onReady: () => void
+  private onReady: (prismRect: PrismScreenRect) => void
 
   constructor({ onFallback, onReady, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
@@ -888,11 +891,36 @@ export class PrismScene {
     this.renderer.render(this.scene, this.camera)
     if (this.canvas.dataset.ready === undefined) {
       this.canvas.dataset.ready = ''
-      this.onReady()
+      this.onReady(this.getPrismScreenRect())
     }
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
+  }
+
+  /**
+   * Caixa do prisma na tela com a câmera do último quadro: os 6 cantos do vidro projetados. A abertura
+   * usa para levar o prisma em ASCII do centro até onde o prisma 3D acende.
+   */
+  getPrismScreenRect(): PrismScreenRect {
+    const canvasRect = this.canvas.getBoundingClientRect()
+    const corners: [number, number][] = [[0, PRISM_HEIGHT * 2 / 3], [PRISM_SIDE / 2, -PRISM_HEIGHT / 3], [-PRISM_SIDE / 2, -PRISM_HEIGHT / 3]]
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    const point = new Vector3()
+    this.prism.updateMatrixWorld()
+    for (const [x, y] of corners) {
+      for (const z of [-PRISM_DEPTH / 2, PRISM_DEPTH / 2]) {
+        point.set(x, y, z)
+        this.prism.localToWorld(point).project(this.camera)
+        const screenX = (point.x * 0.5 + 0.5) * canvasRect.width
+        const screenY = (0.5 - point.y * 0.5) * canvasRect.height
+        minX = Math.min(minX, screenX)
+        maxX = Math.max(maxX, screenX)
+        minY = Math.min(minY, screenY)
+        maxY = Math.max(maxY, screenY)
+      }
+    }
+    return { left: canvasRect.left + minX, top: canvasRect.top + minY, width: maxX - minX, height: maxY - minY }
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */
