@@ -48,7 +48,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: block;
   width: fit-content;
-  font: 600 clamp(3px, .36vw, 7px)/.9 var(--font-mono);
+  font: 600 clamp(2px, .22vw, 4.5px)/.9 var(--font-mono);
   letter-spacing: 0;
 }
 .ascii-wordmark pre { font: inherit; white-space: pre; }
