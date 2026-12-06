@@ -1,6 +1,6 @@
-// GLSL da cena da landing: o fundo de candles em ASCII, o feixe de luz e o leque do espectro. O feixe
-// e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
-import { GLSL_CANDLE_CHART, GLSL_FABRIC, GLSL_GLYPH } from '../candle-fabric/shader'
+// GLSL da cena da landing: o fundo de névoa, o prisma em ASCII, o feixe de luz e o leque do espectro.
+// O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
+import { GLSL_GLYPH } from '../candle-fabric/shader'
 
 /** Ruído de valor 2D e fbm de 3 oitavas, do feixe e do leque. */
 const NOISE = /* glsl */ `
@@ -32,46 +32,80 @@ void main() {
 }
 `
 
-/** Lado de cada célula do fundo ASCII e escala dos gráficos nele (maior que no tecido, para ler em células). */
-export const ASCII_CELL_PX = 10
-const ASCII_CHART_SCALE = 0.6
-
 /**
- * Fundo de candles em ASCII: a tela vira uma grade de células, cada uma com um glifo do mesmo
- * gráfico de candles do tecido do login, rolando em faixas inclinadas. Corpo de candle vira traço
- * (verde ou vermelho), a média móvel vira ponto âmbar e o vazio, ponto cinza miúdo. Tudo apagado,
- * para não disputar com o texto e o prisma; clareia de leve perto de onde a luz entra no prisma (uLight).
- * uTime fica parado com "reduzir movimento".
+ * Fundo de névoa escura: duas camadas de fumaça lenta (fbm) sobre o quase preto, acesas onde a luz
+ * entra no prisma (uLight, em 0..1 da tela) e apagando nas bordas. Fica contido para o prisma em
+ * ASCII ser o destaque e o texto ler bem. uTime fica parado com "reduzir movimento".
  */
-export const ASCII_CANDLES_FRAGMENT = /* glsl */ `
+export const FOG_BACKDROP_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform vec2 uResolution;
-uniform float uPixelRatio;
 uniform vec2 uLight;
 varying vec2 vUv;
-${GLSL_FABRIC}
-${GLSL_CANDLE_CHART}
+${NOISE}
+void main() {
+  vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
+  vec2 p = vUv * aspect;
+  float near = fbm(p * 2.2 + vec2(uTime * 0.03, -uTime * 0.02));
+  float far = fbm(p * 0.9 - vec2(uTime * 0.012, uTime * 0.008) + near * 0.6);
+  float smoke = near * 0.45 + far * 0.55;
+  float glow = exp(-2.6 * length((vUv - uLight) * aspect));
+  float halo = exp(-9.0 * length((vUv - uLight) * aspect));
+  vec2 centered = vUv - 0.5;
+  float vignette = smoothstep(1.0, 0.25, length(centered * vec2(1.1, 1.0)));
+  vec3 base = vec3(0.027, 0.031, 0.039);
+  vec3 mist = vec3(0.11, 0.12, 0.13) * smoke * (0.35 + 0.65 * vignette);
+  vec3 light = vec3(0.16, 0.17, 0.16) * glow * (0.5 + 0.8 * smoke) + vec3(0.06) * halo;
+  gl_FragColor = vec4(base + mist + light, 1.0);
+}
+`
+
+/**
+ * Prisma em ASCII: o cromo líquido é renderizado numa textura à parte (uPrism) e aqui vira uma grade
+ * de células. Cada célula lê o brilho do metal no seu centro e desenha um glifo: ponto nas sombras,
+ * traço seguindo as bordas do reflexo nos tons médios, + e * nas altas luzes. Perto do cursor
+ * (uPointer: xy em px do buffer, z = força) os glifos se agitam, embaralham e acendem.
+ */
+export const ASCII_PRISM_FRAGMENT = /* glsl */ `
+uniform sampler2D uPrism;
+uniform vec2 uResolution;
+uniform float uCell;
+uniform float uTime;
+uniform vec3 uPointer;
+uniform float uLensRadius;
+varying vec2 vUv;
 ${GLSL_GLYPH}
+float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 fragment = vUv * uResolution;
-  float cell = ${ASCII_CELL_PX.toFixed(1)} * uPixelRatio;
-  vec2 center = (floor(fragment / cell) + 0.5) * cell;
-  // Espaço do tecido: centrado, y para cima, uma unidade = altura da tela.
-  vec2 p = (center - 0.5 * uResolution) / uResolution.y;
-  vec2 g = vec2(dot(p, AXIS), dot(p, NORMAL)) * ${ASCII_CHART_SCALE.toFixed(1)};
-  vec4 chart = sampleChart(g, uTime * 0.8, uResolution.y / uPixelRatio);
-  float isBody = step(0.75, chart.a);
-  // Corpo: o "|" do candle; resto: ponto do tamanho da cobertura.
-  float coverage = glyphCoverage((fragment - center) / cell, chart.a, 0.6 * isBody, vec2(0.0, 1.0), 1.2 / cell);
-  vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
-  float glow = exp(-2.2 * length((vUv - uLight) * aspect));
-  // Cor dos candles puxada para o cinza e brilho baixo: é textura de fundo, nunca compete com o texto.
-  vec3 ink = mix(vec3(0.2, 0.22, 0.25), mix(vec3(0.42), chart.rgb, 0.6), step(0.05, chart.a));
-  float brightness = (0.1 + 0.14 * isBody) * (0.75 + 0.35 * glow);
-  vec2 centered = vUv - 0.5;
-  float vignette = smoothstep(0.95, 0.2, length(centered * vec2(1.1, 1.0)));
-  vec3 base = vec3(0.027, 0.031, 0.039);
-  gl_FragColor = vec4(base + ink * coverage * brightness * (0.45 + 0.55 * vignette), 1.0);
+  vec2 cellIndex = floor(fragment / uCell);
+  vec2 center = (cellIndex + 0.5) * uCell;
+  vec2 texel = uCell / uResolution;
+  vec2 uv = center / uResolution;
+  vec4 metal = texture2D(uPrism, uv);
+  if (metal.a < 0.02) discard;
+  // A textura do metal é linear: a raiz aproxima o brilho percebido.
+  float brightness = sqrt(clamp(getLuminance(metal.rgb), 0.0, 1.0));
+  // Gradiente do brilho entre células vizinhas: o traço segue a borda do reflexo.
+  float dx = getLuminance(texture2D(uPrism, uv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uPrism, uv - vec2(texel.x, 0.0)).rgb);
+  float dy = getLuminance(texture2D(uPrism, uv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uPrism, uv - vec2(0.0, texel.y)).rgb);
+  vec2 flow = length(vec2(dx, dy)) > 0.001 ? vec2(-dy, dx) : vec2(0.0, 1.0);
+  float energy = smoothstep(0.04, 0.62, brightness);
+  // Lente do cursor: sobe a energia, embaralha a direção e acende.
+  float reach = length(center - uPointer.xy);
+  float lens = uPointer.z * (1.0 - smoothstep(0.35 * uLensRadius, uLensRadius, reach));
+  float scramble = cellHash(cellIndex + floor(uTime * 12.0));
+  energy = mix(energy, max(energy, 0.45 + 0.55 * scramble), lens);
+  float angle = scramble * 6.28318;
+  flow = normalize(mix(normalize(flow), vec2(cos(angle), sin(angle)), lens * 0.85) + 1e-4);
+  float coverage = glyphCoverage((fragment - center) / uCell, brightness, energy, flow, 1.2 / uCell);
+  // Cromo frio nas sombras, puxando para o verde da marca nas altas luzes.
+  vec3 ink = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, energy));
+  float level = (0.55 + 0.95 * energy) * (1.0 + 0.6 * lens);
+  float alpha = coverage * metal.a;
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(ink * level, alpha);
 }
 `
 

@@ -207,3 +207,61 @@ export function getBeamParticles(count: number, seed: number): BeamParticle[] {
     return { offset: random(), spread, angle: random() * Math.PI * 2, size: 0.4 + random() * 0.6, tone }
   })
 }
+
+/** Lado de cada célula do prisma em ASCII, em px CSS, por nível de qualidade (o baixo usa células maiores). */
+export const PRISM_CELL_PX: Record<QualityTier, number> = { high: 7, medium: 8, low: 10 }
+/** Quanto o prisma gira na direção do cursor, em radianos, com o cursor na borda da tela. */
+export const POINTER_TILT = { y: 0.5, x: 0.3 }
+/** Rapidez com que o prisma alcança o cursor (amortecimento exponencial, por segundo). */
+export const POINTER_FOLLOW_RATE = 4
+/** Raio da lente que agita os glifos em volta do cursor, em px CSS, e quanto ela leva para apagar parada. */
+export const PRISM_LENS_RADIUS_PX = 120
+export const PRISM_LENS_FADE_SECONDS = 0.6
+
+/** Cor neutra das fichas antes de o ícone carregar e para ícones sem cor. */
+export const NEUTRAL_COIN_COLOR: Color = [0.79, 0.81, 0.85]
+/** Brilho mínimo (luminância 0..1) da ficha: as escuras ainda aparecem sobre a névoa. */
+const MIN_COIN_LUMINANCE = 0.32
+
+const getLuminance = ([red, green, blue]: Color) => 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+/**
+ * Cor de uma moeda a partir dos pixels RGBA do seu ícone: média dos pixels opacos ponderada pela
+ * saturação, sem o quase branco e o quase preto (letras e contornos). Ícone sem cor (cinza) fica
+ * com a média opaca; sem nenhum pixel opaco, a cor neutra. Clareia até um brilho mínimo.
+ */
+export function getCoinColor(pixels: Uint8ClampedArray): Color {
+  const saturated = [0, 0, 0]
+  let saturatedWeight = 0
+  const opaque = [0, 0, 0]
+  let opaqueCount = 0
+  for (let index = 0; index + 3 < pixels.length; index += 4) {
+    if (pixels[index + 3]! < 200) continue
+    const red = pixels[index]! / 255
+    const green = pixels[index + 1]! / 255
+    const blue = pixels[index + 2]! / 255
+    opaque[0]! += red
+    opaque[1]! += green
+    opaque[2]! += blue
+    opaqueCount++
+    const max = Math.max(red, green, blue)
+    const min = Math.min(red, green, blue)
+    if (max < 0.12 || min > 0.9) continue
+    const saturation = max === 0 ? 0 : (max - min) / max
+    if (saturation < 0.2) continue
+    const weight = saturation * saturation
+    saturated[0]! += red * weight
+    saturated[1]! += green * weight
+    saturated[2]! += blue * weight
+    saturatedWeight += weight
+  }
+  let color: Color
+  if (saturatedWeight > 0) color = saturated.map(value => value / saturatedWeight) as Color
+  else if (opaqueCount > 0) color = opaque.map(value => value / opaqueCount) as Color
+  else return NEUTRAL_COIN_COLOR
+  const luminance = getLuminance(color)
+  if (luminance >= MIN_COIN_LUMINANCE) return color
+  // Mistura com branco o bastante para chegar ao brilho mínimo, mantendo o matiz.
+  const amount = (MIN_COIN_LUMINANCE - luminance) / (1 - luminance)
+  return color.map(value => value + (1 - value) * amount) as Color
+}

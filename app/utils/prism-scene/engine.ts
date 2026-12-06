@@ -1,13 +1,13 @@
-// Cena 3D da landing com three.js: candles em ASCII rolando ao fundo, um feixe de luz branca (com
-// pontos de luz correndo, os dados de mercado) desce até um prisma de metal líquido e sai em 40 raios
-// coloridos, um por moeda. A rolagem move a câmera (setProgress); o resto anda sozinho
-// enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
+// Cena 3D da landing com three.js: névoa escura ao fundo, um feixe de luz branca (com pontos de luz
+// correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
+// leque com 40 fichas, uma por moeda, cada uma na cor da sua moeda. A rolagem move a câmera
+// (setProgress), o prisma gira para o cursor (setPointer) e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
 // import dinâmico na landing, nunca no pacote comum.
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, Material, Mesh, MeshBasicMaterial,
   MeshPhysicalMaterial, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
-  Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer,
+  Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -15,10 +15,11 @@ import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
-  LIQUID_AMPLITUDE, getAtlasLayout, getBeamParticles, getCameraPose, getFittedFov, getInitialTier, getNextTier, getRayLayout,
+  LIQUID_AMPLITUDE, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX, PRISM_LENS_FADE_SECONDS, PRISM_LENS_RADIUS_PX,
+  getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout,
   type QualityTier,
 } from './model'
-import { ASCII_CANDLES_FRAGMENT, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, LIGHT_VERTEX } from './shaders'
+import { ASCII_PRISM_FRAGMENT, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX } from './shaders'
 
 const ATLAS_CELL_PX = 128
 /** Moedas viajando pelos raios: entre estas distâncias do prisma, em unidades da cena. */
@@ -32,6 +33,10 @@ const FAN_SEGMENTS = 96
 /** Ordem de desenho: a luz (feixe, leque, pontos) antes das moedas, para nunca riscar um ícone. */
 const LIGHT_RENDER_ORDER = 1
 const COIN_RENDER_ORDER = 2
+/** O prisma em ASCII entra depois do fundo e antes da luz. */
+const PRISM_RENDER_ORDER = 0
+/** Fração da resolução da tela em que o cromo é renderizado antes de virar ASCII (uma amostra por célula basta). */
+const PRISM_TARGET_SCALE: Record<QualityTier, number> = { high: 0.5, medium: 0.5, low: 0.35 }
 /** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
 const PARTICLE_SHARE = 0.38
 
@@ -63,6 +68,9 @@ const LIQUID_POSITION = /* glsl */ `
 #include <begin_vertex>
 transformed += normalize(normal) * liquid(position) * ${LIQUID_AMPLITUDE.toFixed(3)};
 `
+
+/** Cursor fora da janela: o prisma volta de frente. */
+const POINTER_REST = new Vector2()
 
 const PARTICLE_COLORS = { white: new Color('#f4f6f2'), green: new Color('#c8ef94'), red: new Color('#ffb3bc') }
 
@@ -113,8 +121,21 @@ export class PrismScene {
   private camera = new PerspectiveCamera(42, 1, 0.05, 120)
   private tier: QualityTier
   private prism!: Mesh
+  /** Cópia invisível do prisma na cena principal: só escreve profundidade, para o feixe e as fichas passarem por trás. */
+  private prismDepth!: Mesh
   private metal!: MeshPhysicalMaterial
+  /** O cromo é renderizado sozinho nesta cena e textura; o quad ASCII lê dela. */
+  private prismScene = new Scene()
+  private prismTarget = new WebGLRenderTarget(1, 1)
+  private asciiPrism!: ShaderMaterial
   private backdrop!: ShaderMaterial
+  /** Cursor: alvo (-1..1, y para cima), posição suavizada, posição em px CSS e hora do último movimento. */
+  private pointerTarget = new Vector2()
+  private pointerCurrent = new Vector2()
+  private pointerClient = new Vector2()
+  private hasPointer = false
+  private lastPointerMoveTime = -Infinity
+  private lastRenderTime = 0
   /** Relógio da superfície líquida, o mesmo objeto em qualquer material de metal criado. */
   private liquidTime = { value: 0 }
   private drawingSize = new Vector2()
@@ -185,6 +206,8 @@ export class PrismScene {
   private build() {
     this.scene.environment = this.createStudioEnvironment()
     this.scene.environmentIntensity = 1
+    this.prismScene.environment = this.scene.environment
+    this.prismScene.environmentIntensity = 1
     this.buildBackdrop()
     this.buildPrism()
     this.buildBeam()
@@ -230,12 +253,12 @@ export class PrismScene {
     return texture
   }
 
-  /** Candles em ASCII em tela cheia, opacos e no fundo, atrás de tudo. */
+  /** Névoa escura em tela cheia, opaca e no fundo, atrás de tudo. */
   private buildBackdrop() {
     this.backdrop = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
-      fragmentShader: ASCII_CANDLES_FRAGMENT,
-      uniforms: { uTime: { value: 0 }, uResolution: { value: new Vector2(1, 1) }, uPixelRatio: { value: 1 }, uLight: { value: new Vector2(0.6, 0.55) } },
+      fragmentShader: FOG_BACKDROP_FRAGMENT,
+      uniforms: { uTime: { value: 0 }, uResolution: { value: new Vector2(1, 1) }, uLight: { value: new Vector2(0.6, 0.55) } },
       depthWrite: false,
       depthTest: false,
     }))
@@ -286,7 +309,30 @@ export class PrismScene {
     geometry.computeVertexNormals()
     this.metal = this.createMetal(this.tier)
     this.prism = new Mesh(geometry, this.metal)
-    this.scene.add(this.prism)
+    this.prismScene.add(this.prism)
+    this.prismDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
+    this.prismDepth.renderOrder = PRISM_RENDER_ORDER
+    this.scene.add(this.prismDepth)
+    // Quad em tela cheia que transforma a textura do cromo em glifos.
+    this.asciiPrism = this.track(new ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: ASCII_PRISM_FRAGMENT,
+      uniforms: {
+        uPrism: { value: this.prismTarget.texture },
+        uResolution: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uTime: { value: 0 },
+        uPointer: { value: new Vector3(0, 0, 0) },
+        uLensRadius: { value: PRISM_LENS_RADIUS_PX },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    const ascii = new Mesh(this.track(new PlaneGeometry(2, 2)), this.asciiPrism)
+    ascii.frustumCulled = false
+    ascii.renderOrder = PRISM_RENDER_ORDER
+    this.scene.add(ascii)
   }
 
   /** Material de luz aditiva (feixe e leque): soma no fundo, sem escrever profundidade. */
@@ -394,8 +440,7 @@ export class PrismScene {
   }
 
   /**
-   * Uma ficha iridescente por moeda viajando no seu raio: disco fino de película holográfica com o
-   * ícone na face (os ícones vêm de /coins num atlas só), sempre virada para a câmera.
+   * Uma ficha por moeda viajando no seu raio: disco fino na cor da moeda com o ícone na face (os ícones vêm de /coins num atlas só), sempre virada para a câmera.
    */
   private buildCoins() {
     const layout = getAtlasLayout(PORTFOLIO.length)
@@ -411,6 +456,12 @@ export class PrismScene {
     const faceGeometry = this.track(new CircleGeometry(COIN_RADIUS * 0.8, 40))
     PORTFOLIO.forEach((coin, index) => {
       const cell = layout.cells[index]!
+      // Corpo na cor da moeda (lida do próprio ícone ao carregar), com só um brilho de película por cima.
+      const film = this.track(new MeshPhysicalMaterial({
+        color: new Color().setRGB(...NEUTRAL_COIN_COLOR, SRGBColorSpace), metalness: 0.55, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06,
+        iridescence: 0.25, iridescenceIOR: 1.35, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620,
+        transparent: true, opacity: 0,
+      }))
       const image = new Image()
       image.decoding = 'async'
       image.onload = () => {
@@ -423,6 +474,15 @@ export class PrismScene {
         context.clip()
         context.drawImage(image, x + 4, y + 4, size - 8, size - 8)
         context.restore()
+        try {
+          const color = getCoinColor(context.getImageData(x, y, size, size).data)
+          film.color.setRGB(...color, SRGBColorSpace)
+          // Um pouco de luz própria: a cor lê sobre a névoa mesmo de costas para o estúdio.
+          film.emissive.setRGB(...color, SRGBColorSpace).multiplyScalar(0.18)
+        }
+        catch {
+          // Canvas sem leitura (raro): a ficha fica neutra.
+        }
         // Os recortes são clones da mesma textura: cada um precisa saber que a imagem mudou.
         for (const map of maps) map.needsUpdate = true
         this.needsRender = true
@@ -433,12 +493,6 @@ export class PrismScene {
       map.repeat.set(cell.size, cell.size)
       map.offset.set(cell.u, 1 - cell.v - cell.size)
       maps.push(map)
-      // Película holográfica: corpo claro, a cor vem do filme fino refletindo o estúdio.
-      const film = this.track(new MeshPhysicalMaterial({
-        color: new Color('#c9ced8'), metalness: 0.35, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.05,
-        iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620,
-        transparent: true, opacity: 0,
-      }))
       const face = this.track(new MeshBasicMaterial({ map, transparent: true, opacity: 0, toneMapped: false, depthWrite: false }))
       const token = new Group()
       const disc = new Mesh(discGeometry, film)
@@ -491,9 +545,31 @@ export class PrismScene {
     const width = Math.max(1, host.clientWidth)
     const height = Math.max(1, host.clientHeight)
     this.renderer.setSize(width, height, false)
+    this.resizePrismTarget()
     this.camera.aspect = width / height
     this.needsRender = true
     this.requestFrame()
+  }
+
+  private resizePrismTarget() {
+    this.renderer.getDrawingBufferSize(this.drawingSize)
+    const scale = PRISM_TARGET_SCALE[this.tier]
+    this.prismTarget.setSize(Math.max(1, Math.round(this.drawingSize.x * scale)), Math.max(1, Math.round(this.drawingSize.y * scale)))
+  }
+
+  /** Cursor em coordenadas da janela (px CSS). O prisma gira para ele e os glifos em volta se agitam. */
+  setPointer(clientX: number, clientY: number) {
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    this.pointerClient.set(clientX - rect.left, clientY - rect.top)
+    this.pointerTarget.set(this.pointerClient.x / rect.width * 2 - 1, 1 - this.pointerClient.y / rect.height * 2)
+    this.hasPointer = true
+    this.lastPointerMoveTime = performance.now()
+  }
+
+  /** O cursor saiu da janela: o prisma volta devagar ao repouso. */
+  clearPointer() {
+    this.hasPointer = false
   }
 
   setProgress(progress: number) {
@@ -532,22 +608,42 @@ export class PrismScene {
     const isAnimated = !this.isReduced
     if (!isAnimated && !this.needsRender) return
     const time = isAnimated ? (now - this.startTime) / 1000 : 0
+    const deltaSeconds = this.lastRenderTime ? Math.min(0.1, (now - this.lastRenderTime) / 1000) : 0
+    this.lastRenderTime = now
     const pose = getCameraPose(this.progress, this.camera.aspect)
     this.camera.position.set(...pose.position)
     this.camera.lookAt(...pose.target)
     this.camera.fov = getFittedFov(pose.fov, this.camera.aspect)
     this.camera.updateProjectionMatrix()
-    this.prism.rotation.y = Math.sin(time * 0.35) * 0.06
-    this.prism.rotation.x = Math.sin(time * 0.23) * 0.03
+    // Com "reduzir movimento" o prisma não segue o cursor: fica na pose da parada.
+    const pointerGoal = isAnimated && this.hasPointer ? this.pointerTarget : POINTER_REST
+    this.pointerCurrent.lerp(pointerGoal, 1 - Math.exp(-deltaSeconds * POINTER_FOLLOW_RATE))
+    this.prism.rotation.y = Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y
+    this.prism.rotation.x = Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x
+    this.prismDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.backdrop.uniforms.uResolution!.value.copy(this.drawingSize)
-    this.backdrop.uniforms.uPixelRatio!.value = this.renderer.getPixelRatio()
+    const pixelRatio = this.renderer.getPixelRatio()
+    const ascii = this.asciiPrism.uniforms
+    ascii.uResolution!.value.copy(this.drawingSize)
+    ascii.uCell!.value = PRISM_CELL_PX[this.tier] * pixelRatio
+    ascii.uLensRadius!.value = PRISM_LENS_RADIUS_PX * pixelRatio
+    ascii.uTime!.value = time
+    const lensStrength = isAnimated && this.hasPointer ? Math.max(0, 1 - (now - this.lastPointerMoveTime) / 1000 / PRISM_LENS_FADE_SECONDS) : 0
+    ascii.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio, lensStrength)
     // O fundo clareia onde a luz entra no prisma, acompanhando a câmera.
     this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
     this.backdrop.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
     this.placeCoins(time)
+    // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
+    this.renderer.setRenderTarget(this.prismTarget)
+    this.renderer.setClearColor(0x000000, 0)
+    this.renderer.clear()
+    this.renderer.render(this.prismScene, this.camera)
+    this.renderer.setRenderTarget(null)
+    this.renderer.setClearColor(0x07080a, 1)
     this.renderer.render(this.scene, this.camera)
     if (this.canvas.dataset.ready === undefined) {
       this.canvas.dataset.ready = ''
@@ -570,6 +666,7 @@ export class PrismScene {
     const hadLiquidSurface = QUALITY_TIERS[this.tier].hasLiquidSurface
     this.tier = next
     this.applyPixelRatio()
+    this.resizePrismTarget()
     if (hadLiquidSurface !== QUALITY_TIERS[next].hasLiquidSurface) {
       this.metal.dispose()
       this.metal = this.createMetal(next)
@@ -583,7 +680,7 @@ export class PrismScene {
     this.observer?.disconnect()
     document.removeEventListener('visibilitychange', this.handleVisibility)
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
-    this.scene.traverse((object) => {
+    const dispose = (object: unknown) => {
       if (object instanceof Mesh || object instanceof Points) {
         object.geometry?.dispose()
         const materials: Material[] = Array.isArray(object.material) ? object.material : [object.material]
@@ -593,7 +690,10 @@ export class PrismScene {
           material.dispose()
         }
       }
-    })
+    }
+    this.scene.traverse(dispose)
+    this.prismScene.traverse(dispose)
+    this.prismTarget.dispose()
     for (const resource of this.disposables) resource.dispose()
     this.disposables = []
     this.renderer.dispose()

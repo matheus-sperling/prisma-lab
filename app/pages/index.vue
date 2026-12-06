@@ -45,6 +45,8 @@ const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP
 const hasDoor = ref(false)
 watch(() => activeStop.value >= STOP_COUNT - 2 || doorReveal.value > 0, (isNear) => { if (isNear) hasDoor.value = true })
 let context: gsap.Context | undefined
+/** Tween que liga a rolagem ao progresso da câmera; o pulo até a porta o termina na hora. */
+let progressTween: gsap.core.Tween | undefined
 let reducedQuery: MediaQueryList | undefined
 let lenis: Lenis | undefined
 
@@ -85,7 +87,7 @@ const waitFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
 /**
  * Leva a uma parada sem pulo seco. Com movimento, a página voa até lá (a câmera atravessa as
- * paradas no caminho); com "reduzir movimento", a tela esmaece, troca e volta. Para a porta, o login
+ * paradas no caminho); com "reduzir movimento", e sempre para a porta, a tela esmaece, troca e volta. Para a porta, o login
  * é montado e pintado antes de sair, e o foco vai para ele ao pousar.
  */
 async function flyTo(id: string) {
@@ -103,9 +105,17 @@ async function flyTo(id: string) {
   const focusDoor = () => {
     if (isDoor) target.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus({ preventScroll: true })
   }
-  if (!lenis) {
+  // A porta não voa: atravessar as 7 paradas até o login demora e engasga. A tela esmaece, pula
+  // direto para o fim (com a câmera já lá, sem o scrub correr as cenas por trás) e acende.
+  if (!lenis || isDoor) {
     await gsap.to(root, { autoAlpha: 0, duration: .25, ease: 'power1.in' })
-    target.scrollIntoView({ behavior: 'instant' })
+    if (lenis) lenis.scrollTo(target, { immediate: true, force: true })
+    else target.scrollIntoView({ behavior: 'instant' })
+    ScrollTrigger.update()
+    if (isDoor) {
+      progressTween?.scrollTrigger?.getTween()?.progress(1)
+      progress.value = 1
+    }
     await waitFrame()
     await gsap.to(root, { autoAlpha: 1, duration: .35, ease: 'power1.out', clearProps: 'opacity,visibility' })
     focusDoor()
@@ -148,7 +158,7 @@ function setupScroll() {
     })
     if (isReduced.value) return
     const state = { progress: progress.value }
-    gsap.to(state, {
+    progressTween = gsap.to(state, {
       progress: 1,
       ease: 'none',
       // Com a rolagem suave o Lenis já amacia: o scrub curto evita somar dois atrasos.

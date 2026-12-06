@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Hospeda a cena 3D da landing. O three.js só é baixado aqui, por import dinâmico, depois de
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
+// O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene } from '~/utils/prism-scene/engine'
 
 const props = defineProps<{ progress: number; isReduced: boolean; isPaused: boolean }>()
@@ -23,11 +24,22 @@ onMounted(async () => {
     scene.setProgress(props.progress)
     scene.setPaused(props.isPaused)
     scene.attach(host.value)
+    window.addEventListener('pointermove', handlePointerMove, { passive: true })
+    document.documentElement.addEventListener('pointerleave', handlePointerLeave)
   }
   catch {
     emit('fallback')
   }
 })
+
+/** Só o mouse move o prisma: no toque, o dedo rolando a página não deve girá-lo. */
+function handlePointerMove(event: PointerEvent) {
+  if (event.pointerType === 'mouse') scene?.setPointer(event.clientX, event.clientY)
+}
+
+function handlePointerLeave() {
+  scene?.clearPointer()
+}
 
 watch(() => props.progress, progress => scene?.setProgress(progress))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
@@ -35,6 +47,8 @@ watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
 
 onBeforeUnmount(() => {
   isUnmounted = true
+  window.removeEventListener('pointermove', handlePointerMove)
+  document.documentElement.removeEventListener('pointerleave', handlePointerLeave)
   scene?.discard()
   scene = undefined
 })
