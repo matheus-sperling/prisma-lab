@@ -8,7 +8,7 @@
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -51,6 +51,8 @@ const MAX_SCATTER_STEP = 1 / 30
 const POINTER_VELOCITY_DECAY = 14
 /** Quanto o feixe avança além da face esquerda, em unidades da cena. */
 const BEAM_OVERSHOOT = 0.9
+/** Normal da face esquerda do prisma (a de entrada do feixe), para fora. */
+const ENTRY_FACE_NORMAL = new Vector3(-PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
 
 /**
  * Superfície líquida: o vértice sobe e desce ao longo da normal por ondas que se cruzam, e a normal
@@ -499,6 +501,8 @@ export class PrismScene {
         uScatterAmount: { value: 0 },
         uFrom: { value: new Vector2() },
         uTo: { value: new Vector2() },
+        uReach: { value: new Vector2() },
+        uFacing: { value: 0 },
         uTime: { value: 0 },
         uIntensity: { value: 1 },
       },
@@ -531,6 +535,10 @@ export class PrismScene {
     // A ponta fica parada no mundo, um pouco além da face: o feixe não acompanha o prisma girando,
     // e a máscara do prisma (isOutside no shader) corta a luz onde a face estiver.
     toBuffer(this.beamEnd, uniforms.uTo!.value)
+    // Face de entrada virada para a câmera: a luz desenha por cima dela até o ponto de entrada.
+    toBuffer(this.beamEntry, uniforms.uReach!.value)
+    const facing = this.cameraSpace.copy(this.camera.position).sub(this.beamEntry).normalize().dot(ENTRY_FACE_NORMAL)
+    uniforms.uFacing!.value = MathUtils.smoothstep(facing, 0.05, 0.2)
     uniforms.uIntensity!.value = lightAmount
   }
 

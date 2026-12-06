@@ -266,7 +266,9 @@ void main() {
  * de uma a duas células do começo (uFrom) à face do prisma (uTo), em px do buffer (y para cima).
  * Os dados de mercado correm por ela como pulsos que acendem os glifos (+ e *), alguns no verde e no
  * vermelho dos candles. Casa com metal (uPrism) fica de fora: a luz para na silhueta e nada entra no
- * prisma. O sopro do cursor (uState) vale aqui também.
+ * prisma. Quando a face de entrada está virada para a câmera (uFacing), o trecho até o ponto de
+ * entrada (uReach) passa por cima dela, e a luz chega ao meio da face em vez de parar na borda.
+ * O sopro do cursor (uState) vale aqui também.
  */
 export const BEAM_CELL_VERTEX = /* glsl */ `
 uniform sampler2D uPrism;
@@ -277,6 +279,8 @@ uniform float uCell;
 uniform float uScatterAmount;
 uniform vec2 uFrom;
 uniform vec2 uTo;
+uniform vec2 uReach;
+uniform float uFacing;
 uniform float uTime;
 uniform float uIntensity;
 varying float vBrightness;
@@ -300,7 +304,9 @@ void main() {
   float seed = cellHash(cellIndex);
   // Faixa cheia no eixo; nas bordas, cada casa acende ou não pelo sorteio: a luz se desfaz em grãos.
   float isLit = step(seed, core * 1.25);
-  float isOutside = step(texture2D(uPrism, home / uResolution).a, 0.02);
+  float reachProgress = dot(uReach - uFrom, along) / pathLength;
+  float isOverFace = uFacing * step(progress, reachProgress);
+  float isOutside = max(step(texture2D(uPrism, home / uResolution).a, 0.02), isOverFace);
   float ends = smoothstep(0.0, 0.2, progress) * step(progress, 1.0);
   vLight = core * isLit * isOutside * ends * uIntensity;
   if (vLight < 0.04) {
