@@ -59,6 +59,18 @@ export function getMissingAuthorship(authorship: Authorship): (keyof Authorship)
   return (Object.keys(authorship) as (keyof Authorship)[]).filter(key => authorship[key].startsWith(PLACEHOLDER_PREFIX))
 }
 
+export type LandingStart = 'top' | 'door' | 'anchor'
+
+/**
+ * Onde a landing abre. Recarregar sempre volta ao topo, mesmo com a âncora de uma parada (inclusive a
+ * porta) na URL: a entrada do prisma é o começo da página. Chegar pedindo a porta (ao sair do
+ * laboratório ou por um link com #porta) abre direto no login.
+ */
+export function getLandingStart({ hash, doorId, isReload }: { hash: string; doorId: string; isReload: boolean }): LandingStart {
+  if (isReload || !hash) return 'top'
+  return hash === `#${doorId}` ? 'door' : 'anchor'
+}
+
 export const LANDING_SEO = {
   title: 'Prisma Lab · Laboratório de estratégias cripto',
   description: 'Laboratório de pesquisa acadêmica que testa estratégias com indicadores técnicos em 40 criptomoedas, com dados ao vivo da Binance e saldo virtual.',

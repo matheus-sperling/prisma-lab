@@ -19,6 +19,10 @@ useSeoMeta({
 })
 
 const { loggedIn } = useUserSession()
+// Só a primeira renderização do documento pode ser um recarregamento; chegar por navegação interna
+// (ao sair do laboratório) nunca é, mesmo que o documento tenha sido recarregado antes em outra página.
+const isDocumentStart = import.meta.client && useNuxtApp().isHydrating === true
+const router = useRouter()
 const [opening, ...middleStops] = LANDING_STOPS
 // A última parada não é um bloco de texto: é a própria tela de login, que entra no fim do voo.
 const door = middleStops.pop()!
@@ -201,11 +205,18 @@ let openingContext: gsap.Context | undefined
 let previousScrollRestoration: ScrollRestoration | undefined
 onMounted(() => {
   gsap.registerPlugin(ScrollTrigger, SplitText)
-  // Recarregar começa o voo do início: sem isso o navegador devolve a rolagem do meio, a cena abre
-  // no meio e o login do fim aparece sem a entrada. Quem chega por âncora (#porta) vai direto a ela.
+  // Recarregar começa o voo do início, mesmo parado na porta: sem isso o navegador devolve a rolagem
+  // do meio, a cena abre no meio e o login do fim aparece sem a entrada. Quem chega por âncora
+  // (#porta ao sair do laboratório) vai direto a ela.
   previousScrollRestoration = history.scrollRestoration
   history.scrollRestoration = 'manual'
-  if (!location.hash) window.scrollTo(0, 0)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const start = getLandingStart({ hash: location.hash, doorId: door.id, isReload: isDocumentStart && navigation?.type === 'reload' })
+  if (start === 'top') {
+    // Pelo roteador, não pelo history: senão o vue-router devolve a âncora no próximo popstate.
+    if (location.hash) void router.replace({ hash: '' })
+    window.scrollTo(0, 0)
+  }
   const root = page.value
   if (root) openingContext = enterOpening(root)
   releaseChoreography()
@@ -215,8 +226,8 @@ onMounted(() => {
   root?.addEventListener('click', handleAnchorClick, { capture: true })
   setupSmoothScroll()
   setupScroll()
-  // Chegou pedindo o login do fim (ao sair do laboratório ou recarregando em #porta): pula direto.
-  if (location.hash === `#${door.id}`) {
+  // Chegou pedindo o login do fim (ao sair do laboratório ou por link com #porta): pula direto.
+  if (start === 'door') {
     // Sem mostrar a abertura antes: a página já começa apagada e acende no login.
     if (root) gsap.set(root, { autoAlpha: 0 })
     void flyTo(door.id)
