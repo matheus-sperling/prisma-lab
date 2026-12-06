@@ -4,10 +4,10 @@
 // enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
 // import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, DoubleSide,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, InstancedMesh, Material, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, Object3D, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
-  Shape, SRGBColorSpace, Sprite, SpriteMaterial, Texture, Vector2, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, Material, Mesh, MeshBasicMaterial,
+  MeshPhysicalMaterial, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -15,7 +15,7 @@ import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
-  LIQUID_AMPLITUDE, getAtlasLayout, getBeamParticles, getCameraPose, getFittedFov, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  LIQUID_AMPLITUDE, getAtlasLayout, getBeamParticles, getCameraPose, getFittedFov, getInitialTier, getNextTier, getRayLayout,
   type QualityTier,
 } from './model'
 import { ASCII_CANDLES_FRAGMENT, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, LIGHT_VERTEX } from './shaders'
@@ -23,9 +23,15 @@ import { ASCII_CANDLES_FRAGMENT, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, L
 const ATLAS_CELL_PX = 128
 /** Moedas viajando pelos raios: entre estas distâncias do prisma, em unidades da cena. */
 const COIN_NEAR = 2.2
-const COIN_FAR = 15
+const COIN_FAR = 22
+/** Raio da ficha de cada moeda, em unidades da cena. */
+const COIN_RADIUS = 0.15
+const COIN_THICKNESS = 0.035
 const FRAME_SAMPLE = 90
-const FAN_SEGMENTS = 48
+const FAN_SEGMENTS = 96
+/** Ordem de desenho: a luz (feixe, leque, pontos) antes das moedas, para nunca riscar um ícone. */
+const LIGHT_RENDER_ORDER = 1
+const COIN_RENDER_ORDER = 2
 /** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
 const PARTICLE_SHARE = 0.38
 
@@ -50,8 +56,8 @@ vec3 liquidGradient = vec3(
   liquid(position + vec3(0.0, LIQUID_STEP, 0.0)) - liquid(position - vec3(0.0, LIQUID_STEP, 0.0)),
   liquid(position + vec3(0.0, 0.0, LIQUID_STEP)) - liquid(position - vec3(0.0, 0.0, LIQUID_STEP))
 ) / (2.0 * LIQUID_STEP);
-// A normal inclina mais do que o vértice anda: o relevo é pequeno, mas os reflexos escorrem bem.
-objectNormal = normalize(objectNormal - (liquidGradient - dot(liquidGradient, objectNormal) * objectNormal) * ${(LIQUID_AMPLITUDE * 3).toFixed(3)});
+// A normal inclina um pouco mais do que o vértice anda: os reflexos escorrem sem virar manchas.
+objectNormal = normalize(objectNormal - (liquidGradient - dot(liquidGradient, objectNormal) * objectNormal) * ${(LIQUID_AMPLITUDE * 1.6).toFixed(3)});
 `
 const LIQUID_POSITION = /* glsl */ `
 #include <begin_vertex>
@@ -115,7 +121,7 @@ export class PrismScene {
   /** Materiais com uTime (fundo ASCII, feixe, leque, pontos). */
   private animated: ShaderMaterial[] = []
   private particles!: ShaderMaterial
-  private coins: Sprite[] = []
+  private coins: { token: Group; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
   private coinPhases: number[] = []
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   private progress = 0
@@ -129,7 +135,6 @@ export class PrismScene {
   private needsRender = true
   private observer?: ResizeObserver
   private disposables: { dispose: () => void }[] = []
-  private dummy = new Object3D()
   private lightPoint = new Vector3()
   private onFallback: () => void
   private onReady: () => void
@@ -193,7 +198,8 @@ export class PrismScene {
    */
   private createStudioEnvironment(): Texture {
     const studio = new Scene()
-    studio.background = new Color(0x000000)
+    // Quase preto, não preto: sem buracos chapados que viram manchas no metal ondulado.
+    studio.background = new Color(0x15171b)
     const strips: { size: [number, number]; position: [number, number, number]; color: string; intensity: number }[] = [
       { size: [12, 1.4], position: [0, 7, 1], color: '#ffffff', intensity: 3 },
       { size: [0.9, 9], position: [-7, 0.5, 2.5], color: '#ffffff', intensity: 2.4 },
@@ -240,11 +246,11 @@ export class PrismScene {
     this.scene.add(backdrop)
   }
 
-  /** Cromo claro. Com superfície líquida, o vértice ondula na GPU (onBeforeCompile). */
+  /** Cromo escovado, um tom abaixo do texto. Com superfície líquida, o vértice ondula na GPU (onBeforeCompile). */
   private createMetal(tier: QualityTier): MeshPhysicalMaterial {
     const material = new MeshPhysicalMaterial({
-      color: new Color('#e4e8ee'), metalness: 1, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04,
-      envMapIntensity: 1, side: FrontSide,
+      color: new Color('#80868f'), metalness: 1, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12,
+      envMapIntensity: 0.55, side: FrontSide,
     })
     if (!QUALITY_TIERS[tier].hasLiquidSurface) return material
     material.onBeforeCompile = (shader) => {
@@ -298,6 +304,12 @@ export class PrismScene {
     return material
   }
 
+  private addLight<T extends Mesh | Points>(object: T): T {
+    object.renderOrder = LIGHT_RENDER_ORDER
+    this.scene.add(object)
+    return object
+  }
+
   /** Feixe em dois planos cruzados ao longo do eixo, para não sumir quando visto de lado. */
   private createBeamSegment(from: Vector3, to: Vector3, width: number, intensity: number) {
     const length = from.distanceTo(to)
@@ -307,6 +319,7 @@ export class PrismScene {
     for (const angle of [0, Math.PI / 2]) {
       const plane = new Mesh(geometry, material)
       plane.rotation.x = angle
+      plane.renderOrder = LIGHT_RENDER_ORDER
       group.add(plane)
     }
     group.position.copy(from).add(to).multiplyScalar(0.5)
@@ -346,50 +359,44 @@ export class PrismScene {
     this.animated.push(this.particles)
     const points = new Points(geometry, this.particles)
     points.frustumCulled = false
-    this.scene.add(points)
+    this.addLight(points)
   }
 
-  /** Leque de luz colorida na fumaça (um triângulo por fatia, cor do raio) e os 40 filetes por cima. */
+  /**
+   * Espectro: uma folha contínua de luz iridescente saindo do prisma (um triângulo por fatia, cor
+   * calculada no shader pelo ângulo). Vai longe o bastante para sair do quadro em qualquer parada.
+   */
   private buildRays() {
     const positions: number[] = []
-    const uvs: number[] = []
-    const colors: number[] = []
     const fanSpread = RAY_SPREAD * 1.12
+    const topAngle = RAY_BASE_ANGLE + fanSpread / 2
     const pointAt = (t: number) => {
-      const angle = RAY_BASE_ANGLE + fanSpread / 2 - t * fanSpread
+      const angle = topAngle - t * fanSpread
       return [RAY_EXIT[0] + Math.cos(angle) * RAY_LENGTH, RAY_EXIT[1] + Math.sin(angle) * RAY_LENGTH, 0]
     }
     for (let index = 0; index < FAN_SEGMENTS; index++) {
-      const from = index / FAN_SEGMENTS
-      const to = (index + 1) / FAN_SEGMENTS
-      const middle = (from + to) / 2
-      positions.push(...RAY_EXIT, ...pointAt(from), ...pointAt(to))
-      uvs.push(0, middle, 1, from, 1, to)
-      colors.push(...getPrismColor(middle), ...getPrismColor(from), ...getPrismColor(to))
+      positions.push(...RAY_EXIT, ...pointAt(index / FAN_SEGMENTS), ...pointAt((index + 1) / FAN_SEGMENTS))
     }
-    const fanGeometry = this.track(new BufferGeometry())
-    fanGeometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-    fanGeometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
-    fanGeometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
-    this.scene.add(new Mesh(fanGeometry, this.createLightMaterial(FAN_FRAGMENT, 0.55)))
-
-    const count = this.rays.length
-    const cores = new InstancedMesh(this.track(new BoxGeometry(1, 0.011, 0.011)), this.track(new MeshBasicMaterial({ toneMapped: false })), count)
-    const color = new Color()
-    const exit = new Vector3(...RAY_EXIT)
-    this.rays.forEach((ray, index) => {
-      this.dummy.position.copy(exit).addScaledVector(new Vector3(...ray.direction), RAY_LENGTH / 2)
-      this.dummy.rotation.set(0, 0, ray.angle)
-      this.dummy.scale.set(RAY_LENGTH, 1, 1)
-      this.dummy.updateMatrix()
-      cores.setMatrixAt(index, this.dummy.matrix)
-      color.setRGB(...ray.color, SRGBColorSpace)
-      cores.setColorAt(index, color)
+    const geometry = this.track(new BufferGeometry())
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('uv', new Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
+    geometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(positions.length), 3))
+    const material = this.createLightMaterial(FAN_FRAGMENT, 0.5)
+    Object.assign(material.uniforms, {
+      uExit: { value: new Vector2(RAY_EXIT[0], RAY_EXIT[1]) },
+      uTopAngle: { value: topAngle },
+      uSpread: { value: fanSpread },
+      uLength: { value: RAY_LENGTH },
     })
-    this.scene.add(cores)
+    const fan = new Mesh(geometry, material)
+    fan.frustumCulled = false
+    this.addLight(fan)
   }
 
-  /** Um ícone por moeda viajando no seu raio. Os ícones vêm de /coins num atlas só. */
+  /**
+   * Uma ficha iridescente por moeda viajando no seu raio: disco fino de película holográfica com o
+   * ícone na face (os ícones vêm de /coins num atlas só), sempre virada para a câmera.
+   */
   private buildCoins() {
     const layout = getAtlasLayout(PORTFOLIO.length)
     const atlas = document.createElement('canvas')
@@ -399,6 +406,9 @@ export class PrismScene {
     texture.colorSpace = SRGBColorSpace
     const group = new Group()
     const maps: Texture[] = []
+    const discGeometry = this.track(new CylinderGeometry(COIN_RADIUS, COIN_RADIUS, COIN_THICKNESS, 40, 1))
+    discGeometry.rotateX(Math.PI / 2)
+    const faceGeometry = this.track(new CircleGeometry(COIN_RADIUS * 0.8, 40))
     PORTFOLIO.forEach((coin, index) => {
       const cell = layout.cells[index]!
       const image = new Image()
@@ -418,16 +428,28 @@ export class PrismScene {
         this.needsRender = true
       }
       image.src = `/coins/${coin.asset.toLowerCase()}.webp`
-      // Cada sprite usa a mesma imagem com um recorte próprio (o clone não copia os pixels).
+      // Cada face usa a mesma imagem com um recorte próprio (o clone não copia os pixels).
       const map = this.track(texture.clone())
       map.repeat.set(cell.size, cell.size)
       map.offset.set(cell.u, 1 - cell.v - cell.size)
       maps.push(map)
-      const sprite = new Sprite(this.track(new SpriteMaterial({ map, transparent: true, opacity: 0, depthWrite: false, toneMapped: false })))
-      sprite.scale.setScalar(0.42)
-      this.coins.push(sprite)
+      // Película holográfica: corpo claro, a cor vem do filme fino refletindo o estúdio.
+      const film = this.track(new MeshPhysicalMaterial({
+        color: new Color('#c9ced8'), metalness: 0.35, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.05,
+        iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620,
+        transparent: true, opacity: 0,
+      }))
+      const face = this.track(new MeshBasicMaterial({ map, transparent: true, opacity: 0, toneMapped: false, depthWrite: false }))
+      const token = new Group()
+      const disc = new Mesh(discGeometry, film)
+      const icon = new Mesh(faceGeometry, face)
+      icon.position.z = COIN_THICKNESS / 2 + 0.002
+      disc.renderOrder = COIN_RENDER_ORDER
+      icon.renderOrder = COIN_RENDER_ORDER + 1
+      token.add(disc, icon)
+      this.coins.push({ token, materials: [film, face] })
       this.coinPhases.push((index * 0.618) % 1)
-      group.add(sprite)
+      group.add(token)
     })
     this.scene.add(group)
   }
@@ -437,16 +459,22 @@ export class PrismScene {
     const stop = this.progress * (STOP_COUNT - 1)
     const visibility = Math.max(0, Math.min(1, stop - 2.2, 4.8 - stop))
     const exit = new Vector3(...RAY_EXIT)
-    this.coins.forEach((sprite, index) => {
+    this.coins.forEach(({ token, materials }, index) => {
       const ray = this.rays[index]!
-      const phase = (this.coinPhases[index]! + time * 0.025) % 1
+      const coinPhase = this.coinPhases[index]!
+      const phase = (coinPhase + time * 0.018) % 1
       const distance = COIN_NEAR + phase * (COIN_FAR - COIN_NEAR)
-      sprite.position.copy(exit).addScaledVector(new Vector3(...ray.direction), distance)
-      sprite.position.y += 0.18
+      token.position.copy(exit).addScaledVector(new Vector3(...ray.direction), distance)
+      token.position.y += 0.12 + Math.sin(time * 0.8 + coinPhase * 9) * 0.03
+      // De frente para a câmera, balançando um pouco: o filme fino muda de cor com o ângulo.
+      token.lookAt(this.camera.position)
+      token.rotateY(Math.sin(time * 0.6 + coinPhase * 12) * 0.45)
+      token.rotateX(Math.cos(time * 0.5 + coinPhase * 7) * 0.2)
       // Nasce e morre em fade nas pontas do raio.
-      const edge = Math.min(1, phase * 6, (1 - phase) * 6)
-      sprite.material.opacity = visibility * edge
-      sprite.visible = sprite.material.opacity > 0.01
+      const edge = Math.min(1, phase * 6, (1 - phase) * 4)
+      const opacity = visibility * edge
+      for (const material of materials) material.opacity = opacity
+      token.visible = opacity > 0.01
     })
   }
 
@@ -556,7 +584,7 @@ export class PrismScene {
     document.removeEventListener('visibilitychange', this.handleVisibility)
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
     this.scene.traverse((object) => {
-      if (object instanceof Mesh || object instanceof Sprite || object instanceof Points) {
+      if (object instanceof Mesh || object instanceof Points) {
         object.geometry?.dispose()
         const materials: Material[] = Array.isArray(object.material) ? object.material : [object.material]
         for (const material of materials) {

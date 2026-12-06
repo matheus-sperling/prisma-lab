@@ -36,7 +36,8 @@ export const BEAM_START: Vector3 = [BEAM_ENTRY[0] - Math.cos(BEAM_ANGLE) * BEAM_
 export const RAY_EXIT: Vector3 = pointOnFace(BOTTOM_RIGHT, APEX, 0.42)
 export const RAY_BASE_ANGLE = -0.32
 export const RAY_SPREAD = 0.5
-export const RAY_LENGTH = 22
+/** Longo o bastante para o espectro sair do quadro em qualquer parada: some na névoa, nunca num corte. */
+export const RAY_LENGTH = 110
 
 /**
  * Um quadro-chave por parada, compostos para tela em paisagem (o enquadramento por proporção vem
