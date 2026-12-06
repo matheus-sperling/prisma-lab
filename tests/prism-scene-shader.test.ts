@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
-  SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX,
+  SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from '../app/utils/prism-scene/shaders'
 
 // Palavras reservadas do GLSL ES (1.00 e 3.00) que não são tipos em uso: como nome de variável,
@@ -29,16 +29,26 @@ describe('fundo de névoa da landing', () => {
     expect(FOG_BACKDROP_FRAGMENT).toContain('float gradientNoise(')
   })
 
-  it('pontilha um degrau inteiro em forma triangular, sem sin sobre gl_FragCoord', () => {
+  it('pontilha em forma triangular, de -1 a +1 degrau, somando dois ruídos independentes e sem sin sobre gl_FragCoord', () => {
     expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/sin\([^;]*gl_FragCoord/)
     expect(FOG_BACKDROP_FRAGMENT).toContain('52.9829189')
-    expect(FOG_BACKDROP_FRAGMENT).toMatch(/getInterleavedNoise\(gl_FragCoord\.xy\)\s*-\s*getInterleavedNoise\(gl_FragCoord\.xy \+ [^)]+\)+\s*\/\s*255\.0/)
+    expect(FOG_BACKDROP_FRAGMENT).toContain('getInterleavedNoise(pixel) + getPixelHash(pixel) - 1.0')
+    expect(FOG_BACKDROP_FRAGMENT).toContain('getDither(gl_FragCoord.xy)')
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
     for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
+  })
+})
+
+describe('véu do lado do texto, dentro da cena', () => {
+  it('escurece com pontilhado próprio, para o véu não achatar os tons de preto em anéis', () => {
+    expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow']))
+    expect(getDeclaredNames(VEIL_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    expect(VEIL_FRAGMENT).toContain('getDither(gl_FragCoord.xy)')
+    expect(VEIL_FRAGMENT).not.toMatch(/#version|\bout\s+vec4|fwidth/)
   })
 })
 

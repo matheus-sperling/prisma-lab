@@ -6,9 +6,9 @@
 // enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
+  ACESFilmicToneMapping, AddEquation, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CustomBlending, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -24,7 +24,7 @@ import {
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX,
-  SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX,
+  SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
 const ATLAS_CELL_PX = 128
@@ -41,6 +41,8 @@ const LIGHT_RENDER_ORDER = 1
 const COIN_RENDER_ORDER = 2
 /** O prisma em ASCII entra depois do fundo e antes da luz. */
 const PRISM_RENDER_ORDER = 0
+// O véu do lado do texto vem depois de tudo.
+const VEIL_RENDER_ORDER = 10
 /** Fração da resolução da tela em que o cromo é renderizado antes de virar ASCII (uma amostra por célula basta). */
 const PRISM_TARGET_SCALE: Record<QualityTier, number> = { high: 0.5, medium: 0.5, low: 0.35 }
 /** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
@@ -156,6 +158,9 @@ export class PrismScene {
   private scatterSimulation!: ShaderMaterial
   private hasScatter = false
   private backdrop!: ShaderMaterial
+  private veil!: ShaderMaterial
+  // Mesmo corte do CSS da landing: no celular o véu vai de baixo para cima.
+  private narrowQuery = matchMedia('(max-width: 720px)')
   /** Cursor: alvo (-1..1, y para cima), posição suavizada, posição em px CSS e hora do último movimento. */
   private pointerTarget = new Vector2()
   private pointerCurrent = new Vector2()
@@ -248,6 +253,7 @@ export class PrismScene {
     this.buildBeam()
     this.buildRays()
     this.buildCoins()
+    this.buildVeil()
   }
 
   /**
@@ -302,6 +308,26 @@ export class PrismScene {
     backdrop.renderOrder = -1
     this.animated.push(this.backdrop)
     this.scene.add(backdrop)
+  }
+
+  /** Véu do lado do texto sobre toda a cena, com pontilhado próprio (ver VEIL_FRAGMENT). */
+  private buildVeil() {
+    this.veil = this.track(new ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: VEIL_FRAGMENT,
+      uniforms: { uIsNarrow: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: CustomBlending,
+      blendEquation: AddEquation,
+      blendSrc: OneFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+    }))
+    const veil = new Mesh(this.track(new PlaneGeometry(2, 2)), this.veil)
+    veil.frustumCulled = false
+    veil.renderOrder = VEIL_RENDER_ORDER
+    this.scene.add(veil)
   }
 
   /** Cromo escovado, um tom abaixo do texto. Com superfície líquida, o vértice ondula na GPU (onBeforeCompile). */
@@ -831,6 +857,7 @@ export class PrismScene {
     this.liquidTime.value = time
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.backdrop.uniforms.uResolution!.value.copy(this.drawingSize)
+    this.veil.uniforms.uIsNarrow!.value = this.narrowQuery.matches ? 1 : 0
     const pixelRatio = this.renderer.getPixelRatio()
     const cell = PRISM_CELL_PX[this.tier] * pixelRatio
     this.setScatterGrid(cell)

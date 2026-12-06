@@ -333,7 +333,11 @@ onBeforeUnmount(() => {
     linear-gradient(0deg, rgb(7 8 10 / .7), transparent 22%),
     /* Escurecimento geral leve: nenhum ponto do fundo chega perto do branco do texto. */
     rgb(7 8 10 / .2);
+  transition: opacity .9s ease;
 }
+/* Com a cena 3D acesa o véu vem desenhado nela, com pontilhado: este em CSS, composto em 8 bits por
+   cima do canvas, achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
+.is-scene-ready .landing-veil { opacity: 0; }
 
 .landing-topbar {
   position: fixed;

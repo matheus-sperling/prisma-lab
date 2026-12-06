@@ -59,9 +59,24 @@ float smoothFbm(vec2 p) {
   value += 0.35 * gradientNoise(p);
   return value;
 }
-// Ruído de gradiente intercalado (Jimenez): grão fino e estável por pixel, sem sin.
+`
+
+/**
+ * Pontilhado de 8 bits: ruído intercalado (Jimenez) mais um hash sem sin (Hoskins), dois ruídos
+ * independentes por pixel. A soma dá a forma triangular, de -1 a +1 degrau de cor, que some com os
+ * degraus entre tons de preto vizinhos em vez de deixar platôs (faixas, anéis).
+ */
+const DITHER = /* glsl */ `
 float getInterleavedNoise(vec2 pixel) {
   return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+float getPixelHash(vec2 pixel) {
+  vec3 p3 = fract(vec3(pixel.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float getDither(vec2 pixel) {
+  return (getInterleavedNoise(pixel) + getPixelHash(pixel) - 1.0) / 255.0;
 }
 `
 
@@ -76,6 +91,7 @@ uniform vec2 uResolution;
 uniform vec2 uLight;
 varying vec2 vUv;
 ${BACKDROP_NOISE}
+${DITHER}
 void main() {
   vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
   vec2 p = OCTAVE_ROTATION * (vUv * aspect);
@@ -90,10 +106,32 @@ void main() {
   vec3 base = vec3(0.027, 0.031, 0.039);
   vec3 mist = vec3(0.022, 0.024, 0.026) * smoke * vignette;
   vec3 light = vec3(0.05, 0.053, 0.05) * glow * (0.4 + 0.8 * smoke) + vec3(0.025) * halo;
-  // Pontilhado triangular de um degrau de cor inteiro: os poucos tons de preto viram grão fino em
-  // vez de platôs com borda.
-  float dither = (getInterleavedNoise(gl_FragCoord.xy) - getInterleavedNoise(gl_FragCoord.xy + vec2(47.0, 113.0))) / 255.0;
-  gl_FragColor = vec4(base + mist + light + dither, 1.0);
+  gl_FragColor = vec4(base + mist + light + getDither(gl_FragCoord.xy), 1.0);
+}
+`
+
+/**
+ * Véu que escurece o lado do texto, desenhado por último sobre a cena (mistura pré-multiplicada:
+ * cor + destino × (1 − alfa)). Antes era um degradê em CSS por cima do canvas: a composição em
+ * 8 bits espremia os poucos tons de preto do fundo e apagava o pontilhado, e a luz ganhava anéis.
+ * Aqui a mistura sai de uma vez só, já com pontilhado. Mesmos degradês do CSS (.landing-veil):
+ * da esquerda e de baixo mais um escurecimento geral; no celular (uIsNarrow), só de baixo para cima.
+ */
+export const VEIL_FRAGMENT = /* glsl */ `
+uniform float uIsNarrow;
+varying vec2 vUv;
+${DITHER}
+void main() {
+  float side = vUv.x < 0.38 ? mix(0.82, 0.35, vUv.x / 0.38) : mix(0.35, 0.0, clamp((vUv.x - 0.38) / 0.22, 0.0, 1.0));
+  float bottom = mix(0.7, 0.0, clamp(vUv.y / 0.22, 0.0, 1.0));
+  float wide = 1.0 - (1.0 - side) * (1.0 - bottom) * 0.8;
+  float narrow = vUv.y < 0.45 ? mix(0.92, 0.6, vUv.y / 0.45) : mix(0.6, 0.0, clamp((vUv.y - 0.45) / 0.25, 0.0, 1.0));
+  float opacity = mix(wide, narrow, uIsNarrow);
+  // O preto da página (#07080a), já multiplicado pela opacidade.
+  vec3 color = vec3(0.027, 0.031, 0.039) * opacity;
+  // A saída não pode ficar negativa (o buffer corta antes de misturar): o pontilhado só vai até a cor.
+  float dither = getDither(gl_FragCoord.xy) * clamp(color.r * 255.0, 0.0, 1.0);
+  gl_FragColor = vec4(color + dither, opacity);
 }
 `
 
