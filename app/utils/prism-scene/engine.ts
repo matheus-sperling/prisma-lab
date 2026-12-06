@@ -8,7 +8,7 @@
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
-  MathUtils, Matrix4, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -19,7 +19,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan, intersectPrism,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -55,17 +55,8 @@ const BEAM_OVERSHOOT = 0.9
 const MIN_BEAM_DEPTH = 0.2
 /** Normal da face esquerda do prisma (a de entrada do feixe), para fora. */
 const ENTRY_FACE_NORMAL = new Vector3(-PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
-/** Raio do impacto do feixe na face que ele toca (ponto quente e ondas), em unidades da cena. */
+/** Raio do impacto do feixe no prisma (ponto quente e ondas), em unidades da cena. */
 const IMPACT_RADIUS = 0.5
-/** Amostras ao longo do feixe para achar onde ele cai sobre o vidro, e passos de bissecção depois. */
-const IMPACT_SEARCH_STEPS = 32
-const IMPACT_REFINE_STEPS = 10
-const UP_AXIS = new Vector3(0, 1, 0)
-const DEPTH_AXIS = new Vector3(0, 0, 1)
-
-/** Impacto projetado numa face: centro e os dois raios, em px do buffer. */
-interface ImpactFace { center: Vector2; axisU: Vector2; axisV: Vector2 }
-const createImpactFace = (): ImpactFace => ({ center: new Vector2(), axisU: new Vector2(), axisV: new Vector2() })
 
 /**
  * Superfície líquida: o vértice sobe e desce ao longo da normal por ondas que se cruzam, e a normal
@@ -156,15 +147,6 @@ export class PrismScene {
   private beamEnd = this.beamEntry.clone().add(this.beamEntry.clone().sub(this.beamStart).setLength(BEAM_OVERSHOOT))
   private projected = new Vector3()
   private beamPoint = new Vector3()
-  private impactPoint = new Vector3()
-  private facePoint = new Vector3()
-  private faceNormal = new Vector3()
-  private faceAxis = new Vector3()
-  private rayDirection = new Vector3()
-  private cameraLocal = new Vector3()
-  private prismInverse = new Matrix4()
-  private impactAtEntry = createImpactFace()
-  private impactAtEdge = createImpactFace()
   private cameraSpace = new Vector3()
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
   private lights: { material: ShaderMaterial; intensity: number }[] = []
@@ -526,10 +508,7 @@ export class PrismScene {
         uTo: { value: new Vector2() },
         uReach: { value: new Vector2() },
         uFacing: { value: 0 },
-        uImpactCenter: { value: new Vector2() },
-        uImpactAxisU: { value: new Vector2() },
-        uImpactAxisV: { value: new Vector2() },
-        uImpactAmount: { value: 0 },
+        uImpactRadius: { value: 1 },
         uTime: { value: 0 },
         uIntensity: { value: 1 },
       },
@@ -570,77 +549,11 @@ export class PrismScene {
     const entryAmount = this.beamStart.distanceTo(this.beamEntry) / this.beamStart.distanceTo(this.beamEnd)
     toBuffer(pointAt(MathUtils.clamp(entryAmount, span.from, span.to)), uniforms.uReach!.value)
     const facing = this.cameraSpace.copy(this.camera.position).sub(this.beamEntry).normalize().dot(ENTRY_FACE_NORMAL)
-    const facingAmount = MathUtils.smoothstep(facing, 0.05, 0.2)
-    uniforms.uFacing!.value = facingAmount
-    this.placeImpact(facingAmount, span)
+    uniforms.uFacing!.value = MathUtils.smoothstep(facing, 0.05, 0.2)
+    // Raio do impacto em px na distância do prisma: cresce quando a câmera chega perto.
+    const halfViewHeight = Math.tan(MathUtils.degToRad(this.camera.fov / 2)) * Math.max(getDepth(this.beamEntry), MIN_BEAM_DEPTH)
+    uniforms.uImpactRadius!.value = IMPACT_RADIUS / halfViewHeight * this.drawingSize.y / 2
     uniforms.uIntensity!.value = lightAmount
-  }
-
-  /**
-   * Impacto do feixe no prisma: centro e dois raios no plano da face tocada, que gira com o prisma,
-   * projetados em px (na tela, uma elipse achatada pelo ângulo). A face é a que o feixe toca na tela:
-   * a de entrada quando ela está à vista (a luz vai até o ponto de entrada) e, quando ela está de
-   * costas, a face cuja borda corta o feixe (o primeiro ponto do feixe que cai sobre o vidro).
-   */
-  private placeImpact(facingAmount: number, span: { from: number; to: number }) {
-    const uniforms = this.beamGlyphs.uniforms
-    this.prism.updateMatrixWorld()
-    this.prismInverse.copy(this.prism.matrixWorld).invert()
-    // No espaço do prisma as faces são fixas: a câmera e o feixe vão para lá.
-    const cameraLocal = this.cameraLocal.copy(this.camera.position).applyMatrix4(this.prismInverse)
-    const castAt = (amount: number) => {
-      this.rayDirection.copy(this.beamStart).lerp(this.beamEnd, amount).applyMatrix4(this.prismInverse).sub(cameraLocal)
-      return intersectPrism(cameraLocal.toArray(), this.rayDirection.toArray())
-    }
-    let outside = span.from
-    let covered = -1
-    for (let index = 1; index <= IMPACT_SEARCH_STEPS; index++) {
-      const amount = MathUtils.lerp(span.from, span.to, index / IMPACT_SEARCH_STEPS)
-      if (castAt(amount)) {
-        covered = amount
-        break
-      }
-      outside = amount
-    }
-    const entry = this.impactAtEntry
-    this.setImpactFace(this.impactPoint.set(...BEAM_ENTRY), this.faceNormal.copy(ENTRY_FACE_NORMAL), entry)
-    const target = { center: uniforms.uImpactCenter!.value as Vector2, axisU: uniforms.uImpactAxisU!.value as Vector2, axisV: uniforms.uImpactAxisV!.value as Vector2 }
-    if (covered < 0) {
-      target.center.copy(entry.center)
-      target.axisU.copy(entry.axisU)
-      target.axisV.copy(entry.axisV)
-      uniforms.uImpactAmount!.value = facingAmount
-      return
-    }
-    for (let step = 0; step < IMPACT_REFINE_STEPS; step++) {
-      const middle = (outside + covered) / 2
-      if (castAt(middle)) covered = middle
-      else outside = middle
-    }
-    const hit = castAt(covered)!
-    const edge = this.impactAtEdge
-    this.setImpactFace(this.impactPoint.copy(cameraLocal).addScaledVector(this.rayDirection, hit.distance), this.faceNormal.set(...hit.normal), edge)
-    target.center.copy(edge.center).lerp(entry.center, facingAmount)
-    target.axisU.copy(edge.axisU).lerp(entry.axisU, facingAmount)
-    target.axisV.copy(edge.axisV).lerp(entry.axisV, facingAmount)
-    uniforms.uImpactAmount!.value = 1
-  }
-
-  /** Projeta o impacto deitado numa face (ponto e normal no espaço do prisma): centro e raios em px. */
-  private setImpactFace(pointLocal: Vector3, normal: Vector3, target: ImpactFace) {
-    const toBuffer = (point: Vector3, output: Vector2) => {
-      this.projected.copy(point).applyMatrix4(this.prism.matrixWorld).project(this.camera)
-      output.set((this.projected.x * 0.5 + 0.5) * this.drawingSize.x, (this.projected.y * 0.5 + 0.5) * this.drawingSize.y)
-    }
-    toBuffer(pointLocal, target.center)
-    // Raios no plano da face: nas faces do triângulo, x e y; nas laterais, a aresta e a profundidade.
-    const up = Math.abs(normal.z) > 0.9 ? UP_AXIS : DEPTH_AXIS
-    const axisU = this.faceAxis.crossVectors(up, normal).normalize()
-    toBuffer(this.facePoint.copy(pointLocal).addScaledVector(axisU, IMPACT_RADIUS), target.axisU)
-    target.axisU.sub(target.center)
-    const axisV = axisU.crossVectors(normal, axisU)
-    toBuffer(this.facePoint.copy(pointLocal).addScaledVector(axisV, IMPACT_RADIUS), target.axisV)
-    target.axisV.sub(target.center)
   }
 
   /**

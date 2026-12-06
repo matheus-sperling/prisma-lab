@@ -268,9 +268,9 @@ void main() {
  * vermelho dos candles. Casa com metal (uPrism) fica de fora: a luz para na silhueta e nada entra no
  * prisma. Quando a face de entrada está virada para a câmera (uFacing), o trecho até o ponto de
  * entrada (uReach) passa por cima dela, e a luz chega ao meio da face em vez de parar na borda.
- * Onde a luz toca o prisma há um impacto, deitado no plano da face tocada (centro uImpactCenter, raios
- * uImpactAxisU e uImpactAxisV em px): um ponto quente que esmaece em grãos e, a cada pulso que chega,
- * uma onda na cor do pulso que se espalha pela face e some. Só acende sobre o prisma.
+ * Onde a luz toca o prisma há um impacto (raio uImpactRadius em px): um ponto quente que esmaece em
+ * pontos e, a cada pulso que chega, uma onda na cor do pulso que se espalha pela face e some. Só acende
+ * sobre o prisma.
  * O sopro do cursor (uState) vale aqui também.
  */
 export const BEAM_CELL_VERTEX = /* glsl */ `
@@ -284,10 +284,7 @@ uniform vec2 uFrom;
 uniform vec2 uTo;
 uniform vec2 uReach;
 uniform float uFacing;
-uniform vec2 uImpactCenter;
-uniform vec2 uImpactAxisU;
-uniform vec2 uImpactAxisV;
-uniform float uImpactAmount;
+uniform float uImpactRadius;
 uniform float uTime;
 uniform float uIntensity;
 varying float vBrightness;
@@ -298,6 +295,13 @@ varying float vScatter;
 varying vec3 vInk;
 ${CELL_HASH}
 // Verde e vermelho saturados: com a mistura aditiva, cada canal satura sozinho e a cor não lava para o branco.
+const int IMPACT_SEARCH_STEPS = 64;
+const int IMPACT_REFINE_STEPS = 7;
+bool isPrismAt(vec2 point) {
+  vec2 screenCoordinate = point / uResolution;
+  if (any(lessThan(screenCoordinate, vec2(0.0))) || any(greaterThan(screenCoordinate, vec2(1.0)))) return false;
+  return texture2D(uPrism, screenCoordinate).a > 0.02;
+}
 vec3 getPulseInk(float pulseSeed) {
   return pulseSeed > 0.9 ? vec3(1.0, 0.16, 0.24) : pulseSeed > 0.78 ? vec3(0.22, 1.0, 0.36) : vec3(1.0, 0.99, 0.96);
 }
@@ -331,40 +335,50 @@ void main() {
   float isOutside = max(1.0 - hasPrism, isOverFace);
   float ends = smoothstep(0.0, 0.2, progress) * step(progress, 1.0);
   float beamLight = core * isLit * isOutside * ends * uIntensity;
-  // Impacto: a casa em coordenadas da face (raio 1 = IMPACT_RADIUS), com a escala local em px pelo gradiente.
-  vec2 fromCenter = home - uImpactCenter;
-  float determinant = uImpactAxisU.x * uImpactAxisV.y - uImpactAxisV.x * uImpactAxisU.y;
-  float impact = 0.0;
-  float impactGlow = 0.0;
-  float impactWave = 0.0;
-  vec2 impactGradient = vec2(1.0, 0.0);
-  vec3 impactInk = vec3(1.0, 0.99, 0.96);
-  if (abs(determinant) > uCell * uCell * 0.25 && uImpactAmount > 0.0) {
-    vec2 inverseRowU = vec2(uImpactAxisV.y, -uImpactAxisV.x) / determinant;
-    vec2 inverseRowV = vec2(-uImpactAxisU.y, uImpactAxisU.x) / determinant;
-    vec2 local = vec2(dot(inverseRowU, fromCenter), dot(inverseRowV, fromCenter));
-    float radius = max(length(local), 0.0001);
-    impactGradient = (local.x * inverseRowU + local.y * inverseRowV) / radius;
-    float pixelsPerUnit = 1.0 / max(length(impactGradient), 0.0001);
-    // Pulso que chegou por último: na entrada, a faixa (lane) desce com o tempo; o meio do bloco de 7
-    // casas passa em fract = 0,5. A idade vai de 0 a 1 até o meio do bloco seguinte (7/9 s).
-    float entryLane = reachProgress * pathLength / uCell - uTime * 9.0;
-    float blockPhase = fract(entryLane / 7.0);
-    float arrivedIndex = floor(entryLane / 7.0) + step(0.5, blockPhase);
-    float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-    float isPulse = step(0.45, arrivedSeed);
-    float age = fract(0.5 - blockPhase);
-    float fade = (1.0 - age) * (1.0 - age);
-    // Ponto quente: núcleo aceso que pisca forte quando o pulso bate e esmaece em grãos sorteados.
-    float glow = exp(-radius * radius * 5.0) * (1.0 + 0.9 * isPulse * fade * fade);
-    impactGlow = glow * step(seed, glow * 1.4);
-    // Onda: um anel que nasce no ponto de contato e corre pela face enquanto apaga.
-    float waveRadius = 0.15 + age * 1.6;
-    float waveOffset = abs(radius - waveRadius) * pixelsPerUnit / uCell;
-    impactWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * isPulse * 1.3;
-    impactInk = mix(vec3(1.0, 0.99, 0.96), getPulseInk(arrivedSeed), isPulse * max(fade, step(glow, impactWave)));
-    impact = max(impactGlow * 1.9, impactWave * 1.6) * hasPrism * uImpactAmount * uIntensity;
+  // Impacto: centrado na ponta visível do feixe. Ela é o primeiro ponto do caminho que cai sobre o
+  // vidro na tela (onde a luz some na silhueta), achado na própria máscara do prisma para bater com o
+  // desenho; com a face de entrada à vista, a luz passa por cima dela e a ponta é o ponto de entrada.
+  float lastOutside = 0.0;
+  float firstCovered = -1.0;
+  for (int index = 1; index <= IMPACT_SEARCH_STEPS; index++) {
+    float amount = float(index) / float(IMPACT_SEARCH_STEPS);
+    if (isPrismAt(uFrom + path * amount)) {
+      firstCovered = amount;
+      break;
+    }
+    lastOutside = amount;
   }
+  if (firstCovered > 0.0) {
+    for (int index = 0; index < IMPACT_REFINE_STEPS; index++) {
+      float middle = (lastOutside + firstCovered) * 0.5;
+      if (isPrismAt(uFrom + path * middle)) firstCovered = middle;
+      else lastOutside = middle;
+    }
+  }
+  float hasEdge = step(0.0, firstCovered);
+  vec2 impactCenter = mix(uFrom + path * max(firstCovered, 0.0), uReach, max(uFacing, 1.0 - hasEdge));
+  float impactAmount = max(hasEdge, uFacing);
+  vec2 fromCenter = home - impactCenter;
+  float radius = length(fromCenter) / max(uImpactRadius, uCell);
+  // Pulso que chegou por último: na entrada, a faixa (lane) desce com o tempo; o meio do bloco de 7
+  // casas passa em fract = 0,5. A idade vai de 0 a 1 até o meio do bloco seguinte (7/9 s).
+  float entryLane = dot(impactCenter - uFrom, along) / uCell - uTime * 9.0;
+  float blockPhase = fract(entryLane / 7.0);
+  float arrivedIndex = floor(entryLane / 7.0) + step(0.5, blockPhase);
+  float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
+  float isPulse = step(0.45, arrivedSeed);
+  float age = fract(0.5 - blockPhase);
+  float fade = (1.0 - age) * (1.0 - age);
+  // Ponto quente: núcleo aceso que pisca quando o pulso bate e esmaece até pontos, sem sorteio por
+  // casa (o sorteio fazia as casas acenderem e apagarem ao rolar a página).
+  float glow = exp(-radius * radius * 5.0) * (1.0 + 0.6 * isPulse * fade * fade);
+  float impactGlow = glow * step(0.12, glow);
+  // Onda: um anel que nasce no ponto de contato e corre pela face enquanto apaga.
+  float waveOffset = abs(radius - (0.15 + age * 1.6)) * max(uImpactRadius, uCell) / uCell;
+  float impactWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * isPulse * 1.3;
+  vec2 impactGradient = fromCenter / max(length(fromCenter), 0.0001);
+  vec3 impactInk = mix(vec3(1.0, 0.99, 0.96), getPulseInk(arrivedSeed), isPulse * max(fade, step(glow, impactWave)));
+  float impact = max(impactGlow * 1.9, impactWave * 1.6) * hasPrism * impactAmount * uIntensity;
   bool isImpact = impact > beamLight;
   vLight = max(beamLight, impact);
   if (vLight < 0.04) {
