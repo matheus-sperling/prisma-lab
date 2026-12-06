@@ -269,8 +269,8 @@ void main() {
  * prisma. Quando a face de entrada está virada para a câmera (uFacing), o trecho até o ponto de
  * entrada (uReach) passa por cima dela, e a luz chega ao meio da face em vez de parar na borda.
  * Onde a luz toca o prisma há um impacto (raio uImpactRadius em px): um ponto quente que esmaece em
- * pontos e, a cada pulso que chega, uma onda na cor do pulso que se espalha pela face e some. Só acende
- * sobre o prisma.
+ * pontos, centrado no contato, e, a cada pulso que chega, uma onda na cor do pulso que se espalha pela
+ * face e some (essa só sobre o prisma).
  * O sopro do cursor (uState) vale aqui também.
  */
 export const BEAM_CELL_VERTEX = /* glsl */ `
@@ -378,7 +378,9 @@ void main() {
   float impactWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * isPulse * 1.3;
   vec2 impactGradient = fromCenter / max(length(fromCenter), 0.0001);
   vec3 impactInk = mix(vec3(1.0, 0.99, 0.96), getPulseInk(arrivedSeed), isPulse * max(fade, step(glow, impactWave)));
-  float impact = max(impactGlow * 1.9, impactWave * 1.6) * hasPrism * impactAmount * uIntensity;
+  // O ponto quente fica inteiro, centrado no contato (cortado na silhueta, sobrava só a metade de
+  // dentro e o feixe parecia bater no canto dele); a onda corre só sobre o vidro.
+  float impact = max(impactGlow * 1.9, impactWave * 1.6 * hasPrism) * impactAmount * uIntensity;
   bool isImpact = impact > beamLight;
   vLight = max(beamLight, impact);
   if (vLight < 0.04) {
