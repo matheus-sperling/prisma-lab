@@ -23,6 +23,18 @@ describe('fundo de névoa da landing', () => {
     expect(getDeclaredNames(FOG_BACKDROP_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
   })
 
+  it('não desenha quadrados: fumaça em ruído de gradiente girado, sem a grade do ruído de valor', () => {
+    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/float noise\(|float fbm\(/)
+    expect(FOG_BACKDROP_FRAGMENT).toContain('mat2')
+    expect(FOG_BACKDROP_FRAGMENT).toContain('float gradientNoise(')
+  })
+
+  it('pontilha um degrau inteiro em forma triangular, sem sin sobre gl_FragCoord', () => {
+    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/sin\([^;]*gl_FragCoord/)
+    expect(FOG_BACKDROP_FRAGMENT).toContain('52.9829189')
+    expect(FOG_BACKDROP_FRAGMENT).toMatch(/getInterleavedNoise\(gl_FragCoord\.xy\)\s*-\s*getInterleavedNoise\(gl_FragCoord\.xy \+ [^)]+\)+\s*\/\s*255\.0/)
+  })
+
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
     for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
