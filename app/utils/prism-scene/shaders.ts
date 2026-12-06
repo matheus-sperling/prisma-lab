@@ -223,8 +223,18 @@ void main() {
   // Um pouco de sorteio por célula: a luz vira uma mistura de caracteres, não um bloco igual.
   float seed = cellHash(cellIndex);
   vEnergy = clamp(smoothstep(0.2, 0.85, brightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
-  // Tinta: o matiz da luz, saturado e no brilho cheio (a intensidade fica no nível do fragmento).
-  vInk = light / max(max(light.r, max(light.g, light.b)), 0.0001);
+  // Tinta: o matiz da vizinhança (várias células em volta, num ponto sorteado por casa), e não só o
+  // da casa, para uma cor passar à outra num degradê pontilhado, sem divisa marcada entre as faixas.
+  float turn = seed * 6.28318;
+  vec2 jitter = vec2(cos(turn), sin(turn)) * texel * (1.0 + 2.5 * fract(seed * 13.7));
+  vec3 blurred = light * 0.6 + texture2D(uSpectrum, homeUv + jitter).rgb;
+  for (int index = 0; index < 8; index++) {
+    float angle = float(index) * 0.785398 + seed * 0.785398;
+    blurred += texture2D(uSpectrum, homeUv + vec2(cos(angle), sin(angle)) * texel * 3.5).rgb * 0.5;
+  }
+  vec3 hue = blurred / max(max(blurred.r, max(blurred.g, blurred.b)), 0.0001);
+  // Saturação um pouco contida: com o branco no meio, as cores vizinhas se fundem mais fácil ao olho.
+  vInk = mix(vec3(1.0), hue, 0.82);
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
