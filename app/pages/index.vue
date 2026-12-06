@@ -98,6 +98,10 @@ async function flyTo(id: string) {
     await nextTick()
     await waitFrame()
     await waitFrame()
+    // O login acabou de entrar na página: o Lenis e o ScrollTrigger ainda guardam a altura antiga
+    // e parariam o pulo antes do fim.
+    lenis?.resize()
+    ScrollTrigger.refresh()
   }
   const target = document.getElementById(id)
   if (!root || !target) return
@@ -109,7 +113,12 @@ async function flyTo(id: string) {
   // direto para o fim (com a câmera já lá, sem o scrub correr as cenas por trás) e acende.
   if (!lenis || isDoor) {
     await gsap.to(root, { autoAlpha: 0, duration: .25, ease: 'power1.in' })
-    if (lenis) lenis.scrollTo(target, { immediate: true, force: true })
+    // A porta é o fim da página: vai até o último pixel, não só até o topo da seção.
+    if (isDoor) {
+      if (lenis) lenis.scrollTo(lenis.limit, { immediate: true, force: true })
+      else window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+    }
+    else if (lenis) lenis.scrollTo(target, { immediate: true, force: true })
     else target.scrollIntoView({ behavior: 'instant' })
     ScrollTrigger.update()
     if (isDoor) {
@@ -368,7 +377,7 @@ onBeforeUnmount(() => {
    prisma esmaecer por trás enquanto o tecido de candles acende. Sem o isolamento da tela de login,
    o tecido e o véu (fixos, z-index -1) ficam atrás do texto da landing, e não por cima do cartão
    da autoria. */
-.landing-door { display: block; padding: 0; }
+.landing-door { display: block; min-height: 100dvh; padding: 0; }
 .landing-door :deep(.access-screen) { background: transparent; isolation: auto; }
 .landing-door :deep(:is(.candle-fabric-host, .access-veil)) { opacity: var(--door-reveal, 0); }
 .landing-door:not(.is-active) .landing-block { opacity: 1; }
