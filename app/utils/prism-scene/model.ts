@@ -147,6 +147,51 @@ export function isInsidePrism([x, y, z]: Vector3): boolean {
   return Math.abs(x) <= halfWidth
 }
 
+/** Faces do vidro como planos (normal para fora, `offset` = normal · ponto da face), sem o chanfro. */
+const PRISM_FACES: { normal: Vector3; offset: number }[] = (() => {
+  const length = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
+  const left: Vector3 = [-PRISM_HEIGHT / length, PRISM_SIDE / 2 / length, 0]
+  const right: Vector3 = [PRISM_HEIGHT / length, PRISM_SIDE / 2 / length, 0]
+  const getOffset = (normal: Vector3, point: [number, number]) => normal[0] * point[0] + normal[1] * point[1]
+  return [
+    { normal: left, offset: getOffset(left, BOTTOM_LEFT) },
+    { normal: right, offset: getOffset(right, BOTTOM_RIGHT) },
+    { normal: [0, -1, 0], offset: PRISM_HEIGHT / 3 },
+    { normal: [0, 0, 1], offset: PRISM_DEPTH / 2 },
+    { normal: [0, 0, -1], offset: PRISM_DEPTH / 2 },
+  ]
+})()
+
+/**
+ * Onde um raio (origem fora do vidro, direção não precisa ser unitária) entra no prisma: a distância
+ * em múltiplos da direção e a normal da face de entrada. null quando o raio não acerta o vidro ou
+ * nasce dentro dele. Interseção de semiespaços, como em qualquer poliedro convexo.
+ */
+export function intersectPrism(origin: Vector3, direction: Vector3): { distance: number; normal: Vector3 } | null {
+  let enter = -Infinity
+  let exit = Infinity
+  let enterNormal: Vector3 | null = null
+  for (const { normal, offset } of PRISM_FACES) {
+    const along = normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2]
+    const gap = offset - (normal[0] * origin[0] + normal[1] * origin[1] + normal[2] * origin[2])
+    if (Math.abs(along) < 1e-12) {
+      if (gap < 0) return null
+      continue
+    }
+    const distance = gap / along
+    if (along < 0) {
+      if (distance > enter) {
+        enter = distance
+        enterNormal = normal
+      }
+    } else {
+      exit = Math.min(exit, distance)
+    }
+  }
+  if (!enterNormal || enter > exit || enter <= 0) return null
+  return { distance: enter, normal: enterNormal }
+}
+
 /** Cores do prisma da marca (--prism em main.css), sem repetir a primeira no fim. */
 export const PRISM_COLORS = ['#b6ec86', '#7fe0bb', '#86d8f0', '#8fa4ff', '#b99cf5', '#f0a0b4', '#f2cf8a'] as const
 

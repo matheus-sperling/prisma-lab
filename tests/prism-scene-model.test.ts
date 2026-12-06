@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, intersectPrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -250,5 +250,28 @@ describe('feixe: só o trecho na frente da câmera vai para a tela', () => {
       const pose = getCameraPose(progress, 1235 / 931)
       expect(getVisibleSpan(depth(BEAM_START, pose), depth(end, pose), 0.2)).toBeNull()
     }
+  })
+})
+
+describe('intersectPrism', () => {
+  it('raio de frente bate na face da frente, na metade da profundidade antes do centro', () => {
+    const hit = intersectPrism([0, 0, 10], [0, 0, -1])!
+    expect(hit.distance).toBeCloseTo(10 - PRISM_DEPTH / 2)
+    expect(hit.normal).toEqual([0, 0, 1])
+  })
+
+  it('raio vindo da esquerda na altura da entrada bate na face esquerda, no ponto de entrada do feixe', () => {
+    const hit = intersectPrism([-10, BEAM_ENTRY[1], 0], [1, 0, 0])!
+    expect(hit.distance).toBeCloseTo(10 + BEAM_ENTRY[0])
+    const length = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
+    expect(hit.normal[0]).toBeCloseTo(-PRISM_HEIGHT / length)
+    expect(hit.normal[1]).toBeCloseTo(PRISM_SIDE / 2 / length)
+    expect(hit.normal[2]).toBeCloseTo(0)
+  })
+
+  it('raio que passa acima do vértice, para longe ou que nasce dentro do vidro não acerta', () => {
+    expect(intersectPrism([0, 5, 10], [0, 0, -1])).toBeNull()
+    expect(intersectPrism([0, 0, 10], [0, 0, 1])).toBeNull()
+    expect(intersectPrism([0, 0, 0], [1, 0, 0])).toBeNull()
   })
 })
