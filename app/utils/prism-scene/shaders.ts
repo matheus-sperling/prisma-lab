@@ -299,8 +299,18 @@ void main() {
   vec2 fromStart = home - uFrom;
   float progress = dot(fromStart, along) / pathLength;
   float aside = abs(dot(fromStart, vec2(-along.y, along.x)));
-  float width = uCell * mix(0.7, 1.3, clamp(progress, 0.0, 1.0));
-  float core = exp(-aside * aside / (width * width));
+  // Espinha: uma casa por coluna (ou linha, se o feixe for mais de pé), a mais próxima do eixo, como
+  // uma reta de Bresenham. Ela é contínua desde o começo; o halo em volta engrossa perto do prisma.
+  bool isFlat = abs(along.x) >= abs(along.y);
+  vec2 major = isFlat ? along : along.yx;
+  vec2 homeMajor = isFlat ? fromStart : fromStart.yx;
+  float slope = abs(major.y / major.x);
+  float lineOffset = (homeMajor.y - homeMajor.x * major.y / major.x) / uCell;
+  float spine = step(abs(lineOffset), 0.5);
+  // Degrau: a reta sai desta casa para a vizinha de cima ou de baixo; nas demais ela segue reta.
+  bool isStair = abs(lineOffset) + slope * 0.5 > 0.5;
+  float width = uCell * mix(0.35, 1.3, clamp(progress, 0.0, 1.0));
+  float core = max(spine, exp(-aside * aside / (width * width)));
   float seed = cellHash(cellIndex);
   // Faixa cheia no eixo; nas bordas, cada casa acende ou não pelo sorteio: a luz se desfaz em grãos.
   float isLit = step(seed, core * 1.25);
@@ -327,7 +337,10 @@ void main() {
   vBrightness = clamp(core * (0.7 + 0.2 * flicker) + pulse * 0.3, 0.0, 1.0);
   // Borda fraca: ponto; núcleo: traço no sentido da luz; pulso: + e *.
   vEnergy = clamp(mix(smoothstep(0.25, 0.8, core) * 0.7, 0.95, pulse) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
-  vFlow = along;
+  // Na espinha, trecho reto vira - (ou |) e degrau vira \ ou /: a linha não fica serrilhada.
+  vec2 straightFlow = isFlat ? vec2(sign(along.x), 0.0) : vec2(0.0, sign(along.y));
+  vec2 spineFlow = isStair ? vec2(sign(along.x), sign(along.y)) : straightFlow;
+  vFlow = spine > 0.5 ? spineFlow : along;
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
