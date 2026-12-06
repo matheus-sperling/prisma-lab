@@ -8,7 +8,11 @@ import { canManageLab, getRoleLabel } from '#shared/utils/access'
 import type { NavigationGroup } from '~/utils/navigation'
 
 const { user } = useUserSession()
-const userRole = computed(() => getRoleLabel(user.value?.role))
+// Ao sair, a sessão zera antes de a página trocar: o painel segue mostrando quem estava logado
+// (sem o avatar "?" e o papel padrão) até sair de cena.
+const shownUser = shallowRef(user.value)
+watch(user, (next) => { if (next) shownUser.value = next })
+const userRole = computed(() => getRoleLabel(shownUser.value?.role))
 </script>
 
 <template>
@@ -31,15 +35,15 @@ const userRole = computed(() => getRoleLabel(user.value?.role))
     </nav>
     <div class="sidebar-base">
       <NuxtLink
-        v-if="canManageLab(user?.role)"
+        v-if="canManageLab(shownUser?.role)"
         to="/configuracoes"
         class="navigation-item"
         data-press="prism"
         @click="$emit('navigate')"><UIcon name="i-lucide-settings-2" aria-hidden="true" />Configurações</NuxtLink>
       <div class="user-row">
-        <UserAvatar :name="user?.name" :avatar-url="user?.avatarUrl" />
+        <UserAvatar :name="shownUser?.name" :avatar-url="shownUser?.avatarUrl" />
         <div class="user-details">
-          <strong :title="user?.name">{{ user?.name }}</strong>
+          <strong :title="shownUser?.name">{{ shownUser?.name }}</strong>
           <small>{{ userRole }}</small>
         </div>
         <button type="button" class="icon-button" aria-label="Sair" @click="$emit('signOut')">

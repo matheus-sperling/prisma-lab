@@ -66,9 +66,9 @@ watch(() => route.path, () => { if (!closeTimer) isMenuOpen.value = false })
 async function signOut() {
   await clear()
   isMenuOpen.value = false
-  // Os dados só saem depois da troca de página: zerar antes redesenhava o painel vazio
-  // ("—", "Aguardando dados…") durante a navegação para /entrar.
-  await navigateTo('/entrar')
+  // Sair leva ao login do fim da landing. Os dados só saem depois da troca de página: zerar antes
+  // redesenhava o painel vazio ("—", "Aguardando dados…") durante a navegação.
+  await navigateTo('/#porta')
   state.value = null
 }
 </script>

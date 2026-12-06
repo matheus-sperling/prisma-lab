@@ -71,14 +71,16 @@ export function toFabricSpace(x: number, y: number, width: number, height: numbe
   return { x: (x - width / 2) / height, y: (height / 2 - y) / height }
 }
 
-// Presença da lente ASCII: surge rápido com o mouse na janela e some devagar quando ele sai.
+// Presença da lente ASCII: surge em fade com o mouse na janela e some devagar quando ele sai.
 export function getCursorGlow(previous: number, isPresent: boolean, dt: number): number {
-  return approach(previous, isPresent ? 1 : 0, dt, isPresent ? 0.25 : 0.6)
+  return approach(previous, isPresent ? 1 : 0, dt, isPresent ? 0.45 : 0.6)
 }
 
 // Lente ASCII em volta do cursor: raio e tamanho de cada célula em pixels CSS.
 export const LENS_RADIUS_PX = 150
 export const LENS_CELL_PX = 9
+// Segundos para a lente acender depois que a cor do tecido é revelada: nunca liga de uma vez.
+export const LENS_FADE_SECONDS = 0.6
 // Velocidade máxima do cursor (alturas de tela por segundo): um salto brusco não rasga a lente.
 export const MAX_CURSOR_SPEED = 4
 

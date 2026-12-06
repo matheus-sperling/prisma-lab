@@ -2,7 +2,7 @@
 // reflexo estreito, lente ASCII no mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
-import { LENS_CELL_PX, LENS_RADIUS_PX, MAX_CURSOR_SPEED } from './model'
+import { LENS_CELL_PX, LENS_FADE_SECONDS, LENS_RADIUS_PX, MAX_CURSOR_SPEED } from './model'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
@@ -151,6 +151,7 @@ const vec3 BACKGROUND = vec3(.018, .019, .022);      // preto fosco
 
 const float LENS_RADIUS = ${glslFloat(LENS_RADIUS_PX)};     // pixels CSS
 const float LENS_CELL = ${glslFloat(LENS_CELL_PX)};         // pixels CSS
+const float LENS_FADE = ${glslFloat(LENS_FADE_SECONDS)};    // segundos
 const float MAX_CURSOR_SPEED = ${glslFloat(MAX_CURSOR_SPEED)};
 
 void main() {
@@ -305,7 +306,7 @@ void main() {
   // Lente ASCII: em volta do cursor o tecido vira uma grade de células. Cada célula é empurrada para
   // longe do cursor e arrastada no sentido do movimento (um rastro); na borda vira ponto, perto do
   // centro e no rastro vira caractere. A cor vem do gráfico sob o centro original da célula.
-  float lensStrength = uCursor.z * (1. - isHovering) * step(0., uReveal);
+  float lensStrength = uCursor.z * (1. - isHovering) * smoothstep(0., LENS_FADE, uReveal);
   vec2 toCursor = p - uCursor.xy;
   float lensRadius = LENS_RADIUS * px;
   if (lensStrength > .001 && dot(toCursor, toCursor) < 1.44 * lensRadius * lensRadius) {

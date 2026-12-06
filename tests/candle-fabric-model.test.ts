@@ -103,7 +103,10 @@ describe('modelo do tecido de candles', () => {
 describe('mira do cursor', () => {
   it('mostra a mira de gráfico enquanto o mouse está na janela', () => {
     let glow = 0
-    for (let i = 0; i < 60; i++) glow = getCursorGlow(glow, true, 1 / 60)
+    glow = getCursorGlow(glow, true, 1 / 60)
+    // Acende em fade, não de uma vez.
+    expect(glow).toBeLessThan(0.1)
+    for (let i = 0; i < 90; i++) glow = getCursorGlow(glow, true, 1 / 60)
     expect(glow).toBeGreaterThan(0.95)
     expect(glow).toBeLessThanOrEqual(1)
     const displayed = glow

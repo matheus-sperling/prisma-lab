@@ -215,6 +215,12 @@ onMounted(() => {
   root?.addEventListener('click', handleAnchorClick, { capture: true })
   setupSmoothScroll()
   setupScroll()
+  // Chegou pedindo o login do fim (ao sair do laboratório ou recarregando em #porta): pula direto.
+  if (location.hash === `#${door.id}`) {
+    // Sem mostrar a abertura antes: a página já começa apagada e acende no login.
+    if (root) gsap.set(root, { autoAlpha: 0 })
+    void flyTo(door.id)
+  }
   // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
   document.fonts?.ready.then(() => ScrollTrigger.refresh())
   if (import.meta.dev) {
@@ -246,7 +252,7 @@ onBeforeUnmount(() => {
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
       <LabBrand />
       <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
-      <UButton v-else to="#porta" size="md" color="neutral" variant="outline">Entrar</UButton>
+      <UButton v-else to="#porta" size="md" color="neutral" variant="outline">Pular introdução</UButton>
     </header>
 
     <main class="landing-stops">

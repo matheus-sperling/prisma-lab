@@ -6,6 +6,8 @@ export default <RouterConfig>{
   scrollBehavior(to, from, savedPosition) {
     // A landing sempre começa na abertura (o voo da câmera depende da rolagem), salvo com âncora.
     if (to.path === '/' && !to.hash) return { left: 0, top: 0 }
+    // O login do fim só existe depois de montado: a própria landing pula até ele.
+    if (to.path === '/' && to.hash === '#porta') return false
     if (savedPosition) return savedPosition
     // Âncora: o título da seção para logo abaixo da barra superior fixa, não atrás dela.
     if (to.hash) {
