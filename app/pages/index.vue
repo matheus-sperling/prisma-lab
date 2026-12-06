@@ -342,7 +342,10 @@ onBeforeUnmount(() => {
     <main class="landing-stops">
       <section id="abertura" class="landing-stop landing-hero" :class="{ 'is-active': activeStop === 0 }" aria-labelledby="abertura-titulo">
         <div class="landing-block">
-          <h1 id="abertura-titulo" class="landing-wordmark">Prisma Lab</h1>
+          <h1 id="abertura-titulo" class="landing-wordmark">
+            <span class="sr-only">Prisma Lab</span>
+            <AsciiWordmark :is-reduced="isReduced" />
+          </h1>
           <p class="landing-lead">{{ opening!.title }}</p>
           <p class="landing-text">{{ opening!.text }}</p>
           <div class="landing-actions">
@@ -448,17 +451,7 @@ onBeforeUnmount(() => {
 
 .landing-wordmark {
   margin-bottom: 1.5rem;
-  font-family: var(--font-mono);
-  font-size: clamp(3rem, 7.5vw, 6.25rem);
-  font-weight: 800;
-  line-height: .9;
-  letter-spacing: -.02em;
-  text-transform: uppercase;
-  /* Letreiro de LED: o texto vira uma grade de pontos acesos (o texto real continua no DOM). */
-  background: radial-gradient(circle, var(--text) 42%, transparent 48%) 0 0 / .1em .1em;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text);
   filter: drop-shadow(0 0 18px rgb(255 255 255 / .12));
 }
 .landing-hero { align-items: flex-end; }
