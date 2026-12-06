@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -216,5 +216,39 @@ describe('abertura: o prisma em ASCII reto no centro', () => {
     const half = mixCameraPose(INTRO_CAMERA_POSE, scroll, 0.5)
     expect(half.fov).toBeCloseTo((INTRO_CAMERA_POSE.fov + scroll.fov) / 2)
     expect(half.position[0]).toBeCloseTo(scroll.position[0] / 2)
+  })
+})
+
+describe('feixe: só o trecho na frente da câmera vai para a tela', () => {
+  it('trecho todo na frente fica inteiro', () => {
+    expect(getVisibleSpan(10, 4, 0.2)).toEqual({ from: 0, to: 1 })
+  })
+
+  it('trecho todo atrás da câmera some, em vez de aparecer espelhado na tela', () => {
+    expect(getVisibleSpan(-3, -1, 0.2)).toBeNull()
+    expect(getVisibleSpan(0.1, 0.15, 0.2)).toBeNull()
+  })
+
+  it('com uma ponta atrás, corta no plano da frente e guarda o lado visível', () => {
+    const startBehind = getVisibleSpan(-4, 6, 0.2)!
+    expect(startBehind.to).toBe(1)
+    expect(startBehind.from).toBeCloseTo(0.42)
+    const endBehind = getVisibleSpan(6, -4, 0.2)!
+    expect(endBehind.from).toBe(0)
+    expect(endBehind.to).toBeCloseTo(0.58)
+  })
+
+  it('nas paradas das moedas, com o prisma atrás da câmera, o feixe não aparece', () => {
+    const along = (from: Vector3, to: Vector3, amount: number): Vector3 => [from[0] + (to[0] - from[0]) * amount, from[1] + (to[1] - from[1]) * amount, 0]
+    const end = along(BEAM_START, BEAM_ENTRY, 1.05)
+    const depth = (point: Vector3, pose: CameraPose) => {
+      const forward = [pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]]
+      const length = Math.hypot(...forward)
+      return ((point[0] - pose.position[0]) * forward[0]! + (point[1] - pose.position[1]) * forward[1]! + (point[2] - pose.position[2]) * forward[2]!) / length
+    }
+    for (const progress of [0.417, 0.5, 0.6]) {
+      const pose = getCameraPose(progress, 1235 / 931)
+      expect(getVisibleSpan(depth(BEAM_START, pose), depth(end, pose), 0.2)).toBeNull()
+    }
   })
 })

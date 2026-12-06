@@ -33,6 +33,21 @@ export const BEAM_ENTRY: Vector3 = pointOnFace(BOTTOM_LEFT, APEX, 0.5)
 export const BEAM_ANGLE = -0.36
 export const BEAM_LENGTH = 18
 export const BEAM_START: Vector3 = [BEAM_ENTRY[0] - Math.cos(BEAM_ANGLE) * BEAM_LENGTH, BEAM_ENTRY[1] - Math.sin(BEAM_ANGLE) * BEAM_LENGTH, 0]
+/**
+ * Parte de um segmento que fica na frente da câmera, como frações de 0 (começo) a 1 (fim).
+ * As profundidades são a distância de cada ponta à frente da câmera (negativa atrás dela), e
+ * `minDepth` é o plano onde o corte acontece. Um ponto atrás da câmera projeta espelhado na tela,
+ * por isso só o trecho visível pode ser projetado; null quando o segmento inteiro está atrás.
+ */
+export function getVisibleSpan(startDepth: number, endDepth: number, minDepth: number): { from: number; to: number } | null {
+  const isStartVisible = startDepth >= minDepth
+  const isEndVisible = endDepth >= minDepth
+  if (!isStartVisible && !isEndVisible) return null
+  if (isStartVisible && isEndVisible) return { from: 0, to: 1 }
+  const cut = (minDepth - startDepth) / (endDepth - startDepth)
+  return isStartVisible ? { from: 0, to: cut } : { from: cut, to: 1 }
+}
+
 export const RAY_EXIT: Vector3 = pointOnFace(BOTTOM_RIGHT, APEX, 0.42)
 export const RAY_BASE_ANGLE = -0.32
 export const RAY_SPREAD = 0.5

@@ -19,7 +19,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -51,6 +51,8 @@ const MAX_SCATTER_STEP = 1 / 30
 const POINTER_VELOCITY_DECAY = 14
 /** Quanto o feixe avança além da face esquerda, em unidades da cena. */
 const BEAM_OVERSHOOT = 0.9
+/** Distância mínima à frente da câmera para um ponto do feixe ser projetado. */
+const MIN_BEAM_DEPTH = 0.2
 /** Normal da face esquerda do prisma (a de entrada do feixe), para fora. */
 const ENTRY_FACE_NORMAL = new Vector3(-PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
 
@@ -142,6 +144,7 @@ export class PrismScene {
   /** Fim do feixe dentro do prisma: quando o giro recua a face, a luz ainda encosta nela. */
   private beamEnd = this.beamEntry.clone().add(this.beamEntry.clone().sub(this.beamStart).setLength(BEAM_OVERSHOOT))
   private projected = new Vector3()
+  private beamPoint = new Vector3()
   private cameraSpace = new Vector3()
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
   private lights: { material: ShaderMaterial; intensity: number }[] = []
@@ -526,17 +529,22 @@ export class PrismScene {
       target.set((this.projected.x * 0.5 + 0.5) * this.drawingSize.x, (this.projected.y * 0.5 + 0.5) * this.drawingSize.y)
     }
     this.camera.updateMatrixWorld()
-    // Começo atrás da câmera em alguma parada: aproxima da entrada até ficar na frente, senão o trecho na tela se inverte.
-    this.projected.copy(this.beamStart)
-    for (let step = 1; step <= 8 && this.cameraSpace.copy(this.projected).applyMatrix4(this.camera.matrixWorldInverse).z > -0.2; step++) {
-      this.projected.copy(this.beamStart).lerp(this.beamEntry, step / 8)
+    // Só o trecho na frente da câmera vai para a tela: ponto atrás dela projeta espelhado, e nas
+    // paradas das moedas (câmera à frente do prisma, olhando os raios) o feixe surgia solto no alto.
+    const getDepth = (point: Vector3) => -this.cameraSpace.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
+    const span = getVisibleSpan(getDepth(this.beamStart), getDepth(this.beamEnd), MIN_BEAM_DEPTH)
+    if (!span) {
+      uniforms.uIntensity!.value = 0
+      return
     }
-    toBuffer(this.projected, uniforms.uFrom!.value)
+    const pointAt = (amount: number) => this.beamPoint.copy(this.beamStart).lerp(this.beamEnd, amount)
+    toBuffer(pointAt(span.from), uniforms.uFrom!.value)
     // A ponta fica parada no mundo, um pouco além da face: o feixe não acompanha o prisma girando,
     // e a máscara do prisma (isOutside no shader) corta a luz onde a face estiver.
-    toBuffer(this.beamEnd, uniforms.uTo!.value)
+    toBuffer(pointAt(span.to), uniforms.uTo!.value)
     // Face de entrada virada para a câmera: a luz desenha por cima dela até o ponto de entrada.
-    toBuffer(this.beamEntry, uniforms.uReach!.value)
+    const entryAmount = this.beamStart.distanceTo(this.beamEntry) / this.beamStart.distanceTo(this.beamEnd)
+    toBuffer(pointAt(MathUtils.clamp(entryAmount, span.from, span.to)), uniforms.uReach!.value)
     const facing = this.cameraSpace.copy(this.camera.position).sub(this.beamEntry).normalize().dot(ENTRY_FACE_NORMAL)
     uniforms.uFacing!.value = MathUtils.smoothstep(facing, 0.05, 0.2)
     uniforms.uIntensity!.value = lightAmount
