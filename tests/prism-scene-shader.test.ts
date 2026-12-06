@@ -29,11 +29,8 @@ describe('fundo de névoa da landing', () => {
     expect(FOG_BACKDROP_FRAGMENT).toContain('float gradientNoise(')
   })
 
-  it('pontilha em forma triangular, de -1 a +1 degrau, somando dois ruídos independentes e sem sin sobre gl_FragCoord', () => {
-    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/sin\([^;]*gl_FragCoord/)
-    expect(FOG_BACKDROP_FRAGMENT).toContain('52.9829189')
-    expect(FOG_BACKDROP_FRAGMENT).toContain('getInterleavedNoise(pixel) + getPixelHash(pixel) - 1.0')
-    expect(FOG_BACKDROP_FRAGMENT).toContain('getDither(gl_FragCoord.xy)')
+  it('sai limpo, sem pontilhado nem grão por cima da névoa', () => {
+    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/getDither|grain/)
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
@@ -44,10 +41,10 @@ describe('fundo de névoa da landing', () => {
 })
 
 describe('véu do lado do texto, dentro da cena', () => {
-  it('escurece com pontilhado próprio, para o véu não achatar os tons de preto em anéis', () => {
+  it('escurece sem pontilhado nem grão', () => {
     expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow']))
     expect(getDeclaredNames(VEIL_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
-    expect(VEIL_FRAGMENT).toContain('getDither(gl_FragCoord.xy)')
+    expect(VEIL_FRAGMENT).not.toMatch(/getDither|grain/)
     expect(VEIL_FRAGMENT).not.toMatch(/#version|\bout\s+vec4|fwidth/)
   })
 })

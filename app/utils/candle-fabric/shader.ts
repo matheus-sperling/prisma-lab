@@ -1,4 +1,4 @@
-// Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja, grão de filme,
+// Shaders do fundo: o tecido do slides-prova em preto fosco (dobras, trama de sarja,
 // reflexo estreito, lente ASCII no mouse), com gráficos de candles impressos no lugar do halftone, das
 // listras e dos rebites. Cada faixa é um gráfico inclinado em "\" que rola o tempo todo.
 
@@ -349,11 +349,8 @@ void main() {
   float vignette = smoothstep(1.35, .15, length(p * vec2(.8, 1.)));
   color *= .62 + .38 * vignette;
 
-  // Grão de filme, renovado 24 vezes por segundo.
-  vec2 gs = fragment + floor(t * 24.) * vec2(17.13, 31.71);
-  float grain = hash(gs) - .5, grain2 = hash(gs + 7.31) - .5;
-  color = max(color * (1. + grain2 * .22) + grain * .012 * isRevealed, 0.);
-  fragColor = vec4(color, 1.);
+  // Sem grão: a cor sai limpa.
+  fragColor = vec4(max(color, 0.), 1.);
 }`
 
 export const UNIFORM_NAMES = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpotlight', 'uCursor', 'uCursorVelocity', 'uCard', 'uCardState', 'uRipples', 'uShockwaveRing', 'uShockwave', 'uReveal'] as const

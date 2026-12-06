@@ -310,7 +310,7 @@ export class PrismScene {
     this.scene.add(backdrop)
   }
 
-  /** Véu do lado do texto sobre toda a cena, com pontilhado próprio (ver VEIL_FRAGMENT). */
+  /** Véu do lado do texto sobre toda a cena (ver VEIL_FRAGMENT). */
   private buildVeil() {
     this.veil = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,

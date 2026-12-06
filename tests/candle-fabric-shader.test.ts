@@ -33,6 +33,10 @@ describe('shader do tecido de candles', () => {
     expect(UNIFORM_NAMES.filter(name => !declared.includes(name))).toEqual([])
   })
 
+  it('sai limpo, sem grão de filme por cima do tecido', () => {
+    expect(FRAGMENT_SHADER_SOURCE).not.toMatch(/grain/)
+  })
+
   it('o motor envia a velocidade do cursor para a lente ASCII', () => {
     expect(UNIFORM_NAMES).toContain('uCursorVelocity')
   })
