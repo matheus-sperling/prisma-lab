@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getStopFromProgress, isInsidePrism, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -161,5 +161,15 @@ describe('modelo da cena do prisma', () => {
     const portrait = getFittedFov(45, 9 / 19.5)
     expect(portrait).toBeGreaterThan(45)
     expect(portrait).toBeLessThanOrEqual(90)
+  })
+})
+
+describe('grade dos glifos que o cursor sopra', () => {
+  it('cobre o buffer inteiro com uma partícula por célula', () => {
+    expect(getScatterGrid(1920, 1080, 14)).toEqual({ columns: 138, rows: 78, count: 138 * 78 })
+  })
+
+  it('nunca fica vazia nem divide por zero', () => {
+    expect(getScatterGrid(0, 0, 0)).toEqual({ columns: 1, rows: 1, count: 1 })
   })
 })

@@ -214,9 +214,22 @@ export const PRISM_CELL_PX: Record<QualityTier, number> = { high: 7, medium: 8, 
 export const POINTER_TILT = { y: 0.5, x: 0.3 }
 /** Rapidez com que o prisma alcança o cursor (amortecimento exponencial, por segundo). */
 export const POINTER_FOLLOW_RATE = 4
-/** Raio da lente que agita os glifos em volta do cursor, em px CSS, e quanto ela leva para apagar parada. */
-export const PRISM_LENS_RADIUS_PX = 120
-export const PRISM_LENS_FADE_SECONDS = 0.6
+/** Raio do sopro do cursor sobre os glifos do prisma, em px CSS. */
+export const SCATTER_RADIUS_PX = 130
+/** Quanto da velocidade do cursor passa para os glifos dentro do sopro (por segundo). */
+export const SCATTER_STRENGTH = 13
+/** Tempo aproximado para um glifo soprado voltar ao seu lugar no prisma. */
+export const SCATTER_RETURN_SECONDS = 1.2
+/** Velocidade do cursor, em px CSS por segundo, acima da qual o sopro não cresce mais. */
+export const MAX_POINTER_SPEED = 4000
+
+/** Grade de glifos do prisma: uma partícula por célula, cobrindo o buffer de desenho inteiro. */
+export function getScatterGrid(width: number, height: number, cell: number) {
+  const safeCell = Math.max(1, cell)
+  const columns = Math.max(1, Math.ceil(width / safeCell))
+  const rows = Math.max(1, Math.ceil(height / safeCell))
+  return { columns, rows, count: columns * rows }
+}
 
 /** Cor neutra das fichas antes de o ícone carregar e para ícones sem cor. */
 export const NEUTRAL_COIN_COLOR: Color = [0.79, 0.81, 0.85]

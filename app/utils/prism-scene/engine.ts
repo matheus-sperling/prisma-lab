@@ -1,12 +1,12 @@
 // Cena 3D da landing com three.js: névoa escura ao fundo, um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque com 40 fichas, uma por moeda, cada uma na cor da sua moeda. A rolagem move a câmera
-// (setProgress), o prisma gira para o cursor (setPointer) e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
+// (setProgress), o prisma gira para o cursor e o cursor em movimento sopra os glifos como areia, que depois voltam (setPointer) e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
 // import dinâmico na landing, nunca no pacote comum.
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, Material, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
+  MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -15,11 +15,15 @@ import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
-  LIQUID_AMPLITUDE, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX, PRISM_LENS_FADE_SECONDS, PRISM_LENS_RADIUS_PX,
-  getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout,
+  LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
+  SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH,
+  getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
   type QualityTier,
 } from './model'
-import { ASCII_PRISM_FRAGMENT, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX } from './shaders'
+import {
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX,
+  SCATTER_SIMULATION_FRAGMENT,
+} from './shaders'
 
 const ATLAS_CELL_PX = 128
 /** Moedas viajando pelos raios: entre estas distâncias do prisma, em unidades da cena. */
@@ -39,6 +43,10 @@ const PRISM_RENDER_ORDER = 0
 const PRISM_TARGET_SCALE: Record<QualityTier, number> = { high: 0.5, medium: 0.5, low: 0.35 }
 /** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
 const PARTICLE_SHARE = 0.38
+/** Maior passo da simulação do sopro, em segundos: a mola fica estável mesmo com quadros lentos. */
+const MAX_SCATTER_STEP = 1 / 30
+/** Quanto o cursor parado leva para parar de soprar (amortecimento exponencial, por segundo). */
+const POINTER_VELOCITY_DECAY = 14
 
 /**
  * Superfície líquida: o vértice sobe e desce ao longo da normal por ondas que se cruzam, e a normal
@@ -127,12 +135,23 @@ export class PrismScene {
   /** O cromo é renderizado sozinho nesta cena e textura; o quad ASCII lê dela. */
   private prismScene = new Scene()
   private prismTarget = new WebGLRenderTarget(1, 1)
-  private asciiPrism!: ShaderMaterial
+  /** Glifos do prisma: uma partícula por célula da grade, desenhada deslocada pelo sopro. */
+  private asciiParticles!: ShaderMaterial
+  private asciiPoints!: Points
+  /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
+  private scatterTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
+  private scatterGrid = { columns: 0, rows: 0, count: 0 }
+  private scatterScene = new Scene()
+  private scatterCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  private scatterSimulation!: ShaderMaterial
+  private hasScatter = false
   private backdrop!: ShaderMaterial
   /** Cursor: alvo (-1..1, y para cima), posição suavizada, posição em px CSS e hora do último movimento. */
   private pointerTarget = new Vector2()
   private pointerCurrent = new Vector2()
   private pointerClient = new Vector2()
+  /** Velocidade do cursor em px CSS por segundo, suavizada (y para baixo, como a tela). */
+  private pointerVelocity = new Vector2()
   private hasPointer = false
   private lastPointerMoveTime = -Infinity
   private lastRenderTime = 0
@@ -313,26 +332,115 @@ export class PrismScene {
     this.prismDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
     this.prismDepth.renderOrder = PRISM_RENDER_ORDER
     this.scene.add(this.prismDepth)
-    // Quad em tela cheia que transforma a textura do cromo em glifos.
-    this.asciiPrism = this.track(new ShaderMaterial({
-      vertexShader: BACKDROP_VERTEX,
-      fragmentShader: ASCII_PRISM_FRAGMENT,
+    this.buildScatter()
+  }
+
+  /**
+   * Glifos do prisma como partículas: o material que desenha um glifo por célula (lendo o cromo e o
+   * sopro) e o quad da simulação do sopro. A grade e os alvos nascem no primeiro quadro (setScatterGrid).
+   */
+  private buildScatter() {
+    const extensions = this.renderer.extensions
+    this.hasScatter = extensions.has('EXT_color_buffer_float') || extensions.has('EXT_color_buffer_half_float')
+    this.asciiParticles = this.track(new ShaderMaterial({
+      vertexShader: ASCII_PARTICLE_VERTEX,
+      fragmentShader: ASCII_PARTICLE_FRAGMENT,
       uniforms: {
         uPrism: { value: this.prismTarget.texture },
+        uState: { value: null },
+        uGrid: { value: new Vector2(1, 1) },
         uResolution: { value: new Vector2(1, 1) },
         uCell: { value: 8 },
-        uTime: { value: 0 },
-        uPointer: { value: new Vector3(0, 0, 0) },
-        uLensRadius: { value: PRISM_LENS_RADIUS_PX },
+        uScatterAmount: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
       depthTest: false,
     }))
-    const ascii = new Mesh(this.track(new PlaneGeometry(2, 2)), this.asciiPrism)
-    ascii.frustumCulled = false
-    ascii.renderOrder = PRISM_RENDER_ORDER
-    this.scene.add(ascii)
+    this.asciiPoints = new Points(new BufferGeometry(), this.asciiParticles)
+    this.asciiPoints.frustumCulled = false
+    this.asciiPoints.renderOrder = PRISM_RENDER_ORDER
+    this.scene.add(this.asciiPoints)
+    this.scatterSimulation = this.track(new ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: SCATTER_SIMULATION_FRAGMENT,
+      uniforms: {
+        uState: { value: null },
+        uGrid: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uPointer: { value: new Vector2() },
+        uPointerVelocity: { value: new Vector2() },
+        uRadius: { value: SCATTER_RADIUS_PX },
+        uStrength: { value: SCATTER_STRENGTH },
+        uReturnRate: { value: Math.PI * 2 / SCATTER_RETURN_SECONDS },
+        uDelta: { value: 0 },
+        uTime: { value: 0 },
+      },
+      blending: NoBlending,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    const quad = new Mesh(this.track(new PlaneGeometry(2, 2)), this.scatterSimulation)
+    quad.frustumCulled = false
+    this.scatterScene.add(quad)
+  }
+
+  /** Refaz a grade de glifos (e zera o sopro) quando a tela ou o tamanho da célula muda. */
+  private setScatterGrid(cell: number) {
+    const grid = getScatterGrid(this.drawingSize.x, this.drawingSize.y, cell)
+    if (grid.columns === this.scatterGrid.columns && grid.rows === this.scatterGrid.rows) return
+    this.scatterGrid = grid
+    const positions = new Float32Array(grid.count * 3)
+    for (let index = 0; index < grid.count; index++) {
+      positions[index * 3] = index % grid.columns
+      positions[index * 3 + 1] = Math.floor(index / grid.columns)
+    }
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    this.asciiPoints.geometry.dispose()
+    this.asciiPoints.geometry = geometry
+    this.asciiParticles.uniforms.uGrid!.value.set(grid.columns, grid.rows)
+    this.scatterSimulation.uniforms.uGrid!.value.set(grid.columns, grid.rows)
+    this.disposeScatterTargets()
+    if (!this.hasScatter) return
+    const createTarget = () => new WebGLRenderTarget(grid.columns, grid.rows, {
+      type: HalfFloatType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, generateMipmaps: false,
+    })
+    this.scatterTargets = [createTarget(), createTarget()]
+    // Alvos novos começam com lixo: os dois são zerados (todo glifo em casa, parado).
+    this.renderer.setClearColor(0x000000, 0)
+    for (const target of this.scatterTargets) {
+      this.renderer.setRenderTarget(target)
+      this.renderer.clear()
+    }
+    this.renderer.setRenderTarget(null)
+    this.renderer.setClearColor(0x07080a, 1)
+    this.asciiParticles.uniforms.uState!.value = this.scatterTargets[0].texture
+  }
+
+  private disposeScatterTargets() {
+    for (const target of this.scatterTargets ?? []) target.dispose()
+    this.scatterTargets = undefined
+    this.asciiParticles.uniforms.uState!.value = null
+  }
+
+  /** Um passo do sopro: lê o alvo atual, escreve no outro e troca. */
+  private stepScatter(deltaSeconds: number, time: number, cell: number, pixelRatio: number) {
+    if (!this.scatterTargets) return
+    const [read, write] = this.scatterTargets
+    const simulation = this.scatterSimulation.uniforms
+    simulation.uState!.value = read.texture
+    simulation.uCell!.value = cell
+    simulation.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio)
+    simulation.uPointerVelocity!.value.set(this.pointerVelocity.x * pixelRatio, -this.pointerVelocity.y * pixelRatio)
+    simulation.uRadius!.value = SCATTER_RADIUS_PX * pixelRatio
+    simulation.uDelta!.value = Math.min(MAX_SCATTER_STEP, deltaSeconds)
+    simulation.uTime!.value = time
+    this.renderer.setRenderTarget(write)
+    this.renderer.render(this.scatterScene, this.scatterCamera)
+    this.renderer.setRenderTarget(null)
+    this.scatterTargets = [write, read]
+    this.asciiParticles.uniforms.uState!.value = write.texture
   }
 
   /** Material de luz aditiva (feixe e leque): soma no fundo, sem escrever profundidade. */
@@ -561,15 +669,26 @@ export class PrismScene {
   setPointer(clientX: number, clientY: number) {
     const rect = this.canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return
-    this.pointerClient.set(clientX - rect.left, clientY - rect.top)
+    const x = clientX - rect.left
+    const y = clientY - rect.top
+    const now = performance.now()
+    const elapsedSeconds = (now - this.lastPointerMoveTime) / 1000
+    if (this.hasPointer && elapsedSeconds > 0.001 && elapsedSeconds < 0.2) {
+      const velocityX = (x - this.pointerClient.x) / elapsedSeconds
+      const velocityY = (y - this.pointerClient.y) / elapsedSeconds
+      this.pointerVelocity.lerp(new Vector2(velocityX, velocityY), 0.5)
+      if (this.pointerVelocity.length() > MAX_POINTER_SPEED) this.pointerVelocity.setLength(MAX_POINTER_SPEED)
+    }
+    this.pointerClient.set(x, y)
     this.pointerTarget.set(this.pointerClient.x / rect.width * 2 - 1, 1 - this.pointerClient.y / rect.height * 2)
     this.hasPointer = true
-    this.lastPointerMoveTime = performance.now()
+    this.lastPointerMoveTime = now
   }
 
   /** O cursor saiu da janela: o prisma volta devagar ao repouso. */
   clearPointer() {
     this.hasPointer = false
+    this.pointerVelocity.set(0, 0)
   }
 
   setProgress(progress: number) {
@@ -626,13 +745,15 @@ export class PrismScene {
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.backdrop.uniforms.uResolution!.value.copy(this.drawingSize)
     const pixelRatio = this.renderer.getPixelRatio()
-    const ascii = this.asciiPrism.uniforms
+    const cell = PRISM_CELL_PX[this.tier] * pixelRatio
+    this.setScatterGrid(cell)
+    const ascii = this.asciiParticles.uniforms
     ascii.uResolution!.value.copy(this.drawingSize)
-    ascii.uCell!.value = PRISM_CELL_PX[this.tier] * pixelRatio
-    ascii.uLensRadius!.value = PRISM_LENS_RADIUS_PX * pixelRatio
-    ascii.uTime!.value = time
-    const lensStrength = isAnimated && this.hasPointer ? Math.max(0, 1 - (now - this.lastPointerMoveTime) / 1000 / PRISM_LENS_FADE_SECONDS) : 0
-    ascii.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio, lensStrength)
+    ascii.uCell!.value = cell
+    // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
+    if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
+    const isScattering = isAnimated && !!this.scatterTargets
+    ascii.uScatterAmount!.value = isScattering ? 1 : 0
     // O fundo clareia onde a luz entra no prisma, acompanhando a câmera.
     this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
     this.backdrop.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
@@ -644,6 +765,7 @@ export class PrismScene {
     this.renderer.render(this.prismScene, this.camera)
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
+    if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
     this.renderer.render(this.scene, this.camera)
     if (this.canvas.dataset.ready === undefined) {
       this.canvas.dataset.ready = ''
@@ -694,6 +816,8 @@ export class PrismScene {
     this.scene.traverse(dispose)
     this.prismScene.traverse(dispose)
     this.prismTarget.dispose()
+    this.disposeScatterTargets()
+    this.scatterScene.traverse(dispose)
     for (const resource of this.disposables) resource.dispose()
     this.disposables = []
     this.renderer.dispose()

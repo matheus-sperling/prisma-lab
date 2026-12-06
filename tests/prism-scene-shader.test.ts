@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { ASCII_PRISM_FRAGMENT, BACKDROP_VERTEX, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT } from '../app/utils/prism-scene/shaders'
+import {
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
+} from '../app/utils/prism-scene/shaders'
 
 // Palavras reservadas do GLSL ES (1.00 e 3.00) que não são tipos em uso: como nome de variável,
 // o shader não compila e o fundo da landing some.
@@ -21,21 +23,39 @@ describe('fundo de névoa da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PRISM_FRAGMENT, BACKDROP_VERTEX]) {
+    for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
 })
 
-describe('prisma em ASCII', () => {
+function getUniforms(source: string) {
+  return [...source.matchAll(/^uniform\s+\w+\s+(\w+)/gm)].map(match => match[1])
+}
+
+describe('prisma em ASCII que o cursor sopra', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
-    const declared = [...ASCII_PRISM_FRAGMENT.matchAll(/^uniform\s+\w+\s+(\w+)/gm)].map(match => match[1])
-    expect(declared).toEqual(expect.arrayContaining(['uPrism', 'uResolution', 'uCell', 'uTime', 'uPointer', 'uLensRadius']))
-    expect(getDeclaredNames(ASCII_PRISM_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount']))
+    expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
+    expect(getUniforms(SCATTER_SIMULATION_FRAGMENT)).toEqual(expect.arrayContaining([
+      'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
+    ]))
+    for (const source of [ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
   })
 
   it('usa os glifos do tecido do login, sem cópia', () => {
-    expect(ASCII_PRISM_FRAGMENT).toContain('float glyphCoverage(')
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('float glyphCoverage(')
+  })
+
+  it('não redeclara os atributos que o three já declara no vertex', () => {
+    expect(ASCII_PARTICLE_VERTEX).not.toMatch(/attribute\s+vec[234]\s+(position|uv)|vec2\s+uv/)
+  })
+
+  it('desenha cada glifo como ponto do tamanho da célula, deslocado pelo sopro', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('gl_PointSize = uCell')
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('gl_PointCoord')
   })
 })
 
