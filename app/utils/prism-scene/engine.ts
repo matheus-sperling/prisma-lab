@@ -15,15 +15,15 @@ import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModif
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_ENTRY, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
   type PushState, type QualityTier,
 } from './model'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, LIGHT_VERTEX,
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
@@ -45,8 +45,6 @@ const PRISM_RENDER_ORDER = 0
 const VEIL_RENDER_ORDER = 10
 /** Fração da resolução da tela em que o cromo é renderizado antes de virar ASCII (uma amostra por célula basta). */
 const PRISM_TARGET_SCALE: Record<QualityTier, number> = { high: 0.5, medium: 0.5, low: 0.35 }
-/** Pontos de luz do feixe por nível de qualidade (fração do particleCount do nível). */
-const PARTICLE_SHARE = 0.38
 /** Maior passo da simulação do sopro, em segundos: a mola fica estável mesmo com quadros lentos. */
 const MAX_SCATTER_STEP = 1 / 30
 /** Quanto o cursor parado leva para parar de soprar (amortecimento exponencial, por segundo). */
@@ -84,47 +82,6 @@ transformed += normalize(normal) * liquid(position) * ${LIQUID_AMPLITUDE.toFixed
 /** Cursor fora da janela: o prisma volta de frente. */
 const POINTER_REST = new Vector2()
 
-const PARTICLE_COLORS = { white: new Color('#f4f6f2'), green: new Color('#c8ef94'), red: new Color('#ffb3bc') }
-
-/** Pontos do feixe: andam na GPU (sem laço por quadro na CPU) e se apertam até virar luz perto do prisma. */
-const PARTICLE_VERTEX = /* glsl */ `
-uniform float uTime;
-uniform float uPixelRatio;
-uniform vec3 uStart;
-uniform vec3 uDirection;
-uniform float uLength;
-attribute float aOffset;
-attribute float aSpread;
-attribute float aAngle;
-attribute float aSize;
-attribute vec3 color;
-varying vec3 vColor;
-varying float vFade;
-void main() {
-  float offset = fract(aOffset + uTime * 0.045);
-  vec3 side = normalize(vec3(-uDirection.y, uDirection.x, 0.0));
-  vec3 depth = vec3(0.0, 0.0, 1.0);
-  float spread = aSpread * pow(1.0 - offset, 1.3);
-  vec3 position = uStart + uDirection * offset * uLength + (side * sin(aAngle) * 0.6 + depth * cos(aAngle)) * spread;
-  vec4 view = viewMatrix * vec4(position, 1.0);
-  gl_Position = projectionMatrix * view;
-  gl_PointSize = aSize * uPixelRatio * 46.0 / -view.z;
-  vColor = color;
-  vFade = smoothstep(0.0, 0.12, offset) * smoothstep(1.0, 0.9, offset);
-}
-`
-const PARTICLE_FRAGMENT = /* glsl */ `
-uniform float uIntensity;
-varying vec3 vColor;
-varying float vFade;
-void main() {
-  float distance = length(gl_PointCoord - 0.5) * 2.0;
-  float light = exp(-distance * distance * 5.0) * vFade * uIntensity;
-  if (light < 0.01) discard;
-  gl_FragColor = vec4(vColor * light, 1.0);
-}
-`
-
 export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; isReduced: boolean }
 
 export class PrismScene {
@@ -134,8 +91,6 @@ export class PrismScene {
   private camera = new PerspectiveCamera(42, 1, 0.05, 120)
   private tier: QualityTier
   private prism!: Mesh
-  /** Cópia invisível do prisma na cena principal: só escreve profundidade, para o feixe e as fichas passarem por trás. */
-  private prismDepth!: Mesh
   private metal!: MeshPhysicalMaterial
   /** O cromo é renderizado sozinho nesta cena e textura; o quad ASCII lê dela. */
   private prismScene = new Scene()
@@ -175,7 +130,13 @@ export class PrismScene {
   private drawingSize = new Vector2()
   /** Materiais com uTime (feixe, leque, pontos). */
   private animated: ShaderMaterial[] = []
-  private particles!: ShaderMaterial
+  /** Fim do feixe na grade do prisma: células que acendem até a face. */
+  private beamGlyphs!: ShaderMaterial
+  private beamPoints!: Points
+  private beamStart = new Vector3(...BEAM_START)
+  private beamEntry = new Vector3(...BEAM_ENTRY)
+  private projected = new Vector3()
+  private cameraSpace = new Vector3()
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
@@ -238,7 +199,6 @@ export class PrismScene {
 
   private applyPixelRatio() {
     this.renderer.setPixelRatio(this.getPixelRatio())
-    if (this.particles) this.particles.uniforms.uPixelRatio!.value = this.getPixelRatio()
   }
 
   private track<T extends { dispose: () => void }>(resource: T): T {
@@ -353,9 +313,8 @@ export class PrismScene {
     this.metal = this.createMetal(this.tier)
     this.prism = new Mesh(geometry, this.metal)
     this.prismScene.add(this.prism)
-    this.prismDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
-    this.prismDepth.renderOrder = PRISM_RENDER_ORDER
-    this.scene.add(this.prismDepth)
+    // Sem máscara de profundidade na cena principal: ela cortava o halo do feixe na silhueta e o
+    // prisma lia como um triângulo preto. O feixe chega à face já em glifos.
     // A mesma máscara de profundidade na cena do leque: a luz continua escondida atrás do metal.
     this.spectrumDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
     this.spectrumDepth.renderOrder = -1
@@ -451,6 +410,7 @@ export class PrismScene {
     this.asciiPoints.geometry.dispose()
     this.asciiPoints.geometry = geometry
     this.spectrumPoints.geometry = geometry
+    this.beamPoints.geometry = geometry
     for (const material of this.glyphMaterials) material.uniforms.uGrid!.value.set(grid.columns, grid.rows)
     this.scatterSimulation.uniforms.uGrid!.value.set(grid.columns, grid.rows)
     this.disposeScatterTargets()
@@ -500,11 +460,11 @@ export class PrismScene {
   }
 
   /** Material de luz aditiva (feixe e leque): soma no fundo, sem escrever profundidade. */
-  private createLightMaterial(fragmentShader: string, intensity: number) {
+  private createLightMaterial(fragmentShader: string, intensity: number, uniforms: Record<string, { value: unknown }> = {}) {
     const material = this.track(new ShaderMaterial({
       vertexShader: LIGHT_VERTEX,
       fragmentShader,
-      uniforms: { uTime: { value: 0 }, uIntensity: { value: intensity } },
+      uniforms: { uTime: { value: 0 }, uIntensity: { value: intensity }, ...uniforms },
       transparent: true,
       blending: AdditiveBlending,
       depthWrite: false,
@@ -521,57 +481,54 @@ export class PrismScene {
     return object
   }
 
-  /** Feixe em dois planos cruzados ao longo do eixo, para não sumir quando visto de lado. */
-  private createBeamSegment(from: Vector3, to: Vector3, width: number, intensity: number) {
-    const length = from.distanceTo(to)
-    const material = this.createLightMaterial(BEAM_FRAGMENT, intensity)
-    const geometry = this.track(new PlaneGeometry(length, width))
-    const group = new Group()
-    for (const angle of [0, Math.PI / 2]) {
-      const plane = new Mesh(geometry, material)
-      plane.rotation.x = angle
-      plane.renderOrder = LIGHT_RENDER_ORDER
-      group.add(plane)
-    }
-    group.position.copy(from).add(to).multiplyScalar(0.5)
-    group.rotation.z = Math.atan2(to.y - from.y, to.x - from.x)
-    return group
-  }
-
+  /** Feixe de luz como células da grade do prisma (ver BEAM_CELL_VERTEX): mesma geometria, mesmo sopro. */
   private buildBeam() {
-    const start = new Vector3(...BEAM_START)
-    const entry = new Vector3(...BEAM_ENTRY)
-    // O metal é opaco: o feixe para na face e o leque sai da outra.
-    this.scene.add(this.createBeamSegment(start, entry, 0.7, 1))
-
-    const count = Math.round(QUALITY_TIERS[this.tier].particleCount * PARTICLE_SHARE)
-    const particles = getBeamParticles(count, 11)
-    const geometry = this.track(new BufferGeometry())
-    geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(count * 3), 3))
-    geometry.setAttribute('aOffset', new Float32BufferAttribute(particles.map(particle => particle.offset), 1))
-    geometry.setAttribute('aSpread', new Float32BufferAttribute(particles.map(particle => particle.spread), 1))
-    geometry.setAttribute('aAngle', new Float32BufferAttribute(particles.map(particle => particle.angle), 1))
-    geometry.setAttribute('aSize', new Float32BufferAttribute(particles.map(particle => particle.size), 1))
-    geometry.setAttribute('color', new Float32BufferAttribute(particles.flatMap(particle => PARTICLE_COLORS[particle.tone].toArray()), 3))
-    this.particles = this.track(new ShaderMaterial({
-      vertexShader: PARTICLE_VERTEX,
-      fragmentShader: PARTICLE_FRAGMENT,
+    this.beamGlyphs = this.track(new ShaderMaterial({
+      vertexShader: BEAM_CELL_VERTEX,
+      fragmentShader: BEAM_CELL_FRAGMENT,
       uniforms: {
+        uPrism: { value: this.prismTarget.texture },
+        uState: { value: null },
+        uGrid: { value: new Vector2(1, 1) },
+        uResolution: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uScatterAmount: { value: 0 },
+        uFrom: { value: new Vector2() },
+        uTo: { value: new Vector2() },
         uTime: { value: 0 },
-        uPixelRatio: { value: this.getPixelRatio() },
-        uStart: { value: start },
-        uDirection: { value: new Vector3(Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0) },
-        uLength: { value: BEAM_LENGTH },
         uIntensity: { value: 1 },
       },
       transparent: true,
       blending: AdditiveBlending,
       depthWrite: false,
+      depthTest: false,
     }))
-    this.animated.push(this.particles)
-    const points = new Points(geometry, this.particles)
-    points.frustumCulled = false
-    this.addLight(points)
+    this.animated.push(this.beamGlyphs)
+    this.beamPoints = new Points(this.asciiPoints.geometry, this.beamGlyphs)
+    this.beamPoints.frustumCulled = false
+    this.glyphMaterials.push(this.beamGlyphs)
+    this.addLight(this.beamPoints)
+  }
+
+  /** Ponta e começo do trecho em glifos, projetados em px do buffer (y para cima). */
+  private placeBeamGlyphs(lightAmount: number) {
+    const uniforms = this.beamGlyphs.uniforms
+    const toBuffer = (point: Vector3, target: Vector2) => {
+      this.projected.copy(point).project(this.camera)
+      target.set((this.projected.x * 0.5 + 0.5) * this.drawingSize.x, (this.projected.y * 0.5 + 0.5) * this.drawingSize.y)
+    }
+    this.camera.updateMatrixWorld()
+    // Começo atrás da câmera em alguma parada: aproxima da entrada até ficar na frente, senão o trecho na tela se inverte.
+    this.projected.copy(this.beamStart)
+    for (let step = 1; step <= 8 && this.cameraSpace.copy(this.projected).applyMatrix4(this.camera.matrixWorldInverse).z > -0.2; step++) {
+      this.projected.copy(this.beamStart).lerp(this.beamEntry, step / 8)
+    }
+    toBuffer(this.projected, uniforms.uFrom!.value)
+    // A ponta segue o prisma girando: a luz encosta sempre na face.
+    this.prism.updateMatrixWorld()
+    this.prism.localToWorld(this.projected.set(...BEAM_ENTRY))
+    toBuffer(this.projected, uniforms.uTo!.value)
+    uniforms.uIntensity!.value = lightAmount
   }
 
   /**
@@ -847,7 +804,6 @@ export class PrismScene {
     // Na abertura o prisma fica reto: o balanço e o giro para o cursor entram junto com a cena.
     this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y) * this.intro
     this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x) * this.intro
-    this.prismDepth.rotation.copy(this.prism.rotation)
     this.spectrumDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
@@ -857,7 +813,6 @@ export class PrismScene {
     const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
     this.veil.uniforms.uAmount!.value = lightAmount
     for (const { material, intensity } of this.lights) material.uniforms.uIntensity!.value = intensity * lightAmount
-    this.particles.uniforms.uIntensity!.value = lightAmount
     const pixelRatio = this.renderer.getPixelRatio()
     const cell = PRISM_CELL_PX[this.tier] * pixelRatio
     this.setScatterGrid(cell)
@@ -865,6 +820,7 @@ export class PrismScene {
       material.uniforms.uResolution!.value.copy(this.drawingSize)
       material.uniforms.uCell!.value = cell
     }
+    this.placeBeamGlyphs(lightAmount)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets

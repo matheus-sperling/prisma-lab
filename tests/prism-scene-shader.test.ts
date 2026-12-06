@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
   SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from '../app/utils/prism-scene/shaders'
 
@@ -27,7 +27,7 @@ describe('fundo da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -95,6 +95,36 @@ describe('glifo empurrado', () => {
     for (const source of [ASCII_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).toContain('glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow')
     }
+  })
+})
+
+describe('feixe inteiro em ASCII, na grade do prisma', () => {
+  it('não há mais feixe liso nem pontos de luz soltos', () => {
+    expect('BEAM_FRAGMENT' in prismShaders).toBe(false)
+    expect('BEAM_GLYPH_VERTEX' in prismShaders).toBe(false)
+  })
+
+  it('acende células da grade do prisma, do mesmo tamanho, do começo do feixe à face', () => {
+    expect(getUniforms(BEAM_CELL_VERTEX)).toEqual(expect.arrayContaining([
+      'uFrom', 'uTo', 'uPrism', 'uGrid', 'uState', 'uCell', 'uResolution', 'uScatterAmount', 'uIntensity', 'uTime',
+    ]))
+    expect(BEAM_CELL_VERTEX).toContain('gl_PointSize = uCell')
+    expect(BEAM_CELL_VERTEX).toContain('(cellIndex + 0.5) * uCell')
+    expect(BEAM_CELL_FRAGMENT).toContain('glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow')
+    for (const source of [BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+    expect(BEAM_CELL_VERTEX).not.toMatch(/attribute\s+vec[234]\s+(position|uv)|vec2\s+uv/)
+  })
+
+  it('os dados de mercado correm pelo feixe como pulsos, alguns em verde e vermelho', () => {
+    expect(BEAM_CELL_VERTEX).toContain('varying vec3 vInk')
+    expect(BEAM_CELL_FRAGMENT).toContain('vInk')
+  })
+
+  it('nada acende dentro do prisma: os glifos dele só leem o cromo e a luz para na silhueta', () => {
+    expect(ASCII_PARTICLE_VERTEX).not.toMatch(/uEntry|uExit|vPathInk|uImpact/)
+    expect(BEAM_CELL_VERTEX).toContain('isOutside')
   })
 })
 

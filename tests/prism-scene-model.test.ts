@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
-  getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  getAtlasLayout, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
@@ -139,21 +139,6 @@ describe('modelo da cena do prisma', () => {
     expect(getNextTier('medium', 40)).toBe('low')
     expect(getNextTier('low', 40)).toBe('low')
     expect(getNextTier('medium', 8)).toBe('medium')
-  })
-
-  it('gera os pontos de luz do feixe sempre iguais para a mesma semente', () => {
-    const particles = getBeamParticles(64, 7)
-    expect(particles).toEqual(getBeamParticles(64, 7))
-    expect(particles).not.toEqual(getBeamParticles(64, 8))
-    for (const particle of particles) {
-      expect(particle.offset).toBeGreaterThanOrEqual(0)
-      expect(particle.offset).toBeLessThan(1)
-      expect(particle.spread).toBeGreaterThan(0)
-      expect(particle.size).toBeGreaterThan(0)
-      expect(['white', 'green', 'red']).toContain(particle.tone)
-    }
-    // A maioria é luz branca; o verde e o vermelho do mercado só tingem alguns pontos.
-    expect(particles.filter(particle => particle.tone === 'white').length).toBeGreaterThan(particles.length / 2)
   })
 
   it('abre o campo de visão na tela em pé para o prisma não sair dos lados', () => {

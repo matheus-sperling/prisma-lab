@@ -251,6 +251,92 @@ void main() {
 }
 `
 
+/**
+ * Feixe de luz em ASCII, na mesma grade e no mesmo tamanho dos glifos do prisma e do leque: uma faixa
+ * de uma a duas células do começo (uFrom) à face do prisma (uTo), em px do buffer (y para cima).
+ * Os dados de mercado correm por ela como pulsos que acendem os glifos (+ e *), alguns no verde e no
+ * vermelho dos candles. Casa com metal (uPrism) fica de fora: a luz para na silhueta e nada entra no
+ * prisma. O sopro do cursor (uState) vale aqui também.
+ */
+export const BEAM_CELL_VERTEX = /* glsl */ `
+uniform sampler2D uPrism;
+uniform sampler2D uState;
+uniform vec2 uGrid;
+uniform vec2 uResolution;
+uniform float uCell;
+uniform float uScatterAmount;
+uniform vec2 uFrom;
+uniform vec2 uTo;
+uniform float uTime;
+uniform float uIntensity;
+varying float vBrightness;
+varying float vEnergy;
+varying vec2 vFlow;
+varying float vLight;
+varying float vScatter;
+varying vec3 vInk;
+${CELL_HASH}
+void main() {
+  vec2 cellIndex = position.xy;
+  vec2 home = (cellIndex + 0.5) * uCell;
+  vec2 path = uTo - uFrom;
+  float pathLength = max(length(path), 1.0);
+  vec2 along = path / pathLength;
+  vec2 fromStart = home - uFrom;
+  float progress = dot(fromStart, along) / pathLength;
+  float aside = abs(dot(fromStart, vec2(-along.y, along.x)));
+  float width = uCell * mix(0.7, 1.3, clamp(progress, 0.0, 1.0));
+  float core = exp(-aside * aside / (width * width));
+  float seed = cellHash(cellIndex);
+  // Faixa cheia no eixo; nas bordas, cada casa acende ou não pelo sorteio: a luz se desfaz em grãos.
+  float isLit = step(seed, core * 1.25);
+  float isOutside = step(texture2D(uPrism, home / uResolution).a, 0.02);
+  float ends = smoothstep(0.0, 0.2, progress) * step(progress, 1.0);
+  vLight = core * isLit * isOutside * ends * uIntensity;
+  if (vLight < 0.04) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  // Pulsos: blocos de algumas células correndo para o prisma, cada um com seu sorteio de cor.
+  float lane = progress * pathLength / uCell - uTime * 9.0;
+  float pulseIndex = floor(lane / 7.0);
+  float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
+  float inPulse = fract(lane / 7.0);
+  float pulse = step(0.45, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * smoothstep(0.65, 0.35, inPulse);
+  vInk = pulseSeed > 0.9 ? vec3(1.0, 0.70, 0.74) : pulseSeed > 0.78 ? vec3(0.78, 0.94, 0.58) : vec3(1.0, 0.99, 0.96);
+  vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
+  float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
+  vBrightness = clamp(core * (0.7 + 0.2 * flicker) + pulse * 0.3, 0.0, 1.0);
+  // Borda fraca: ponto; núcleo: traço no sentido da luz; pulso: + e *.
+  vEnergy = clamp(mix(smoothstep(0.25, 0.8, core) * 0.7, 0.95, pulse) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
+  vFlow = along;
+  vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
+  vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
+  vec2 screen = home + state.xy;
+  gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = uCell;
+}
+`
+
+export const BEAM_CELL_FRAGMENT = /* glsl */ `
+uniform float uCell;
+varying float vBrightness;
+varying float vEnergy;
+varying vec2 vFlow;
+varying float vLight;
+varying float vScatter;
+varying vec3 vInk;
+${GLSL_GLYPH}
+void main() {
+  vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
+  float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
+  if (coverage < 0.01) discard;
+  float level = (0.6 + 0.8 * vBrightness) * vLight * (1.0 + 0.45 * vScatter);
+  gl_FragColor = vec4(vInk * coverage * level, 1.0);
+}
+`
+
 /** Feixe e leque: planos com UV (x ao longo da luz, y atravessando), em mistura aditiva. */
 export const LIGHT_VERTEX = /* glsl */ `
 attribute vec3 color;
@@ -263,24 +349,6 @@ void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
-}
-`
-
-/** Feixe branco: núcleo fino, halo gaussiano e fumaça acesa em volta, apagando nas pontas. */
-export const BEAM_FRAGMENT = /* glsl */ `
-uniform float uTime;
-uniform float uIntensity;
-varying vec2 vUv;
-varying vec3 vWorld;
-${NOISE}
-void main() {
-  float across = abs(vUv.y - 0.5) * 2.0;
-  float core = exp(-across * across * 900.0);
-  float halo = exp(-across * across * 26.0);
-  float smoke = fbm(vec2(vUv.x * 9.0 - uTime * 0.5, vUv.y * 3.0 + vWorld.z));
-  float ends = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.97, vUv.x);
-  float light = (core * 1.6 + halo * (0.12 + 0.5 * smoke)) * ends * uIntensity;
-  gl_FragColor = vec4(vec3(1.0, 0.99, 0.96) * light, 1.0);
 }
 `
 

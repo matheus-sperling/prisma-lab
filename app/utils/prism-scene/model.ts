@@ -173,10 +173,10 @@ export type QualityTier = 'high' | 'medium' | 'low'
  * O prisma é de metal líquido. Alto e médio ondulam a superfície na GPU; o baixo (celular fraco ou
  * queda de desempenho) mostra o mesmo cromo parado, sem o deslocamento por vértice.
  */
-export const QUALITY_TIERS: Record<QualityTier, { pixelRatioCap: number; particleCount: number; hasLiquidSurface: boolean }> = {
-  high: { pixelRatioCap: 2, particleCount: 2400, hasLiquidSurface: true },
-  medium: { pixelRatioCap: 1.5, particleCount: 1200, hasLiquidSurface: true },
-  low: { pixelRatioCap: 1, particleCount: 500, hasLiquidSurface: false },
+export const QUALITY_TIERS: Record<QualityTier, { pixelRatioCap: number; hasLiquidSurface: boolean }> = {
+  high: { pixelRatioCap: 2, hasLiquidSurface: true },
+  medium: { pixelRatioCap: 1.5, hasLiquidSurface: true },
+  low: { pixelRatioCap: 1, hasLiquidSurface: false },
 }
 
 /** Quanto a superfície do metal sobe e desce, em unidades da cena: o triângulo segue lido como prisma. */
@@ -193,33 +193,6 @@ export const SLOW_FRAME_MS = 28
 export function getNextTier(tier: QualityTier, averageFrameMs: number): QualityTier {
   if (averageFrameMs <= SLOW_FRAME_MS) return tier
   return tier === 'high' ? 'medium' : 'low'
-}
-
-export type ParticleTone = 'white' | 'green' | 'red'
-export interface BeamParticle { offset: number; spread: number; angle: number; size: number; tone: ParticleTone }
-
-/**
- * Pontos de luz do feixe (os dados de mercado chegando): posição ao longo do feixe (0..1), quanto
- * se afastam do eixo, ângulo em volta dele, tamanho e tom. A maioria é branca; alguns pontos levam
- * o verde e o vermelho dos candles. Sorteados com semente, para serem sempre iguais.
- */
-export function getBeamParticles(count: number, seed: number): BeamParticle[] {
-  let state = seed >>> 0
-  const random = () => {
-    // mulberry32: rápido e determinístico, suficiente para enfeite.
-    state = (state + 0x6d2b79f5) >>> 0
-    let t = state
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-  return Array.from({ length: count }, () => {
-    const toneRoll = random()
-    const tone: ParticleTone = toneRoll < 0.72 ? 'white' : toneRoll < 0.87 ? 'green' : 'red'
-    // Raio com cauda: quase todos rentes ao feixe, poucos soltos em volta.
-    const spread = 0.02 + Math.pow(random(), 2.4) * 0.9
-    return { offset: random(), spread, angle: random() * Math.PI * 2, size: 0.4 + random() * 0.6, tone }
-  })
 }
 
 /** Lado de cada célula do prisma em ASCII, em px CSS, por nível de qualidade (o baixo usa células maiores). */
