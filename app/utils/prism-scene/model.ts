@@ -222,6 +222,29 @@ export const SCATTER_STRENGTH = 13
 export const SCATTER_RETURN_SECONDS = 1.2
 /** Velocidade do cursor, em px CSS por segundo, acima da qual o sopro não cresce mais. */
 export const MAX_POINTER_SPEED = 4000
+/** Raio, em px CSS, em volta do cursor parado em que a roda do mouse empurra os glifos. */
+export const SCROLL_RADIUS_PX = 200
+/** Velocidade (px CSS por segundo) dada aos glifos por px rolado: um dente da roda (~100 px) dá um bom empurrão. */
+export const SCROLL_PUSH_GAIN = 12
+/** Teto da velocidade do empurrão da rolagem, em px CSS por segundo. */
+export const MAX_SCROLL_SPEED = 4000
+/** Quanto o empurrão da rolagem some depois que a roda para (amortecimento exponencial, por segundo). */
+export const SCROLL_VELOCITY_DECAY = 7
+/** Ganho do brilho da luz do leque antes de virar glifo: a película é contida e precisa ser esticada. */
+export const SPECTRUM_GAIN = 3.2
+
+const LINE_HEIGHT_PX = 16
+
+/**
+ * Distância rolada por um evento de roda, em px CSS: o evento pode vir em px, em linhas (Firefox
+ * com roda comum) ou em páginas. Valores inválidos viram 0.
+ */
+export function getWheelDistance(delta: number, deltaMode: number, pageHeight: number): number {
+  if (!Number.isFinite(delta)) return 0
+  if (deltaMode === 1) return delta * LINE_HEIGHT_PX
+  if (deltaMode === 2) return delta * pageHeight
+  return delta
+}
 
 /** Grade de glifos do prisma: uma partícula por célula, cobrindo o buffer de desenho inteiro. */
 export function getScatterGrid(width: number, height: number, cell: number) {

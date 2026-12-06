@@ -1,8 +1,10 @@
 // Cena 3D da landing com three.js: névoa escura ao fundo, um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
-// leque com 40 fichas, uma por moeda, cada uma na cor da sua moeda. A rolagem move a câmera
-// (setProgress), o prisma gira para o cursor e o cursor em movimento sopra os glifos como areia, que depois voltam (setPointer) e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo que importa o three: ele só é carregado por
-// import dinâmico na landing, nunca no pacote comum.
+// leque de luz, também em ASCII e colorido, com 40 fichas, uma por moeda, cada uma na cor da sua
+// moeda. A rolagem move a câmera (setProgress), o prisma gira para o cursor, o cursor em movimento
+// sopra os glifos (setPointer) e a roda do mouse empurra os que estão sob o cursor (addScrollImpulse);
+// todos voltam ao lugar, e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo
+// que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
@@ -16,13 +18,14 @@ import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
-  SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH,
+  MAX_SCROLL_SPEED, SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SCROLL_PUSH_GAIN, SCROLL_RADIUS_PX,
+  SCROLL_VELOCITY_DECAY, SPECTRUM_GAIN,
   getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
   type QualityTier,
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX,
-  SCATTER_SIMULATION_FRAGMENT,
+  SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX,
 } from './shaders'
 
 const ATLAS_CELL_PX = 128
@@ -138,6 +141,14 @@ export class PrismScene {
   /** Glifos do prisma: uma partícula por célula da grade, desenhada deslocada pelo sopro. */
   private asciiParticles!: ShaderMaterial
   private asciiPoints!: Points
+  /** A luz do leque é renderizada sozinha nesta cena e textura (com a profundidade do prisma); os glifos coloridos leem dela. */
+  private spectrumScene = new Scene()
+  private spectrumTarget = new WebGLRenderTarget(1, 1)
+  private spectrumDepth!: Mesh
+  private spectrumParticles!: ShaderMaterial
+  private spectrumPoints!: Points
+  /** As duas camadas de glifos (prisma e leque): mesma grade, mesmo sopro. */
+  private glyphMaterials: ShaderMaterial[] = []
   /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
   private scatterTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
   private scatterGrid = { columns: 0, rows: 0, count: 0 }
@@ -152,6 +163,8 @@ export class PrismScene {
   private pointerClient = new Vector2()
   /** Velocidade do cursor em px CSS por segundo, suavizada (y para baixo, como a tela). */
   private pointerVelocity = new Vector2()
+  /** Empurrão da roda do mouse em px CSS por segundo (y para baixo, como a tela). */
+  private scrollVelocity = new Vector2()
   private hasPointer = false
   private lastPointerMoveTime = -Infinity
   private lastRenderTime = 0
@@ -332,6 +345,10 @@ export class PrismScene {
     this.prismDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
     this.prismDepth.renderOrder = PRISM_RENDER_ORDER
     this.scene.add(this.prismDepth)
+    // A mesma máscara de profundidade na cena do leque: a luz continua escondida atrás do metal.
+    this.spectrumDepth = new Mesh(geometry, this.track(new MeshBasicMaterial({ colorWrite: false })))
+    this.spectrumDepth.renderOrder = -1
+    this.spectrumScene.add(this.spectrumDepth)
     this.buildScatter()
   }
 
@@ -361,6 +378,29 @@ export class PrismScene {
     this.asciiPoints.frustumCulled = false
     this.asciiPoints.renderOrder = PRISM_RENDER_ORDER
     this.scene.add(this.asciiPoints)
+    this.spectrumParticles = this.track(new ShaderMaterial({
+      vertexShader: SPECTRUM_PARTICLE_VERTEX,
+      fragmentShader: SPECTRUM_PARTICLE_FRAGMENT,
+      uniforms: {
+        uSpectrum: { value: this.spectrumTarget.texture },
+        uState: { value: null },
+        uGrid: { value: new Vector2(1, 1) },
+        uResolution: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uScatterAmount: { value: 0 },
+        uGain: { value: SPECTRUM_GAIN },
+      },
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    // Mesma grade do prisma: a geometria é compartilhada e trocada junto em setScatterGrid.
+    this.spectrumPoints = new Points(this.asciiPoints.geometry, this.spectrumParticles)
+    this.spectrumPoints.frustumCulled = false
+    this.spectrumPoints.renderOrder = LIGHT_RENDER_ORDER
+    this.scene.add(this.spectrumPoints)
+    this.glyphMaterials = [this.asciiParticles, this.spectrumParticles]
     this.scatterSimulation = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: SCATTER_SIMULATION_FRAGMENT,
@@ -370,6 +410,8 @@ export class PrismScene {
         uCell: { value: 8 },
         uPointer: { value: new Vector2() },
         uPointerVelocity: { value: new Vector2() },
+        uScrollVelocity: { value: new Vector2() },
+        uScrollRadius: { value: SCROLL_RADIUS_PX },
         uRadius: { value: SCATTER_RADIUS_PX },
         uStrength: { value: SCATTER_STRENGTH },
         uReturnRate: { value: Math.PI * 2 / SCATTER_RETURN_SECONDS },
@@ -399,7 +441,8 @@ export class PrismScene {
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
     this.asciiPoints.geometry.dispose()
     this.asciiPoints.geometry = geometry
-    this.asciiParticles.uniforms.uGrid!.value.set(grid.columns, grid.rows)
+    this.spectrumPoints.geometry = geometry
+    for (const material of this.glyphMaterials) material.uniforms.uGrid!.value.set(grid.columns, grid.rows)
     this.scatterSimulation.uniforms.uGrid!.value.set(grid.columns, grid.rows)
     this.disposeScatterTargets()
     if (!this.hasScatter) return
@@ -415,13 +458,17 @@ export class PrismScene {
     }
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
-    this.asciiParticles.uniforms.uState!.value = this.scatterTargets[0].texture
+    this.setGlyphState(this.scatterTargets[0].texture)
+  }
+
+  private setGlyphState(texture: Texture | null) {
+    for (const material of this.glyphMaterials) material.uniforms.uState!.value = texture
   }
 
   private disposeScatterTargets() {
     for (const target of this.scatterTargets ?? []) target.dispose()
     this.scatterTargets = undefined
-    this.asciiParticles.uniforms.uState!.value = null
+    this.setGlyphState(null)
   }
 
   /** Um passo do sopro: lê o alvo atual, escreve no outro e troca. */
@@ -433,6 +480,8 @@ export class PrismScene {
     simulation.uCell!.value = cell
     simulation.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio)
     simulation.uPointerVelocity!.value.set(this.pointerVelocity.x * pixelRatio, -this.pointerVelocity.y * pixelRatio)
+    simulation.uScrollVelocity!.value.set(this.scrollVelocity.x * pixelRatio, -this.scrollVelocity.y * pixelRatio)
+    simulation.uScrollRadius!.value = SCROLL_RADIUS_PX * pixelRatio
     simulation.uRadius!.value = SCATTER_RADIUS_PX * pixelRatio
     simulation.uDelta!.value = Math.min(MAX_SCATTER_STEP, deltaSeconds)
     simulation.uTime!.value = time
@@ -440,7 +489,7 @@ export class PrismScene {
     this.renderer.render(this.scatterScene, this.scatterCamera)
     this.renderer.setRenderTarget(null)
     this.scatterTargets = [write, read]
-    this.asciiParticles.uniforms.uState!.value = write.texture
+    this.setGlyphState(write.texture)
   }
 
   /** Material de luz aditiva (feixe e leque): soma no fundo, sem escrever profundidade. */
@@ -519,6 +568,7 @@ export class PrismScene {
   /**
    * Espectro: uma folha contínua de luz iridescente saindo do prisma (um triângulo por fatia, cor
    * calculada no shader pelo ângulo). Vai longe o bastante para sair do quadro em qualquer parada.
+   * Fica na cena do leque: na tela ele aparece como glifos coloridos.
    */
   private buildRays() {
     const positions: number[] = []
@@ -544,7 +594,7 @@ export class PrismScene {
     })
     const fan = new Mesh(geometry, material)
     fan.frustumCulled = false
-    this.addLight(fan)
+    this.spectrumScene.add(fan)
   }
 
   /**
@@ -662,7 +712,10 @@ export class PrismScene {
   private resizePrismTarget() {
     this.renderer.getDrawingBufferSize(this.drawingSize)
     const scale = PRISM_TARGET_SCALE[this.tier]
-    this.prismTarget.setSize(Math.max(1, Math.round(this.drawingSize.x * scale)), Math.max(1, Math.round(this.drawingSize.y * scale)))
+    const width = Math.max(1, Math.round(this.drawingSize.x * scale))
+    const height = Math.max(1, Math.round(this.drawingSize.y * scale))
+    this.prismTarget.setSize(width, height)
+    this.spectrumTarget.setSize(width, height)
   }
 
   /** Cursor em coordenadas da janela (px CSS). O prisma gira para ele e os glifos em volta se agitam. */
@@ -689,6 +742,18 @@ export class PrismScene {
   clearPointer() {
     this.hasPointer = false
     this.pointerVelocity.set(0, 0)
+    this.scrollVelocity.set(0, 0)
+  }
+
+  /**
+   * Roda do mouse (px CSS rolados): os glifos sob o cursor são empurrados junto com a página
+   * (rolar para baixo leva os glifos para cima). Sem cursor na janela, nada acontece.
+   */
+  addScrollImpulse(deltaX: number, deltaY: number) {
+    if (!this.hasPointer) return
+    this.scrollVelocity.x -= deltaX * SCROLL_PUSH_GAIN
+    this.scrollVelocity.y -= deltaY * SCROLL_PUSH_GAIN
+    if (this.scrollVelocity.length() > MAX_SCROLL_SPEED) this.scrollVelocity.setLength(MAX_SCROLL_SPEED)
   }
 
   setProgress(progress: number) {
@@ -740,6 +805,7 @@ export class PrismScene {
     this.prism.rotation.y = Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y
     this.prism.rotation.x = Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x
     this.prismDepth.rotation.copy(this.prism.rotation)
+    this.spectrumDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
     this.renderer.getDrawingBufferSize(this.drawingSize)
@@ -747,13 +813,15 @@ export class PrismScene {
     const pixelRatio = this.renderer.getPixelRatio()
     const cell = PRISM_CELL_PX[this.tier] * pixelRatio
     this.setScatterGrid(cell)
-    const ascii = this.asciiParticles.uniforms
-    ascii.uResolution!.value.copy(this.drawingSize)
-    ascii.uCell!.value = cell
+    for (const material of this.glyphMaterials) {
+      material.uniforms.uResolution!.value.copy(this.drawingSize)
+      material.uniforms.uCell!.value = cell
+    }
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
+    this.scrollVelocity.multiplyScalar(Math.exp(-deltaSeconds * SCROLL_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
-    ascii.uScatterAmount!.value = isScattering ? 1 : 0
+    for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
     // O fundo clareia onde a luz entra no prisma, acompanhando a câmera.
     this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
     this.backdrop.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
@@ -763,6 +831,10 @@ export class PrismScene {
     this.renderer.setClearColor(0x000000, 0)
     this.renderer.clear()
     this.renderer.render(this.prismScene, this.camera)
+    // Depois a luz do leque, também sozinha, na textura dos glifos coloridos.
+    this.renderer.setRenderTarget(this.spectrumTarget)
+    this.renderer.clear()
+    this.renderer.render(this.spectrumScene, this.camera)
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
     if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
@@ -816,6 +888,8 @@ export class PrismScene {
     this.scene.traverse(dispose)
     this.prismScene.traverse(dispose)
     this.prismTarget.dispose()
+    this.spectrumScene.traverse(dispose)
+    this.spectrumTarget.dispose()
     this.disposeScatterTargets()
     this.scatterScene.traverse(dispose)
     for (const resource of this.disposables) resource.dispose()

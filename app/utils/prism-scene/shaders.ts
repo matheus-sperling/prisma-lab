@@ -1,5 +1,5 @@
-// GLSL da cena da landing: o fundo de névoa, o prisma em ASCII (glifos que o cursor sopra), o feixe
-// de luz e o leque do espectro.
+// GLSL da cena da landing: o fundo de névoa, o prisma e o leque do espectro em ASCII (glifos que o
+// cursor sopra e a roda do mouse empurra) e o feixe de luz.
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 
@@ -67,11 +67,12 @@ float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.545
 `
 
 /**
- * Sopro dos glifos do prisma, um texel por célula da grade (ping-pong): xy é o deslocamento da
+ * Sopro dos glifos (prisma e leque), um texel por célula da grade (ping-pong): xy é o deslocamento da
  * partícula em relação à sua casa, em px do buffer, e zw a velocidade. O cursor em movimento empurra
- * as partículas no raio dele (no sentido do movimento e um pouco para fora), um redemoinho de ruído
- * espalha como areia, e uma mola quase crítica traz cada uma de volta, cada uma no seu ritmo.
- * uPointer e uPointerVelocity: px do buffer, y para cima (velocidade em px por segundo).
+ * as partículas no raio dele (no sentido do movimento e um pouco para fora); a roda do mouse empurra
+ * as que estão sob o cursor parado, no sentido da rolagem (uScrollVelocity, num raio maior). Um
+ * redemoinho de ruído espalha, e uma mola quase crítica traz cada uma de volta, cada uma no seu ritmo.
+ * uPointer, uPointerVelocity e uScrollVelocity: px do buffer, y para cima (velocidades em px por segundo).
  */
 export const SCATTER_SIMULATION_FRAGMENT = /* glsl */ `
 uniform sampler2D uState;
@@ -79,6 +80,8 @@ uniform vec2 uGrid;
 uniform float uCell;
 uniform vec2 uPointer;
 uniform vec2 uPointerVelocity;
+uniform vec2 uScrollVelocity;
+uniform float uScrollRadius;
 uniform float uRadius;
 uniform float uStrength;
 uniform float uReturnRate;
@@ -103,6 +106,12 @@ void main() {
   // Sopro: segue o cursor, abre um pouco para os lados; cada grão pega uma fração diferente.
   vec2 push = (uPointerVelocity * (0.55 + 0.9 * seed) + outward * speed * 0.45) * falloff * uStrength;
   velocity += push * uDelta;
+  // Rolagem: o cursor parado em cima da luz empurra o que está sob ele, para o lado da rolagem.
+  float scrollFalloff = 1.0 - smoothstep(0.0, uScrollRadius, reach);
+  scrollFalloff *= scrollFalloff;
+  float scrollSpeed = length(uScrollVelocity);
+  vec2 scrollPush = (uScrollVelocity * (0.55 + 0.9 * seed) + outward * scrollSpeed * 0.5) * scrollFalloff * uStrength;
+  velocity += scrollPush * uDelta;
   // Redemoinho: o grão em movimento faz curva pelo ruído, e o bloco vira areia solta.
   float turn = (noise(position * 0.012 + uTime * 0.4) - 0.5) * 6.28318;
   vec2 drift = vec2(cos(turn), sin(turn)) * length(velocity) * 0.9;
@@ -122,7 +131,7 @@ void main() {
  * Prisma em ASCII como partículas: o cromo líquido é renderizado numa textura à parte (uPrism) e
  * cada célula da grade vira um glifo com casa própria. O glifo lê o brilho do metal no centro da
  * casa (ponto nas sombras, traço seguindo as bordas do reflexo, + e * nas altas luzes) e é desenhado
- * deslocado pelo sopro (uState). Casa sem metal: a partícula some.
+ * deslocado pelo sopro (uState): o caractere voa inteiro e volta. Casa sem metal: a partícula some.
  */
 export const ASCII_PARTICLE_VERTEX = /* glsl */ `
 uniform sampler2D uPrism;
@@ -136,7 +145,6 @@ varying float vEnergy;
 varying vec2 vFlow;
 varying float vAlpha;
 varying float vScatter;
-varying float vSeed;
 ${CELL_HASH}
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
@@ -158,9 +166,8 @@ void main() {
   vFlow = length(vec2(dx, dy)) > 0.001 ? normalize(vec2(-dy, dx)) : vec2(0.0, 1.0);
   vEnergy = smoothstep(0.04, 0.62, vBrightness);
   vAlpha = metal.a;
-  vSeed = cellHash(cellIndex);
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
-  // Quanto o grão está fora de casa ou correndo: vira areia e acende.
+  // Quanto o glifo está fora de casa ou correndo: acende um pouco.
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
@@ -175,21 +182,87 @@ varying float vEnergy;
 varying vec2 vFlow;
 varying float vAlpha;
 varying float vScatter;
-varying float vSeed;
 ${GLSL_GLYPH}
 void main() {
   vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
-  // Grão solto vira ponto (energia baixa); de volta à casa, retoma o glifo do cromo.
-  float energy = mix(vEnergy, 0.18 + 0.2 * vSeed, vScatter);
-  float brightness = mix(vBrightness, 0.3 + 0.4 * vSeed, vScatter);
-  float coverage = glyphCoverage(cellPoint, brightness, energy, vFlow, 1.2 / uCell);
-  // Cromo frio nas sombras, puxando para o verde da marca nas altas luzes; areia clara quando solta.
+  // O glifo empurrado continua o mesmo caractere (o da sua casa): só voa e acende.
+  float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
+  // Cromo frio nas sombras, puxando para o verde da marca nas altas luzes; mais claro quando solto.
   vec3 ink = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
   ink = mix(ink, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   float level = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
   float alpha = coverage * vAlpha;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(ink * level, alpha);
+}
+`
+
+/**
+ * Leque do espectro em ASCII colorido: a luz do leque é renderizada numa textura à parte
+ * (uSpectrum) e cada célula da grade vira um glifo na cor da luz da sua casa. O brilho escolhe o
+ * caractere (ponto na luz fraca, traço seguindo as faixas da película, + e * no mais forte); a mesma
+ * simulação do prisma (uState) desloca o glifo, que voa inteiro e volta. Casa sem luz: some.
+ */
+export const SPECTRUM_PARTICLE_VERTEX = /* glsl */ `
+uniform sampler2D uSpectrum;
+uniform sampler2D uState;
+uniform vec2 uGrid;
+uniform vec2 uResolution;
+uniform float uCell;
+uniform float uScatterAmount;
+uniform float uGain;
+varying float vBrightness;
+varying float vEnergy;
+varying vec2 vFlow;
+varying vec3 vInk;
+varying float vScatter;
+${CELL_HASH}
+float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
+void main() {
+  vec2 cellIndex = position.xy;
+  vec2 home = (cellIndex + 0.5) * uCell;
+  vec2 homeUv = home / uResolution;
+  vec3 light = texture2D(uSpectrum, homeUv).rgb;
+  float brightness = sqrt(clamp(getLuminance(light) * uGain, 0.0, 1.0));
+  if (brightness < 0.12 || homeUv.x > 1.0 || homeUv.y > 1.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  vec2 texel = uCell / uResolution;
+  // Gradiente do brilho entre células vizinhas: o traço corre ao longo das faixas da película.
+  float dx = getLuminance(texture2D(uSpectrum, homeUv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(texel.x, 0.0)).rgb);
+  float dy = getLuminance(texture2D(uSpectrum, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(0.0, texel.y)).rgb);
+  vFlow = length(vec2(dx, dy)) > 0.0001 ? normalize(vec2(-dy, dx)) : vec2(1.0, 0.0);
+  vBrightness = brightness;
+  // Um pouco de sorteio por célula: a luz vira uma mistura de caracteres, não um bloco igual.
+  float seed = cellHash(cellIndex);
+  vEnergy = clamp(smoothstep(0.2, 0.85, brightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
+  // Tinta: o matiz da luz, saturado e no brilho cheio (a intensidade fica no nível do fragmento).
+  vInk = light / max(max(light.r, max(light.g, light.b)), 0.0001);
+  vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
+  vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
+  vec2 screen = home + state.xy;
+  gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = uCell;
+}
+`
+
+export const SPECTRUM_PARTICLE_FRAGMENT = /* glsl */ `
+uniform float uCell;
+varying float vBrightness;
+varying float vEnergy;
+varying vec2 vFlow;
+varying vec3 vInk;
+varying float vScatter;
+${GLSL_GLYPH}
+void main() {
+  vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
+  float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
+  if (coverage < 0.01) discard;
+  // Contido como o leque contínuo era: o espectro é fundo e não pode ofuscar o texto.
+  float level = (0.35 + 0.65 * vBrightness) * (1.0 + 0.5 * vScatter);
+  gl_FragColor = vec4(vInk * level * coverage, 1.0);
 }
 `
 
@@ -228,7 +301,7 @@ void main() {
 
 /**
  * Leque do espectro como uma película iridescente (filme fino): uma folha contínua de luz em vez de
- * filetes. A posição no leque vem do ângulo em volta da saída do prisma (sem costura entre as
+ * filetes. Não vai direto para a tela: é renderizado na textura que os glifos coloridos leem. A posição no leque vem do ângulo em volta da saída do prisma (sem costura entre as
  * fatias); a cor desliza com o ângulo de visão e com o tempo, em faixas largas e macias, e a luz
  * some devagar com a distância, na névoa. Brilho contido: o espectro é fundo, não pode ofuscar o texto.
  */

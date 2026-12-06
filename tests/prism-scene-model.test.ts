@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, isInsidePrism, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, getWheelDistance, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -171,5 +171,14 @@ describe('grade dos glifos que o cursor sopra', () => {
 
   it('nunca fica vazia nem divide por zero', () => {
     expect(getScatterGrid(0, 0, 0)).toEqual({ columns: 1, rows: 1, count: 1 })
+  })
+})
+
+describe('rolagem que empurra os glifos', () => {
+  it('converte o evento de roda para px em qualquer unidade', () => {
+    expect(getWheelDistance(100, 0, 800)).toBe(100)
+    expect(getWheelDistance(3, 1, 800)).toBe(48)
+    expect(getWheelDistance(1, 2, 800)).toBe(800)
+    expect(getWheelDistance(Number.NaN, 0, 800)).toBe(0)
   })
 })

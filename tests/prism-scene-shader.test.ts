@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
+  SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX,
 } from '../app/utils/prism-scene/shaders'
 
 // Palavras reservadas do GLSL ES (1.00 e 3.00) que não são tipos em uso: como nome de variável,
@@ -23,7 +24,7 @@ describe('fundo de névoa da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX]) {
+    for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -38,7 +39,7 @@ describe('prisma em ASCII que o cursor sopra', () => {
     expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount']))
     expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     expect(getUniforms(SCATTER_SIMULATION_FRAGMENT)).toEqual(expect.arrayContaining([
-      'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
+      'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uScrollVelocity', 'uScrollRadius', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
     ]))
     for (const source of [ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT]) {
       expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
@@ -56,6 +57,30 @@ describe('prisma em ASCII que o cursor sopra', () => {
   it('desenha cada glifo como ponto do tamanho da célula, deslocado pelo sopro', () => {
     expect(ASCII_PARTICLE_VERTEX).toContain('gl_PointSize = uCell')
     expect(ASCII_PARTICLE_FRAGMENT).toContain('gl_PointCoord')
+  })
+})
+
+describe('leque do espectro em ASCII colorido', () => {
+  it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uSpectrum', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain']))
+    expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
+    for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/attribute\s+vec[234]\s+(position|uv)|vec2\s+uv/)
+  })
+
+  it('usa os mesmos glifos e o mesmo tamanho de célula do prisma', () => {
+    expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('float glyphCoverage(')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('gl_PointSize = uCell')
+  })
+})
+
+describe('glifo empurrado', () => {
+  it('continua o mesmo caractere: o fragmento não troca a forma pelo deslocamento', () => {
+    for (const source of [ASCII_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT]) {
+      expect(source).toContain('glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow')
+    }
   })
 })
 
