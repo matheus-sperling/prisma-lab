@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
     <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
-      <PrismFallback class="landing-fallback" />
+      <PrismFallback class="landing-fallback" :is-figure-visible="hasFallback || activeStop === 0" />
       <PrismSceneCanvas v-if="!hasFallback" :progress="progress" :is-reduced="isReduced" :is-paused="doorReveal >= 1" @ready="isSceneReady = true" @fallback="hasFallback = true; isSceneReady = false" />
       <div class="landing-veil" />
     </div>

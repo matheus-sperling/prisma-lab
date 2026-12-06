@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // Prisma desenhado só com CSS: aparece no HTML do servidor, sem JavaScript e quando não há WebGL.
 // Mesma composição da abertura 3D: fundo escuro, feixe descendo do alto à esquerda, prisma de cromo
-// à direita e o espectro saindo para baixo.
+// à direita e o espectro saindo para baixo. O desenho só combina com a abertura: em outra parada
+// (recarregando no meio da página, enquanto o 3D baixa) fica só a fumaça (isFigureVisible false).
+withDefaults(defineProps<{ isFigureVisible?: boolean }>(), { isFigureVisible: true })
 </script>
 
 <template>
-  <div class="prism-fallback" aria-hidden="true">
+  <div class="prism-fallback" :class="{ 'is-figure-hidden': !isFigureVisible }" aria-hidden="true">
     <span class="prism-fallback-beam" />
     <span class="prism-fallback-fan" />
     <span class="prism-fallback-glass" />
@@ -27,7 +29,8 @@
     radial-gradient(ellipse 45% 35% at 85% 20%, rgb(255 255 255 / .025), transparent 70%),
     #07080a;
 }
-.prism-fallback > span { position: absolute; }
+.prism-fallback > span { position: absolute; transition: opacity .4s ease; }
+.prism-fallback.is-figure-hidden > span { opacity: 0; }
 .prism-fallback-beam {
   left: -5%;
   top: calc(var(--center-y) - 1px);
