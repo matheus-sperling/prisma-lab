@@ -54,10 +54,13 @@ void main() {
   float halo = exp(-9.0 * length((vUv - uLight) * aspect));
   vec2 centered = vUv - 0.5;
   float vignette = smoothstep(1.0, 0.25, length(centered * vec2(1.1, 1.0)));
+  // O fundo fica no preto da página (#07080a): a fumaça só aparece perto da luz, sem acinzentar a tela.
   vec3 base = vec3(0.027, 0.031, 0.039);
-  vec3 mist = vec3(0.11, 0.12, 0.13) * smoke * (0.35 + 0.65 * vignette);
-  vec3 light = vec3(0.16, 0.17, 0.16) * glow * (0.5 + 0.8 * smoke) + vec3(0.06) * halo;
-  gl_FragColor = vec4(base + mist + light, 1.0);
+  vec3 mist = vec3(0.022, 0.024, 0.026) * smoke * vignette;
+  vec3 light = vec3(0.05, 0.053, 0.05) * glow * (0.4 + 0.8 * smoke) + vec3(0.025) * halo;
+  // Pontilhado de meio passo de cor: sem faixas visíveis no degradê escuro.
+  float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  gl_FragColor = vec4(base + mist + light + dither, 1.0);
 }
 `
 
