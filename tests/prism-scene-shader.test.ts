@@ -39,7 +39,7 @@ describe('prisma em ASCII que o cursor sopra', () => {
     expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount']))
     expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     expect(getUniforms(SCATTER_SIMULATION_FRAGMENT)).toEqual(expect.arrayContaining([
-      'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uScrollVelocity', 'uScrollRadius', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
+      'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
     ]))
     for (const source of [ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT]) {
       expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])

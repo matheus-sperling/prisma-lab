@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, getWheelDistance, isInsidePrism, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, createPushState, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -174,11 +174,29 @@ describe('grade dos glifos que o cursor sopra', () => {
   })
 })
 
-describe('rolagem que empurra os glifos', () => {
-  it('converte o evento de roda para px em qualquer unidade', () => {
-    expect(getWheelDistance(100, 0, 800)).toBe(100)
-    expect(getWheelDistance(3, 1, 800)).toBe(48)
-    expect(getWheelDistance(1, 2, 800)).toBe(800)
-    expect(getWheelDistance(Number.NaN, 0, 800)).toBe(0)
+
+describe('fichas empurradas pelo cursor', () => {
+  const input = { homeX: 500, homeY: 300, pointerX: 470, pointerY: 300, pointerVelocityX: 2000, pointerVelocityY: 0, seed: 0.5 }
+
+  it('o cursor passando empurra a ficha no sentido do movimento', () => {
+    const state = createPushState()
+    for (let frame = 0; frame < 6; frame++) stepPush(state, input, 1 / 60)
+    expect(state.x).toBeGreaterThan(5)
+    expect(Math.abs(state.y)).toBeLessThan(1)
+  })
+
+  it('cursor parado ou longe não empurra', () => {
+    expect(stepPush(createPushState(), { ...input, pointerVelocityX: 0 }, 1 / 60)).toEqual(createPushState())
+    expect(stepPush(createPushState(), { ...input, pointerX: 0 }, 1 / 60)).toEqual(createPushState())
+  })
+
+  it('depois do empurrão a ficha volta ao lugar, sem passar do limite', () => {
+    const state = createPushState()
+    for (let frame = 0; frame < 30; frame++) {
+      stepPush(state, { ...input, pointerVelocityX: 4000 }, 1 / 60)
+      expect(Math.hypot(state.x, state.y)).toBeLessThanOrEqual(MAX_COIN_OFFSET_PX + 1e-6)
+    }
+    for (let frame = 0; frame < 300; frame++) stepPush(state, { ...input, pointerVelocityX: 0, pointerX: -1000 }, 1 / 60)
+    expect(Math.hypot(state.x, state.y)).toBeLessThan(1)
   })
 })

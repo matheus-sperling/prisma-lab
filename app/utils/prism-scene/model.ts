@@ -222,29 +222,64 @@ export const SCATTER_STRENGTH = 13
 export const SCATTER_RETURN_SECONDS = 1.2
 /** Velocidade do cursor, em px CSS por segundo, acima da qual o sopro não cresce mais. */
 export const MAX_POINTER_SPEED = 4000
-/** Raio, em px CSS, em volta do cursor parado em que a roda do mouse empurra os glifos. */
-export const SCROLL_RADIUS_PX = 200
-/** Velocidade (px CSS por segundo) dada aos glifos por px rolado: um dente da roda (~100 px) dá um bom empurrão. */
-export const SCROLL_PUSH_GAIN = 12
-/** Teto da velocidade do empurrão da rolagem, em px CSS por segundo. */
-export const MAX_SCROLL_SPEED = 4000
-/** Quanto o empurrão da rolagem some depois que a roda para (amortecimento exponencial, por segundo). */
-export const SCROLL_VELOCITY_DECAY = 7
+/** As fichas sentem o sopro num raio um pouco maior que os glifos (são alvos maiores na tela). */
+export const COIN_PUSH_RADIUS_PX = 160
+/** Até onde uma ficha empurrada pode ir, em px CSS: sai do caminho sem fugir do raio. */
+export const MAX_COIN_OFFSET_PX = 260
+
+/** Ficha empurrada: deslocamento em relação ao lugar dela no raio e velocidade, em px CSS (y para baixo). */
+export interface PushState { x: number; y: number; velocityX: number; velocityY: number }
+
+export interface PushInput {
+  /** Lugar da ficha na tela, sem o empurrão (px CSS). */
+  homeX: number
+  homeY: number
+  /** Cursor e sua velocidade (px CSS e px CSS por segundo); velocidade zero não empurra. */
+  pointerX: number
+  pointerY: number
+  pointerVelocityX: number
+  pointerVelocityY: number
+  /** 0..1 por ficha: cada uma pega uma fração diferente do sopro e volta no seu ritmo. */
+  seed: number
+}
+
+export const createPushState = (): PushState => ({ x: 0, y: 0, velocityX: 0, velocityY: 0 })
+
+/**
+ * Um passo do empurrão de uma ficha, a mesma física do sopro dos glifos (SCATTER_SIMULATION_FRAGMENT):
+ * o cursor em movimento empurra no sentido dele e um pouco para fora, e uma mola quase crítica traz
+ * a ficha de volta. Muda e devolve `state`.
+ */
+export function stepPush(state: PushState, input: PushInput, deltaSeconds: number): PushState {
+  const delta = Math.min(1 / 30, Math.max(0, deltaSeconds))
+  if (!delta) return state
+  const fromPointerX = input.homeX + state.x - input.pointerX
+  const fromPointerY = input.homeY + state.y - input.pointerY
+  const reach = Math.hypot(fromPointerX, fromPointerY)
+  const linear = 1 - smoothstep(clamp(reach / COIN_PUSH_RADIUS_PX, 0, 1))
+  const falloff = linear * linear
+  const speed = Math.hypot(input.pointerVelocityX, input.pointerVelocityY)
+  const outwardX = reach > 0.001 ? fromPointerX / reach : 0
+  const outwardY = reach > 0.001 ? fromPointerY / reach : 0
+  const share = 0.55 + 0.9 * input.seed
+  state.velocityX += (input.pointerVelocityX * share + outwardX * speed * 0.45) * falloff * SCATTER_STRENGTH * delta
+  state.velocityY += (input.pointerVelocityY * share + outwardY * speed * 0.45) * falloff * SCATTER_STRENGTH * delta
+  const omega = Math.PI * 2 / SCATTER_RETURN_SECONDS * (0.7 + 0.6 * input.seed)
+  state.velocityX += (-omega * omega * state.x - 1.7 * omega * state.velocityX) * delta
+  state.velocityY += (-omega * omega * state.y - 1.7 * omega * state.velocityY) * delta
+  state.x += state.velocityX * delta
+  state.y += state.velocityY * delta
+  const offset = Math.hypot(state.x, state.y)
+  if (offset > MAX_COIN_OFFSET_PX) {
+    state.x *= MAX_COIN_OFFSET_PX / offset
+    state.y *= MAX_COIN_OFFSET_PX / offset
+  }
+  return state
+}
+
 /** Ganho do brilho da luz do leque antes de virar glifo: a película é contida e precisa ser esticada. */
 export const SPECTRUM_GAIN = 3.2
 
-const LINE_HEIGHT_PX = 16
-
-/**
- * Distância rolada por um evento de roda, em px CSS: o evento pode vir em px, em linhas (Firefox
- * com roda comum) ou em páginas. Valores inválidos viram 0.
- */
-export function getWheelDistance(delta: number, deltaMode: number, pageHeight: number): number {
-  if (!Number.isFinite(delta)) return 0
-  if (deltaMode === 1) return delta * LINE_HEIGHT_PX
-  if (deltaMode === 2) return delta * pageHeight
-  return delta
-}
 
 /** Grade de glifos do prisma: uma partícula por célula, cobrindo o buffer de desenho inteiro. */
 export function getScatterGrid(width: number, height: number, cell: number) {

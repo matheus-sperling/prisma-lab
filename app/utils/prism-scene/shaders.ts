@@ -1,5 +1,5 @@
 // GLSL da cena da landing: o fundo de névoa, o prisma e o leque do espectro em ASCII (glifos que o
-// cursor sopra e a roda do mouse empurra) e o feixe de luz.
+// cursor sopra) e o feixe de luz.
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 
@@ -69,10 +69,9 @@ float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.545
 /**
  * Sopro dos glifos (prisma e leque), um texel por célula da grade (ping-pong): xy é o deslocamento da
  * partícula em relação à sua casa, em px do buffer, e zw a velocidade. O cursor em movimento empurra
- * as partículas no raio dele (no sentido do movimento e um pouco para fora); a roda do mouse empurra
- * as que estão sob o cursor parado, no sentido da rolagem (uScrollVelocity, num raio maior). Um
- * redemoinho de ruído espalha, e uma mola quase crítica traz cada uma de volta, cada uma no seu ritmo.
- * uPointer, uPointerVelocity e uScrollVelocity: px do buffer, y para cima (velocidades em px por segundo).
+ * as partículas no raio dele (no sentido do movimento e um pouco para fora), um redemoinho de ruído
+ * espalha, e uma mola quase crítica traz cada uma de volta, cada uma no seu ritmo.
+ * uPointer e uPointerVelocity: px do buffer, y para cima (velocidade em px por segundo).
  */
 export const SCATTER_SIMULATION_FRAGMENT = /* glsl */ `
 uniform sampler2D uState;
@@ -80,8 +79,6 @@ uniform vec2 uGrid;
 uniform float uCell;
 uniform vec2 uPointer;
 uniform vec2 uPointerVelocity;
-uniform vec2 uScrollVelocity;
-uniform float uScrollRadius;
 uniform float uRadius;
 uniform float uStrength;
 uniform float uReturnRate;
@@ -106,12 +103,6 @@ void main() {
   // Sopro: segue o cursor, abre um pouco para os lados; cada grão pega uma fração diferente.
   vec2 push = (uPointerVelocity * (0.55 + 0.9 * seed) + outward * speed * 0.45) * falloff * uStrength;
   velocity += push * uDelta;
-  // Rolagem: o cursor parado em cima da luz empurra o que está sob ele, para o lado da rolagem.
-  float scrollFalloff = 1.0 - smoothstep(0.0, uScrollRadius, reach);
-  scrollFalloff *= scrollFalloff;
-  float scrollSpeed = length(uScrollVelocity);
-  vec2 scrollPush = (uScrollVelocity * (0.55 + 0.9 * seed) + outward * scrollSpeed * 0.5) * scrollFalloff * uStrength;
-  velocity += scrollPush * uDelta;
   // Redemoinho: o grão em movimento faz curva pelo ruído, e o bloco vira areia solta.
   float turn = (noise(position * 0.012 + uTime * 0.4) - 0.5) * 6.28318;
   vec2 drift = vec2(cos(turn), sin(turn)) * length(velocity) * 0.9;

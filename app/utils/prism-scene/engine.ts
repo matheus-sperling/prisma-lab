@@ -1,9 +1,9 @@
 // Cena 3D da landing com three.js: névoa escura ao fundo, um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, com 40 fichas, uma por moeda, cada uma na cor da sua
-// moeda. A rolagem move a câmera (setProgress), o prisma gira para o cursor, o cursor em movimento
-// sopra os glifos (setPointer) e a roda do mouse empurra os que estão sob o cursor (addScrollImpulse);
-// todos voltam ao lugar, e o resto anda sozinho enquanto a aba está visível. Este é o único arquivo
+// moeda. A rolagem move a câmera (setProgress), o prisma gira para o cursor e o cursor em movimento
+// sopra os glifos e empurra as fichas (setPointer); tudo volta ao lugar, e o resto anda sozinho
+// enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
@@ -18,10 +18,9 @@ import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
-  MAX_SCROLL_SPEED, SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SCROLL_PUSH_GAIN, SCROLL_RADIUS_PX,
-  SCROLL_VELOCITY_DECAY, SPECTRUM_GAIN,
+  SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
   getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
-  type QualityTier,
+  type PushState, type QualityTier,
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX,
@@ -163,8 +162,6 @@ export class PrismScene {
   private pointerClient = new Vector2()
   /** Velocidade do cursor em px CSS por segundo, suavizada (y para baixo, como a tela). */
   private pointerVelocity = new Vector2()
-  /** Empurrão da roda do mouse em px CSS por segundo (y para baixo, como a tela). */
-  private scrollVelocity = new Vector2()
   private hasPointer = false
   private lastPointerMoveTime = -Infinity
   private lastRenderTime = 0
@@ -176,6 +173,12 @@ export class PrismScene {
   private particles!: ShaderMaterial
   private coins: { token: Group; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
   private coinPhases: number[] = []
+  /** Empurrão do cursor em cada ficha, em px CSS na tela (mesma física do sopro dos glifos). */
+  private coinPushes: PushState[] = []
+  private coinHome = new Vector3()
+  private coinScreen = new Vector3()
+  private cameraRight = new Vector3()
+  private cameraUp = new Vector3()
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   private progress = 0
   private isReduced: boolean
@@ -410,8 +413,6 @@ export class PrismScene {
         uCell: { value: 8 },
         uPointer: { value: new Vector2() },
         uPointerVelocity: { value: new Vector2() },
-        uScrollVelocity: { value: new Vector2() },
-        uScrollRadius: { value: SCROLL_RADIUS_PX },
         uRadius: { value: SCATTER_RADIUS_PX },
         uStrength: { value: SCATTER_STRENGTH },
         uReturnRate: { value: Math.PI * 2 / SCATTER_RETURN_SECONDS },
@@ -480,8 +481,6 @@ export class PrismScene {
     simulation.uCell!.value = cell
     simulation.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio)
     simulation.uPointerVelocity!.value.set(this.pointerVelocity.x * pixelRatio, -this.pointerVelocity.y * pixelRatio)
-    simulation.uScrollVelocity!.value.set(this.scrollVelocity.x * pixelRatio, -this.scrollVelocity.y * pixelRatio)
-    simulation.uScrollRadius!.value = SCROLL_RADIUS_PX * pixelRatio
     simulation.uRadius!.value = SCATTER_RADIUS_PX * pixelRatio
     simulation.uDelta!.value = Math.min(MAX_SCATTER_STEP, deltaSeconds)
     simulation.uTime!.value = time
@@ -661,12 +660,25 @@ export class PrismScene {
       token.add(disc, icon)
       this.coins.push({ token, materials: [film, face] })
       this.coinPhases.push((index * 0.618) % 1)
+      this.coinPushes.push(createPushState())
       group.add(token)
     })
     this.scene.add(group)
   }
 
-  private placeCoins(time: number) {
+  /**
+   * Fichas no raio, empurradas pelo cursor em movimento: o lugar da ficha é projetado na tela, o
+   * empurrão anda em px CSS (stepPush) e volta ao mundo no plano da câmera, na profundidade da ficha.
+   * Com "reduzir movimento" (deltaSeconds 0 e cursor ignorado) as fichas ficam no lugar.
+   */
+  private placeCoins(time: number, deltaSeconds: number, isAnimated: boolean) {
+    const width = this.canvas.clientWidth || 1
+    const height = this.canvas.clientHeight || 1
+    const isPushing = isAnimated && this.hasPointer
+    this.camera.updateMatrixWorld()
+    this.cameraRight.setFromMatrixColumn(this.camera.matrixWorld, 0)
+    this.cameraUp.setFromMatrixColumn(this.camera.matrixWorld, 1)
+    const viewHeightPerDistance = 2 * Math.tan(this.camera.fov * Math.PI / 360)
     // As moedas aparecem quando a câmera chega ao espectro e somem antes da autoria.
     const stop = this.progress * (STOP_COUNT - 1)
     const visibility = Math.max(0, Math.min(1, stop - 2.2, 4.8 - stop))
@@ -678,10 +690,31 @@ export class PrismScene {
       const distance = COIN_NEAR + phase * (COIN_FAR - COIN_NEAR)
       token.position.copy(exit).addScaledVector(new Vector3(...ray.direction), distance)
       token.position.y += 0.12 + Math.sin(time * 0.8 + coinPhase * 9) * 0.03
+      const push = this.coinPushes[index]!
+      this.coinHome.copy(token.position)
+      this.coinScreen.copy(this.coinHome).project(this.camera)
+      // Atrás da câmera não há o que empurrar: a ficha só volta para o lugar.
+      const isInFront = this.coinScreen.z < 1
+      stepPush(push, {
+        homeX: (this.coinScreen.x * 0.5 + 0.5) * width,
+        homeY: (0.5 - this.coinScreen.y * 0.5) * height,
+        pointerX: this.pointerClient.x,
+        pointerY: this.pointerClient.y,
+        pointerVelocityX: isPushing && isInFront ? this.pointerVelocity.x : 0,
+        pointerVelocityY: isPushing && isInFront ? this.pointerVelocity.y : 0,
+        seed: coinPhase,
+      }, deltaSeconds)
+      // px CSS → unidades da cena na profundidade da ficha (y da tela para baixo, da cena para cima).
+      const depth = this.coinHome.sub(this.camera.position).dot(this.camera.getWorldDirection(this.coinScreen))
+      const unitsPerPixel = viewHeightPerDistance * Math.max(depth, 0.1) / height
+      token.position.addScaledVector(this.cameraRight, push.x * unitsPerPixel).addScaledVector(this.cameraUp, -push.y * unitsPerPixel)
       // De frente para a câmera, balançando um pouco: o filme fino muda de cor com o ângulo.
       token.lookAt(this.camera.position)
       token.rotateY(Math.sin(time * 0.6 + coinPhase * 12) * 0.45)
       token.rotateX(Math.cos(time * 0.5 + coinPhase * 7) * 0.2)
+      // Empurrada, a ficha tomba um pouco para o lado em que foi.
+      token.rotateZ(-push.velocityX * 0.0004)
+      token.rotateX(push.velocityY * 0.0004)
       // Nasce e morre em fade nas pontas do raio.
       const edge = Math.min(1, phase * 6, (1 - phase) * 4)
       const opacity = visibility * edge
@@ -742,18 +775,6 @@ export class PrismScene {
   clearPointer() {
     this.hasPointer = false
     this.pointerVelocity.set(0, 0)
-    this.scrollVelocity.set(0, 0)
-  }
-
-  /**
-   * Roda do mouse (px CSS rolados): os glifos sob o cursor são empurrados junto com a página
-   * (rolar para baixo leva os glifos para cima). Sem cursor na janela, nada acontece.
-   */
-  addScrollImpulse(deltaX: number, deltaY: number) {
-    if (!this.hasPointer) return
-    this.scrollVelocity.x -= deltaX * SCROLL_PUSH_GAIN
-    this.scrollVelocity.y -= deltaY * SCROLL_PUSH_GAIN
-    if (this.scrollVelocity.length() > MAX_SCROLL_SPEED) this.scrollVelocity.setLength(MAX_SCROLL_SPEED)
   }
 
   setProgress(progress: number) {
@@ -819,13 +840,12 @@ export class PrismScene {
     }
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
-    this.scrollVelocity.multiplyScalar(Math.exp(-deltaSeconds * SCROLL_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
     for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
     // O fundo clareia onde a luz entra no prisma, acompanhando a câmera.
     this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
     this.backdrop.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
-    this.placeCoins(time)
+    this.placeCoins(time, isAnimated ? deltaSeconds : 0, isAnimated)
     // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
     this.renderer.setRenderTarget(this.prismTarget)
     this.renderer.setClearColor(0x000000, 0)

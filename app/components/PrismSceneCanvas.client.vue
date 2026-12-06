@@ -3,7 +3,6 @@
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene } from '~/utils/prism-scene/engine'
-import { getWheelDistance } from '~/utils/prism-scene/model'
 
 const props = defineProps<{ progress: number; isReduced: boolean; isPaused: boolean }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
@@ -26,7 +25,6 @@ onMounted(async () => {
     scene.setPaused(props.isPaused)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
-    window.addEventListener('wheel', handleWheel, { passive: true })
     document.documentElement.addEventListener('pointerleave', handlePointerLeave)
   }
   catch {
@@ -37,11 +35,6 @@ onMounted(async () => {
 /** Só o mouse move o prisma: no toque, o dedo rolando a página não deve girá-lo. */
 function handlePointerMove(event: PointerEvent) {
   if (event.pointerType === 'mouse') scene?.setPointer(event.clientX, event.clientY)
-}
-
-/** A roda do mouse empurra os glifos que estão sob o cursor, no sentido da rolagem. */
-function handleWheel(event: WheelEvent) {
-  scene?.addScrollImpulse(getWheelDistance(event.deltaX, event.deltaMode, innerWidth), getWheelDistance(event.deltaY, event.deltaMode, innerHeight))
 }
 
 function handlePointerLeave() {
@@ -55,7 +48,6 @@ watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
 onBeforeUnmount(() => {
   isUnmounted = true
   window.removeEventListener('pointermove', handlePointerMove)
-  window.removeEventListener('wheel', handleWheel)
   document.documentElement.removeEventListener('pointerleave', handlePointerLeave)
   scene?.discard()
   scene = undefined
