@@ -95,16 +95,18 @@ void main() {
  * cor + destino × (1 − alfa)). Antes era um degradê em CSS por cima do canvas, composto em 8 bits
  * e com anéis em volta da luz; aqui a mistura sai de uma vez só. Mesmos degradês do CSS (.landing-veil):
  * da esquerda e de baixo mais um escurecimento geral; no celular (uIsNarrow), só de baixo para cima.
+ * uAmount apaga o véu na abertura, com o prisma no centro.
  */
 export const VEIL_FRAGMENT = /* glsl */ `
 uniform float uIsNarrow;
+uniform float uAmount;
 varying vec2 vUv;
 void main() {
   float side = vUv.x < 0.38 ? mix(0.82, 0.35, vUv.x / 0.38) : mix(0.35, 0.0, clamp((vUv.x - 0.38) / 0.22, 0.0, 1.0));
   float bottom = mix(0.7, 0.0, clamp(vUv.y / 0.22, 0.0, 1.0));
   float wide = 1.0 - (1.0 - side) * (1.0 - bottom) * 0.8;
   float narrow = vUv.y < 0.45 ? mix(0.92, 0.6, vUv.y / 0.45) : mix(0.6, 0.0, clamp((vUv.y - 0.45) / 0.25, 0.0, 1.0));
-  float opacity = mix(wide, narrow, uIsNarrow);
+  float opacity = mix(wide, narrow, uIsNarrow) * uAmount;
   // O preto da página (#07080a), já multiplicado pela opacidade.
   vec3 color = vec3(0.027, 0.031, 0.039) * opacity;
   gl_FragColor = vec4(color, opacity);

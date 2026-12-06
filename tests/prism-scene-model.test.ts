@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamParticles, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, createPushState, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, type CameraPose, type Vector3,
+  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -198,5 +198,38 @@ describe('fichas empurradas pelo cursor', () => {
     }
     for (let frame = 0; frame < 300; frame++) stepPush(state, { ...input, pointerVelocityX: 0, pointerX: -1000 }, 1 / 60)
     expect(Math.hypot(state.x, state.y)).toBeLessThan(1)
+  })
+})
+
+describe('abertura: o prisma em ASCII reto no centro', () => {
+  it('olha o prisma de frente, centrado na tela: câmera e alvo no eixo do vidro, na metade da altura dele', () => {
+    const middle = PRISM_HEIGHT / 6
+    expect(INTRO_CAMERA_POSE.position[0]).toBe(0)
+    expect(INTRO_CAMERA_POSE.target).toEqual([0, middle, 0])
+    expect(INTRO_CAMERA_POSE.position[1]).toBe(middle)
+    expect(INTRO_CAMERA_POSE.position[2]).toBeGreaterThan(PRISM_DEPTH)
+  })
+
+  it('cabe inteiro e grande na tela, em pé ou deitada, com o centro no meio', () => {
+    for (const aspect of Object.values(ASPECTS)) {
+      const points = PRISM_POINTS.map(point => project(point, INTRO_CAMERA_POSE, aspect))
+      for (const point of points) {
+        expect(Math.abs(point.x)).toBeLessThan(0.9)
+        expect(Math.abs(point.y)).toBeLessThan(0.9)
+      }
+      const top = Math.max(...points.map(point => point.y))
+      const bottom = Math.min(...points.map(point => point.y))
+      expect(top + bottom).toBeCloseTo(0, 5)
+      expect(top - bottom).toBeGreaterThan(0.25)
+    }
+  })
+
+  it('vai da pose de frente (0) até a pose da rolagem (1) sem pular', () => {
+    const scroll = getCameraPose(0, 16 / 10)
+    expect(mixCameraPose(INTRO_CAMERA_POSE, scroll, 0)).toEqual(INTRO_CAMERA_POSE)
+    expect(mixCameraPose(INTRO_CAMERA_POSE, scroll, 1)).toEqual(scroll)
+    const half = mixCameraPose(INTRO_CAMERA_POSE, scroll, 0.5)
+    expect(half.fov).toBeCloseTo((INTRO_CAMERA_POSE.fov + scroll.fov) / 2)
+    expect(half.position[0]).toBeCloseTo(scroll.position[0] / 2)
   })
 })

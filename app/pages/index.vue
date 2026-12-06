@@ -5,11 +5,9 @@ import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
 import Lenis from 'lenis'
-import type { ComponentPublicInstance } from 'vue'
 import 'lenis/dist/lenis.css'
 import { releaseChoreography } from '~/composables/choreography'
 import { STOP_COUNT } from '~/utils/prism-scene/model'
-import type { PrismScreenRect } from '~/utils/prism-scene/engine'
 
 definePageMeta({ layout: false })
 useSeoMeta({
@@ -20,8 +18,8 @@ useSeoMeta({
   ogType: 'website',
 })
 
-// Sem JavaScript a abertura nunca roda: some com o prisma em ASCII e mostra o texto de uma vez.
-useHead({ noscript: [{ innerHTML: '<style>.landing-loader{display:none!important}.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}</style>' }] })
+// Sem JavaScript a abertura nunca roda: o texto aparece de uma vez.
+useHead({ noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}</style>' }] })
 
 const { loggedIn } = useUserSession()
 // Só a primeira renderização do documento pode ser um recarregamento; chegar por navegação interna
@@ -47,12 +45,11 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
- * Abertura: o prisma em ASCII fica reto no centro enquanto a cena baixa e, quando ela acende,
- * desliza até o lugar do prisma 3D; só então a landing entra (isIntroDone).
+ * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
+ * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
  */
+const intro = ref(0)
 const isIntroDone = ref(false)
-const hasLoader = ref(true)
-const loader = ref<ComponentPublicInstance | null>(null)
 /** Parada (0..6) em que a tela de login começa a tomar o lugar do prisma: depois da autoria sair de foco. */
 const DOOR_REVEAL_START = STOP_COUNT - 1.8
 /** 0..1: quanto a tela de login já tomou o lugar do prisma (do fim da autoria até a porta). */
@@ -213,73 +210,63 @@ function enterOpening(root: HTMLElement) {
   }, root)
 }
 
-/** Tempo mínimo do prisma em ASCII na tela, desde o início da navegação: não pisca em rede rápida. */
-const MIN_LOADER_MS = 900
-/** Sem a cena nem o fallback até aqui (rede travada), segue com o prisma em CSS. */
-const LOADER_TIMEOUT_MS = 10000
-const MOVE_SECONDS = 1.1
-let introTimeline: gsap.core.Timeline | undefined
-let loaderTimer: ReturnType<typeof setTimeout> | undefined
+/** Quanto o prisma fica parado no centro depois de acender (o canvas leva ~1,1 s para aparecer). */
+const INTRO_HOLD_MS = 1200
+const INTRO_SECONDS = 1.8
+/** Sem a cena até aqui (rede travada), o texto entra assim mesmo; a cena acende depois, já na pose da landing. */
+const INTRO_TIMEOUT_MS = 10000
+let introTween: gsap.core.Tween | undefined
+let introTimer: ReturnType<typeof setTimeout> | undefined
 let isIntroStarted = false
 
-/** Vidro do prisma em CSS: mesmas medidas do PrismFallback (--size, --center-x, --center-y). */
-function getFallbackGlassRect(): PrismScreenRect {
-  const isNarrow = matchMedia('(max-width: 720px)').matches
-  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-  const width = isNarrow ? innerWidth * .58 : Math.min(innerWidth * .3, 24 * rem)
-  const height = width * .866
-  const centerY = innerHeight * (isNarrow ? .3 : .46)
-  return { left: innerWidth * (isNarrow ? .5 : .66) - width / 2, top: centerY - height * .62, width, height }
+/** O texto da abertura entra (e a abertura acaba). */
+function finishIntro() {
+  if (isIntroDone.value) return
+  isIntroDone.value = true
+  const root = page.value
+  if (root) openingContext = enterOpening(root)
+}
+
+/** Pula a abertura: a cena vai direto para a pose da landing e o texto entra. */
+function skipIntro() {
+  isIntroStarted = true
+  clearTimeout(introTimer)
+  intro.value = 1
+  finishIntro()
 }
 
 /**
- * Leva o prisma em ASCII do centro até o prisma de verdade (3D, ou o de CSS no fallback): mesma
- * altura e mesmo centro. Perto do pouso o ASCII esmaece, a cena acende por baixo e a abertura entra.
- * Com "reduzir movimento" não há voo: o ASCII esmaece no lugar.
+ * Com a cena acesa e o prisma parado no centro, a câmera o leva até a pose da landing. Perto do fim
+ * o texto entra. Com "reduzir movimento" não há voo: a cena já abre na pose da landing.
  */
-async function playIntro(target: PrismScreenRect) {
+async function playIntro() {
   if (isIntroStarted) return
+  if (isReduced.value) return skipIntro()
   isIntroStarted = true
-  clearTimeout(loaderTimer)
-  const wait = MIN_LOADER_MS - performance.now()
-  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
-  const root = page.value
-  const element = loader.value?.$el as HTMLElement | undefined
-  const finish = () => {
-    isIntroDone.value = true
-    if (root) openingContext = enterOpening(root)
-  }
-  if (!element || !root) {
-    finish()
-    hasLoader.value = false
-    return
-  }
-  const box = element.getBoundingClientRect()
-  const isMoving = !isReduced.value && box.height > 0 && target.height > 0
-  const landAt = isMoving ? MOVE_SECONDS * .72 : 0
-  introTimeline = gsap.timeline({ onComplete: () => { hasLoader.value = false } })
-  if (isMoving) {
-    introTimeline.to(element, {
-      x: target.left + target.width / 2 - (box.left + box.width / 2),
-      y: target.top + target.height / 2 - (box.top + box.height / 2),
-      scale: target.height / box.height,
-      duration: MOVE_SECONDS,
-      ease: 'expo.inOut',
-    }, 0)
-  }
-  introTimeline.call(finish, [], landAt)
-  introTimeline.to(element, { autoAlpha: 0, duration: isMoving ? .5 : .4, ease: 'power1.out' }, landAt)
+  clearTimeout(introTimer)
+  await new Promise(resolve => setTimeout(resolve, INTRO_HOLD_MS))
+  const state = { intro: intro.value }
+  introTween = gsap.to(state, {
+    intro: 1,
+    duration: INTRO_SECONDS,
+    ease: 'power3.inOut',
+    onUpdate: () => {
+      intro.value = state.intro
+      if (state.intro > .7) finishIntro()
+    },
+    onComplete: finishIntro,
+  })
 }
 
-function handleSceneReady(prismRect: PrismScreenRect) {
+function handleSceneReady() {
   isSceneReady.value = true
-  void playIntro(prismRect)
+  void playIntro()
 }
 
 function handleSceneFallback() {
   hasFallback.value = true
   isSceneReady.value = false
-  void playIntro(getFallbackGlassRect())
+  if (!isIntroStarted) skipIntro()
 }
 
 let openingContext: gsap.Context | undefined
@@ -308,15 +295,13 @@ onMounted(() => {
   setupScroll()
   // Chegou pedindo o login do fim (ao sair do laboratório ou por link com #porta): pula direto.
   if (start === 'door') {
-    // Sem mostrar a abertura antes: a página já começa apagada e acende no login, sem o prisma em ASCII.
+    // Sem mostrar a abertura antes: a página já começa apagada e acende no login.
     if (root) gsap.set(root, { autoAlpha: 0 })
-    isIntroStarted = true
-    isIntroDone.value = true
-    hasLoader.value = false
+    skipIntro()
     void flyTo(door.id)
   }
   else {
-    loaderTimer = setTimeout(handleSceneFallback, LOADER_TIMEOUT_MS)
+    introTimer = setTimeout(skipIntro, INTRO_TIMEOUT_MS)
   }
   // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
   document.fonts?.ready.then(() => ScrollTrigger.refresh())
@@ -331,8 +316,8 @@ onBeforeUnmount(() => {
   reducedQuery?.removeEventListener('change', handleReducedChange)
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
-  clearTimeout(loaderTimer)
-  introTimeline?.kill()
+  clearTimeout(introTimer)
+  introTween?.kill()
   openingContext?.revert()
   context?.revert()
 })
@@ -344,11 +329,8 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else :progress="progress" :is-reduced="isReduced" :is-paused="doorReveal >= 1" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <div v-if="hasLoader" class="landing-loader">
-        <PrismLoader ref="loader" />
-      </div>
     </div>
 
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
@@ -410,13 +392,10 @@ onBeforeUnmount(() => {
 .landing-skip { position: fixed; top: .75rem; left: .75rem; z-index: 30; padding: .5rem .85rem; border-radius: var(--control-radius); background: var(--accent); color: var(--on-accent); font-weight: 600; translate: 0 -200%; }
 .landing-skip:focus-visible { translate: 0 0; }
 
-/* Palco fixo: o canvas 3D (ou o prisma em CSS, sem WebGL) e, na abertura, o prisma em ASCII por cima. */
+/* Palco fixo: o canvas 3D ou, sem WebGL, o prisma em CSS. */
 .landing-stage { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
 @supports (height: 100lvh) { .landing-stage { bottom: auto; height: 100lvh; } }
-.landing-loader { position: absolute; inset: 0; display: grid; place-items: center; }
-/* A cena 3D só acende quando o prisma em ASCII pousa no lugar dela (ver playIntro). */
-.is-intro-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
-/* Enquanto o prisma em ASCII está no centro, a abertura espera escondida; o GSAP a faz entrar. */
+/* Enquanto o prisma está no centro, a abertura espera escondida; o GSAP a faz entrar. */
 .is-intro-pending :is(.landing-topbar, .landing-hero .landing-block, .landing-rail) { visibility: hidden; }
 /* Escurece o lado do texto para ele ler bem sobre o feixe e os raios. */
 .landing-veil {

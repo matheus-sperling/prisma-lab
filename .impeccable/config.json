@@ -11,15 +11,6 @@
         ],
         "createdAt": "2026-12-05T23:33:15.309Z",
         "reason": "Letreiro em pontos de LED (referência 'Dot matrix' enviada pelo usuário): radial-gradient em grade, não degradê decorativo"
-      },
-      {
-        "rule": "gradient-text",
-        "value": "*",
-        "files": [
-          "app/components/PrismLoader.vue"
-        ],
-        "createdAt": "2026-12-06T05:18:08.832Z",
-        "reason": "agent: o texto é um desenho ASCII aria-hidden do prisma; o degradê é o reflexo do cromo, não tipografia"
       }
     ]
   }

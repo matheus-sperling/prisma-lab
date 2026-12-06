@@ -2,10 +2,10 @@
 // Hospeda a cena 3D da landing. O three.js só é baixado aqui, por import dinâmico, depois de
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
-import type { PrismScene, PrismScreenRect } from '~/utils/prism-scene/engine'
+import type { PrismScene } from '~/utils/prism-scene/engine'
 
-const props = defineProps<{ progress: number; isReduced: boolean; isPaused: boolean }>()
-const emit = defineEmits<{ ready: [prismRect: PrismScreenRect]; fallback: [] }>()
+const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean }>()
+const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
 let isUnmounted = false
@@ -20,8 +20,9 @@ onMounted(async () => {
   try {
     const { PrismScene } = await import('~/utils/prism-scene/engine')
     if (isUnmounted || !host.value) return
-    scene = new PrismScene({ isReduced: props.isReduced, onReady: prismRect => emit('ready', prismRect), onFallback: () => emit('fallback') })
+    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback') })
     scene.setProgress(props.progress)
+    scene.setIntro(props.intro)
     scene.setPaused(props.isPaused)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
@@ -42,6 +43,7 @@ function handlePointerLeave() {
 }
 
 watch(() => props.progress, progress => scene?.setProgress(progress))
+watch(() => props.intro, intro => scene?.setIntro(intro))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
 watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
 

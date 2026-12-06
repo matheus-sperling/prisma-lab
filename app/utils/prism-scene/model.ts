@@ -94,6 +94,20 @@ export function getCameraPose(progress: number, aspect?: number): CameraPose {
   return { position: mixVector(from.position, to.position), target: add(mixVector(from.target, to.target)), fov: mix(from.fov, to.fov, amount) }
 }
 
+/**
+ * Abertura: a câmera olha o prisma bem de frente, com o centro da altura do vidro no meio da tela.
+ * Os glifos desenham um triângulo reto, sem perspectiva, enquanto a landing ainda não entrou.
+ */
+export const INTRO_CAMERA_POSE: CameraPose = { position: [0, PRISM_HEIGHT / 6, 10], target: [0, PRISM_HEIGHT / 6, 0], fov: 40 }
+
+/** Mistura duas poses (0 = from, 1 = to): leva a câmera da abertura até a pose da rolagem. */
+export function mixCameraPose(from: CameraPose, to: CameraPose, amount: number): CameraPose {
+  if (amount <= 0) return from
+  if (amount >= 1) return to
+  const mixVector = (a: Vector3, b: Vector3): Vector3 => [mix(a[0], b[0], amount), mix(a[1], b[1], amount), mix(a[2], b[2], amount)]
+  return { position: mixVector(from.position, to.position), target: mixVector(from.target, to.target), fov: mix(from.fov, to.fov, amount) }
+}
+
 /** Proporção de tela para a qual os quadros-chave foram compostos (paisagem). */
 export const REFERENCE_ASPECT = 16 / 10
 export const MAX_FOV = 90

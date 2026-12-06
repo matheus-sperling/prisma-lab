@@ -19,7 +19,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getBeamParticles, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -114,20 +114,18 @@ void main() {
 }
 `
 const PARTICLE_FRAGMENT = /* glsl */ `
+uniform float uIntensity;
 varying vec3 vColor;
 varying float vFade;
 void main() {
   float distance = length(gl_PointCoord - 0.5) * 2.0;
-  float light = exp(-distance * distance * 5.0) * vFade;
+  float light = exp(-distance * distance * 5.0) * vFade * uIntensity;
   if (light < 0.01) discard;
   gl_FragColor = vec4(vColor * light, 1.0);
 }
 `
 
-/** Caixa do prisma na tela, em px CSS da janela. */
-export interface PrismScreenRect { left: number; top: number; width: number; height: number }
-
-export interface PrismSceneOptions { onFallback: () => void; onReady: (prismRect: PrismScreenRect) => void; isReduced: boolean }
+export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -179,6 +177,10 @@ export class PrismScene {
   /** Materiais com uTime (fundo ASCII, feixe, leque, pontos). */
   private animated: ShaderMaterial[] = []
   private particles!: ShaderMaterial
+  /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
+  private lights: { material: ShaderMaterial; intensity: number }[] = []
+  /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
+  private intro = 1
   private coins: { token: Group; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
   private coinPhases: number[] = []
   /** Empurrão do cursor em cada ficha, em px CSS na tela (mesma física do sopro dos glifos). */
@@ -201,7 +203,7 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private lightPoint = new Vector3()
   private onFallback: () => void
-  private onReady: (prismRect: PrismScreenRect) => void
+  private onReady: () => void
 
   constructor({ onFallback, onReady, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
@@ -318,7 +320,7 @@ export class PrismScene {
     this.veil = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: VEIL_FRAGMENT,
-      uniforms: { uIsNarrow: { value: 0 } },
+      uniforms: { uIsNarrow: { value: 0 }, uAmount: { value: 1 } },
       transparent: true,
       depthWrite: false,
       depthTest: false,
@@ -532,6 +534,7 @@ export class PrismScene {
       side: DoubleSide,
     }))
     this.animated.push(material)
+    this.lights.push({ material, intensity })
     return material
   }
 
@@ -582,6 +585,7 @@ export class PrismScene {
         uStart: { value: start },
         uDirection: { value: new Vector3(Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0) },
         uLength: { value: BEAM_LENGTH },
+        uIntensity: { value: 1 },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -813,6 +817,17 @@ export class PrismScene {
     this.requestFrame()
   }
 
+  /**
+   * Abertura (0..1): em 0 a câmera olha o prisma de frente, no centro, sem o feixe, o leque e o véu;
+   * em 1 é a cena da rolagem. A página anima de 0 a 1 quando a landing entra.
+   */
+  setIntro(intro: number) {
+    if (intro === this.intro) return
+    this.intro = intro
+    this.needsRender = true
+    this.requestFrame()
+  }
+
   setReduced(isReduced: boolean) {
     this.isReduced = isReduced
     this.needsRender = true
@@ -844,7 +859,7 @@ export class PrismScene {
     const time = isAnimated ? (now - this.startTime) / 1000 : 0
     const deltaSeconds = this.lastRenderTime ? Math.min(0.1, (now - this.lastRenderTime) / 1000) : 0
     this.lastRenderTime = now
-    const pose = getCameraPose(this.progress, this.camera.aspect)
+    const pose = mixCameraPose(INTRO_CAMERA_POSE, getCameraPose(this.progress, this.camera.aspect), this.intro)
     this.camera.position.set(...pose.position)
     this.camera.lookAt(...pose.target)
     this.camera.fov = getFittedFov(pose.fov, this.camera.aspect)
@@ -852,8 +867,9 @@ export class PrismScene {
     // Com "reduzir movimento" o prisma não segue o cursor: fica na pose da parada.
     const pointerGoal = isAnimated && this.hasPointer ? this.pointerTarget : POINTER_REST
     this.pointerCurrent.lerp(pointerGoal, 1 - Math.exp(-deltaSeconds * POINTER_FOLLOW_RATE))
-    this.prism.rotation.y = Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y
-    this.prism.rotation.x = Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x
+    // Na abertura o prisma fica reto: o balanço e o giro para o cursor entram junto com a cena.
+    this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y) * this.intro
+    this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x) * this.intro
     this.prismDepth.rotation.copy(this.prism.rotation)
     this.spectrumDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
@@ -861,6 +877,11 @@ export class PrismScene {
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.backdrop.uniforms.uResolution!.value.copy(this.drawingSize)
     this.veil.uniforms.uIsNarrow!.value = this.narrowQuery.matches ? 1 : 0
+    // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
+    const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
+    this.veil.uniforms.uAmount!.value = lightAmount
+    for (const { material, intensity } of this.lights) material.uniforms.uIntensity!.value = intensity * lightAmount
+    this.particles.uniforms.uIntensity!.value = lightAmount
     const pixelRatio = this.renderer.getPixelRatio()
     const cell = PRISM_CELL_PX[this.tier] * pixelRatio
     this.setScatterGrid(cell)
@@ -891,36 +912,11 @@ export class PrismScene {
     this.renderer.render(this.scene, this.camera)
     if (this.canvas.dataset.ready === undefined) {
       this.canvas.dataset.ready = ''
-      this.onReady(this.getPrismScreenRect())
+      this.onReady()
     }
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
-  }
-
-  /**
-   * Caixa do prisma na tela com a câmera do último quadro: os 6 cantos do vidro projetados. A abertura
-   * usa para levar o prisma em ASCII do centro até onde o prisma 3D acende.
-   */
-  getPrismScreenRect(): PrismScreenRect {
-    const canvasRect = this.canvas.getBoundingClientRect()
-    const corners: [number, number][] = [[0, PRISM_HEIGHT * 2 / 3], [PRISM_SIDE / 2, -PRISM_HEIGHT / 3], [-PRISM_SIDE / 2, -PRISM_HEIGHT / 3]]
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    const point = new Vector3()
-    this.prism.updateMatrixWorld()
-    for (const [x, y] of corners) {
-      for (const z of [-PRISM_DEPTH / 2, PRISM_DEPTH / 2]) {
-        point.set(x, y, z)
-        this.prism.localToWorld(point).project(this.camera)
-        const screenX = (point.x * 0.5 + 0.5) * canvasRect.width
-        const screenY = (0.5 - point.y * 0.5) * canvasRect.height
-        minX = Math.min(minX, screenX)
-        maxX = Math.max(maxX, screenX)
-        minY = Math.min(minY, screenY)
-        maxY = Math.max(maxY, screenY)
-      }
-    }
-    return { left: canvasRect.left + minX, top: canvasRect.top + minY, width: maxX - minX, height: maxY - minY }
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */
