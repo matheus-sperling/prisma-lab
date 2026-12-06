@@ -1,5 +1,5 @@
-// GLSL da cena da landing: o fundo de névoa, o prisma e o leque do espectro em ASCII (glifos que o
-// cursor sopra) e o feixe de luz.
+// GLSL da cena da landing: o véu do texto, o prisma e o leque do espectro em ASCII (glifos que o
+// cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 
@@ -24,7 +24,7 @@ float fbm(vec2 p) {
 }
 `
 
-/** Plano em tela cheia, desenhado no fundo (profundidade máxima) e antes de tudo. */
+/** Plano em tela cheia (véu e simulação do sopro). */
 export const BACKDROP_VERTEX = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -34,68 +34,11 @@ void main() {
 `
 
 /**
- * Ruído do fundo: gradiente (Perlin 2D, interpolação quíntica) em vez do ruído de valor, e cada
- * oitava girada. Num degradê de poucos tons de preto, o ruído de valor deixava platôs presos à grade
- * dos eixos, que apareciam como quadrados; o gradiente girado não tem direção preferida.
- */
-const BACKDROP_NOISE = /* glsl */ `
-vec2 getGradient(vec2 cell) {
-  float angle = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453) * 6.28318;
-  return vec2(cos(angle), sin(angle));
-}
-float gradientNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  float bottom = mix(dot(getGradient(i), f), dot(getGradient(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x);
-  float top = mix(dot(getGradient(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)), dot(getGradient(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0)), u.x);
-  return 0.5 + 0.7 * mix(bottom, top, u.y);
-}
-// Giro de ~37° entre oitavas: nenhuma camada fica alinhada aos eixos da tela.
-const mat2 OCTAVE_ROTATION = mat2(0.8, 0.6, -0.6, 0.8);
-float smoothFbm(vec2 p) {
-  float value = 0.65 * gradientNoise(p);
-  p = OCTAVE_ROTATION * p * 2.03 + vec2(17.0, 9.0);
-  value += 0.35 * gradientNoise(p);
-  return value;
-}
-`
-
-/**
- * Fundo de névoa escura: duas camadas de fumaça lenta e larga sobre o quase preto, acesas onde a luz
- * entra no prisma (uLight, em 0..1 da tela) e apagando nas bordas. Fica contido para o prisma em
- * ASCII ser o destaque e o texto ler bem. uTime fica parado com "reduzir movimento".
- */
-export const FOG_BACKDROP_FRAGMENT = /* glsl */ `
-uniform float uTime;
-uniform vec2 uResolution;
-uniform vec2 uLight;
-varying vec2 vUv;
-${BACKDROP_NOISE}
-void main() {
-  vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
-  vec2 p = OCTAVE_ROTATION * (vUv * aspect);
-  float near = smoothFbm(p * 1.4 + vec2(uTime * 0.03, -uTime * 0.02));
-  float far = smoothFbm(p * 0.7 - vec2(uTime * 0.012, uTime * 0.008) + near * 0.6);
-  float smoke = near * 0.45 + far * 0.55;
-  float glow = exp(-2.6 * length((vUv - uLight) * aspect));
-  float halo = exp(-9.0 * length((vUv - uLight) * aspect));
-  vec2 centered = vUv - 0.5;
-  float vignette = smoothstep(1.0, 0.25, length(centered * vec2(1.1, 1.0)));
-  // O fundo fica no preto da página (#07080a): a fumaça só aparece perto da luz, sem acinzentar a tela.
-  vec3 base = vec3(0.027, 0.031, 0.039);
-  vec3 mist = vec3(0.022, 0.024, 0.026) * smoke * vignette;
-  vec3 light = vec3(0.05, 0.053, 0.05) * glow * (0.4 + 0.8 * smoke) + vec3(0.025) * halo;
-  gl_FragColor = vec4(base + mist + light, 1.0);
-}
-`
-
-/**
- * Véu que escurece o lado do texto, desenhado por último sobre a cena (mistura pré-multiplicada:
- * cor + destino × (1 − alfa)). Antes era um degradê em CSS por cima do canvas, composto em 8 bits
- * e com anéis em volta da luz; aqui a mistura sai de uma vez só. Mesmos degradês do CSS (.landing-veil):
- * da esquerda e de baixo mais um escurecimento geral; no celular (uIsNarrow), só de baixo para cima.
- * uAmount apaga o véu na abertura, com o prisma no centro.
+ * Véu que escurece o lado do texto, desenhado por último sobre a cena (mistura normal em alfa direto).
+ * Usa o preto exato da página (#07080a = 7, 8, 10 / 255): sobre o fundo preto sólido resulta no mesmo
+ * tom sem criar faixas, e escurece só o feixe, o espectro e as moedas que passam atrás do texto.
+ * Mesmos degradês do CSS (.landing-veil): da esquerda e de baixo mais um escurecimento geral; no
+ * celular (uIsNarrow), só de baixo para cima. uAmount apaga o véu na abertura, com o prisma no centro.
  */
 export const VEIL_FRAGMENT = /* glsl */ `
 uniform float uIsNarrow;
@@ -107,9 +50,8 @@ void main() {
   float wide = 1.0 - (1.0 - side) * (1.0 - bottom) * 0.8;
   float narrow = vUv.y < 0.45 ? mix(0.92, 0.6, vUv.y / 0.45) : mix(0.6, 0.0, clamp((vUv.y - 0.45) / 0.25, 0.0, 1.0));
   float opacity = mix(wide, narrow, uIsNarrow) * uAmount;
-  // O preto da página (#07080a), já multiplicado pela opacidade.
-  vec3 color = vec3(0.027, 0.031, 0.039) * opacity;
-  gl_FragColor = vec4(color, opacity);
+  // O preto exato da página (#07080a): sobre o fundo liso não cria degraus, só escurece feixe e espectro.
+  gl_FragColor = vec4(vec3(7.0, 8.0, 10.0) / 255.0, opacity);
 }
 `
 

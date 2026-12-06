@@ -22,12 +22,7 @@ withDefaults(defineProps<{ isFigureVisible?: boolean }>(), { isFigureVisible: tr
   position: absolute;
   inset: 0;
   overflow: hidden;
-  /* Fumaça: manchas escuras sobrepostas, mais clara onde a luz entra no vidro. */
-  background:
-    radial-gradient(ellipse 34% 30% at 60% 42%, rgb(255 255 255 / .07), transparent 70%),
-    radial-gradient(ellipse 50% 40% at 25% 70%, rgb(255 255 255 / .03), transparent 70%),
-    radial-gradient(ellipse 45% 35% at 85% 20%, rgb(255 255 255 / .025), transparent 70%),
-    #07080a;
+  background: #07080a;
 }
 .prism-fallback > span { position: absolute; transition: opacity .4s ease; }
 .prism-fallback.is-figure-hidden > span { opacity: 0; }

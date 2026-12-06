@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
   SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from '../app/utils/prism-scene/shaders'
 
@@ -16,34 +19,26 @@ function getDeclaredNames(source: string) {
   return [...source.matchAll(/\b(?:float|int|bool|vec[234]|mat[234])\s+([A-Za-z_]\w*)/g)].map(match => match[1]!)
 }
 
-describe('fundo de névoa da landing', () => {
-  it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
-    const declared = [...FOG_BACKDROP_FRAGMENT.matchAll(/^uniform\s+\w+\s+(\w+)/gm)].map(match => match[1])
-    expect(declared).toEqual(expect.arrayContaining(['uTime', 'uResolution', 'uLight']))
-    expect(getDeclaredNames(FOG_BACKDROP_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
-  })
-
-  it('não desenha quadrados: fumaça em ruído de gradiente girado, sem a grade do ruído de valor', () => {
-    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/float noise\(|float fbm\(/)
-    expect(FOG_BACKDROP_FRAGMENT).toContain('mat2')
-    expect(FOG_BACKDROP_FRAGMENT).toContain('float gradientNoise(')
-  })
-
-  it('sai limpo, sem pontilhado nem grão por cima da névoa', () => {
-    expect(FOG_BACKDROP_FRAGMENT).not.toMatch(/getDither|grain/)
+describe('fundo da landing', () => {
+  it('não usa shader de névoa nem halo escuro sobre o preto sólido (evita anéis em 8 bits)', () => {
+    expect('FOG_BACKDROP_FRAGMENT' in prismShaders).toBe(false)
+    const fallbackSource = readFileSync(resolve(import.meta.dirname, '../app/components/PrismFallback.vue'), 'utf8')
+    expect(fallbackSource).not.toMatch(/radial-gradient/)
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [FOG_BACKDROP_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, BACKDROP_VERTEX, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
 })
 
 describe('véu do lado do texto, dentro da cena', () => {
-  it('escurece sem pontilhado nem grão', () => {
-    expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow']))
+  it('escurece sem pontilhado nem grão, usando o preto exato da página (#07080a) sem pré-multiplicar', () => {
+    expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow', 'uAmount']))
     expect(getDeclaredNames(VEIL_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    expect(VEIL_FRAGMENT).toContain('vec3(7.0, 8.0, 10.0) / 255.0')
+    expect(VEIL_FRAGMENT).toContain('gl_FragColor = vec4(vec3(7.0, 8.0, 10.0) / 255.0, opacity);')
     expect(VEIL_FRAGMENT).not.toMatch(/getDither|grain/)
     expect(VEIL_FRAGMENT).not.toMatch(/#version|\bout\s+vec4|fwidth/)
   })

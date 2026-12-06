@@ -1,4 +1,4 @@
-// Cena 3D da landing com three.js: névoa escura ao fundo, um feixe de luz branca (com pontos de luz
+// Cena 3D da landing com three.js: fundo preto sólido (#07080a), um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, com 40 fichas, uma por moeda, cada uma na cor da sua
 // moeda. A rolagem move a câmera (setProgress), o prisma gira para o cursor e o cursor em movimento
@@ -6,9 +6,9 @@
 // enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AddEquation, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CustomBlending, CylinderGeometry, DoubleSide,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -23,7 +23,7 @@ import {
   type PushState, type QualityTier,
 } from './model'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, FOG_BACKDROP_FRAGMENT, LIGHT_VERTEX,
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_FRAGMENT, FAN_FRAGMENT, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
@@ -158,7 +158,6 @@ export class PrismScene {
   private scatterCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private scatterSimulation!: ShaderMaterial
   private hasScatter = false
-  private backdrop!: ShaderMaterial
   private veil!: ShaderMaterial
   // Mesmo corte do CSS da landing: no celular o véu vai de baixo para cima.
   private narrowQuery = matchMedia('(max-width: 720px)')
@@ -174,7 +173,7 @@ export class PrismScene {
   /** Relógio da superfície líquida, o mesmo objeto em qualquer material de metal criado. */
   private liquidTime = { value: 0 }
   private drawingSize = new Vector2()
-  /** Materiais com uTime (fundo ASCII, feixe, leque, pontos). */
+  /** Materiais com uTime (feixe, leque, pontos). */
   private animated: ShaderMaterial[] = []
   private particles!: ShaderMaterial
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
@@ -201,7 +200,6 @@ export class PrismScene {
   private needsRender = true
   private observer?: ResizeObserver
   private disposables: { dispose: () => void }[] = []
-  private lightPoint = new Vector3()
   private onFallback: () => void
   private onReady: () => void
 
@@ -253,7 +251,6 @@ export class PrismScene {
     this.scene.environmentIntensity = 1
     this.prismScene.environment = this.scene.environment
     this.prismScene.environmentIntensity = 1
-    this.buildBackdrop()
     this.buildPrism()
     this.buildBeam()
     this.buildRays()
@@ -299,22 +296,6 @@ export class PrismScene {
     return texture
   }
 
-  /** Névoa escura em tela cheia, opaca e no fundo, atrás de tudo. */
-  private buildBackdrop() {
-    this.backdrop = this.track(new ShaderMaterial({
-      vertexShader: BACKDROP_VERTEX,
-      fragmentShader: FOG_BACKDROP_FRAGMENT,
-      uniforms: { uTime: { value: 0 }, uResolution: { value: new Vector2(1, 1) }, uLight: { value: new Vector2(0.6, 0.55) } },
-      depthWrite: false,
-      depthTest: false,
-    }))
-    const backdrop = new Mesh(this.track(new PlaneGeometry(2, 2)), this.backdrop)
-    backdrop.frustumCulled = false
-    backdrop.renderOrder = -1
-    this.animated.push(this.backdrop)
-    this.scene.add(backdrop)
-  }
-
   /** Véu do lado do texto sobre toda a cena (ver VEIL_FRAGMENT). */
   private buildVeil() {
     this.veil = this.track(new ShaderMaterial({
@@ -324,10 +305,6 @@ export class PrismScene {
       transparent: true,
       depthWrite: false,
       depthTest: false,
-      blending: CustomBlending,
-      blendEquation: AddEquation,
-      blendSrc: OneFactor,
-      blendDst: OneMinusSrcAlphaFactor,
     }))
     const veil = new Mesh(this.track(new PlaneGeometry(2, 2)), this.veil)
     veil.frustumCulled = false
@@ -875,7 +852,6 @@ export class PrismScene {
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
     this.renderer.getDrawingBufferSize(this.drawingSize)
-    this.backdrop.uniforms.uResolution!.value.copy(this.drawingSize)
     this.veil.uniforms.uIsNarrow!.value = this.narrowQuery.matches ? 1 : 0
     // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
     const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
@@ -893,9 +869,6 @@ export class PrismScene {
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
     for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
-    // O fundo clareia onde a luz entra no prisma, acompanhando a câmera.
-    this.lightPoint.set(...BEAM_ENTRY).project(this.camera)
-    this.backdrop.uniforms.uLight!.value.set(this.lightPoint.x * 0.5 + 0.5, this.lightPoint.y * 0.5 + 0.5)
     this.placeCoins(time, isAnimated ? deltaSeconds : 0, isAnimated)
     // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
     this.renderer.setRenderTarget(this.prismTarget)
