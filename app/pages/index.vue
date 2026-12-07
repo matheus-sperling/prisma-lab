@@ -11,7 +11,8 @@ import { releaseChoreography } from '~/composables/choreography'
 import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
-import type { SceneSignal } from '~/utils/prism-scene/engine'
+import type { SceneRow } from '~/utils/prism-scene/engine'
+import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
 
 definePageMeta({ layout: false })
 useSeoMeta({
@@ -41,10 +42,19 @@ const spectrumTicks = Array.from({ length: SPECTRUM_TICK_COUNT }, (_, index) => 
   return `rgb(${red} ${green} ${blue})`
 })
 
-const { ticker, start: startTicker, stop: stopTicker } = useLiveTicker(LIVE_TICKER_SYMBOL)
+// Um fluxo só com as 40 moedas: a parada do mercado mostra o BTC e a do espectro, todas.
+const { tickers, start: startTicker, stop: stopTicker } = useLiveTickers(PORTFOLIO_SYMBOLS)
+const ticker = computed(() => tickers.value.get(LIVE_TICKER_SYMBOL) ?? null)
 const tickerPair = `${LIVE_TICKER_SYMBOL.replace(/USDT$/, '')}/USDT`
 const priceFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const percentFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'never' })
+const unitPriceFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+const smallPriceFormat = new Intl.NumberFormat('pt-BR', { minimumSignificantDigits: 4, maximumSignificantDigits: 4 })
+/** Preço com casas que fazem sentido para o tamanho dele: 2 a partir de 100, 4 a partir de 1, e 4 algarismos abaixo de 1. */
+function formatRowPrice(price: number) {
+  if (price >= 100) return priceFormat.format(price)
+  return price >= 1 ? unitPriceFormat.format(price) : smallPriceFormat.format(price)
+}
 const tickerPrice = ref<HTMLElement | null>(null)
 // Função de ref: dentro do v-for das paradas um ref simples viraria lista.
 function setTickerPrice(element: unknown) { tickerPrice.value = element instanceof HTMLElement ? element : null }
@@ -328,34 +338,65 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
 }
 
 /**
- * Etiquetas da onda de sinais sobre as moedas (parada do espectro). A cena manda a lista a cada
- * quadro; as etiquetas são poucas e fixas no DOM e só mudam por atributo e estilo, sem reatividade
- * do Vue, para não custar um render por quadro.
+ * Linhas de cotação na ponta dos raios (parada do espectro), uma por moeda, na ordem dos raios e na
+ * cor do raio. A cena manda a posição de cada uma a cada quadro; os elementos são fixos no DOM e só
+ * mudam por estilo e atributo, sem reatividade do Vue, para não custar um render por quadro. Preço e
+ * variação vêm do Vue, que só redesenha quando chega cotação nova (no máximo duas vezes por segundo).
  */
-const SIGNAL_SLOT_COUNT = 5
+const rayRows = PORTFOLIO.map((coin, index) => {
+  const [red, green, blue] = getPrismColor(PORTFOLIO.length > 1 ? index / (PORTFOLIO.length - 1) : .5).map(channel => Math.round(channel * 255))
+  return { symbol: coin.symbol, pair: `${coin.asset}/USDT`, color: `rgb(${red} ${green} ${blue})` }
+})
+/** Brilho da linha fora da onda: a onda acende a linha até o branco cheio. */
+const ROW_REST_OPACITY = .58
 let narrowQuery: MediaQueryList | undefined
-const signalSlots = ref<HTMLElement[]>([])
+const rowLayer = ref<HTMLElement | null>(null)
+const rowElements: (HTMLElement | null)[] = []
+// Função de ref com o índice: refs de v-for em lista não garantem a ordem.
+function setRowElement(element: unknown, index: number) { rowElements[index] = element instanceof HTMLElement ? element : null }
 
-function handleSceneSignals(signals: SceneSignal[]) {
-  signalSlots.value.forEach((slot, index) => {
-    const signal = signals[index]
-    if (!signal) {
-      slot.style.opacity = '0'
-      return
+function handleSceneRows(rows: readonly SceneRow[]) {
+  let topY = Number.POSITIVE_INFINITY
+  let columnX = 0
+  let layerOpacity = 0
+  for (const row of rows) {
+    const element = rowElements[row.index]
+    if (!element) continue
+    if (row.opacity <= 0) {
+      if (element.style.opacity !== '0') element.style.opacity = '0'
+      continue
     }
-    const text = `${signal.asset} · ${SIGNAL_LABELS[signal.signal]}`
-    if (slot.dataset.text !== text) {
-      slot.dataset.text = text
-      slot.dataset.signal = signal.signal
-      slot.querySelector('[data-signal-asset]')!.textContent = signal.asset
-      slot.querySelector('[data-signal-label]')!.textContent = SIGNAL_LABELS[signal.signal]
+    element.style.transform = `translate(${row.x.toFixed(1)}px, ${row.y.toFixed(1)}px)`
+    element.style.opacity = (row.opacity * (ROW_REST_OPACITY + (1 - ROW_REST_OPACITY) * Math.max(row.pulse, row.signal ? .7 : 0))).toFixed(3)
+    element.style.setProperty('--pulse', row.pulse.toFixed(3))
+    const signal = row.signal ?? ''
+    if (element.dataset.signal !== signal) {
+      element.dataset.signal = signal
+      element.querySelector('[data-row-signal]')!.textContent = row.signal ? SIGNAL_LABELS[row.signal] : ''
     }
-    // Sobe um pouco enquanto acende, como se saísse da moeda.
-    const rise = (1 - signal.opacity) * 6
-    slot.style.transform = `translate(${signal.x}px, ${signal.y + rise}px)`
-    slot.style.opacity = String(signal.opacity)
-  })
+    if (row.y < topY) topY = row.y
+    columnX = row.x
+    layerOpacity = Math.max(layerOpacity, row.opacity)
+  }
+  const layer = rowLayer.value
+  if (!layer) return
+  layer.style.setProperty('--rows-opacity', layerOpacity.toFixed(3))
+  if (layerOpacity > 0) {
+    layer.style.setProperty('--rows-x', `${columnX.toFixed(1)}px`)
+    layer.style.setProperty('--rows-top', `${topY.toFixed(1)}px`)
+  }
 }
+
+// A cada preço novo o número da linha pisca na cor da direção e volta ao branco.
+watch(tickers, (next, previous) => {
+  if (isReduced.value || rowLayer.value?.style.getPropertyValue('--rows-opacity') === '0.000') return
+  rayRows.forEach(({ symbol }, index) => {
+    const price = next.get(symbol)?.price
+    const previousPrice = previous.get(symbol)?.price
+    if (!price || !previousPrice || price === previousPrice) return
+    rowElements[index]?.querySelector('[data-row-price]')?.animate([{ color: price > previousPrice ? 'var(--green)' : 'var(--red)' }, { color: 'var(--text)' }], { duration: 900, easing: 'ease-out' })
+  })
+}, { flush: 'post' })
 
 /** Botões da landing embaralham o rótulo com os glifos do prisma quando o cursor entra. */
 let unbindHoverScrambles: (() => void)[] = []
@@ -370,8 +411,8 @@ watch(activeStop, (stop) => {
   if (isReduced.value) progress.value = stop / (STOP_COUNT - 1)
 })
 
-// A cotação só fica ligada perto da parada do mercado.
-const isTickerNear = computed(() => activeStop.value <= 2)
+// As cotações só ficam ligadas da parada do mercado até a do espectro.
+const isTickerNear = computed(() => activeStop.value <= 3)
 watch(isTickerNear, (isNear) => { if (isNear) startTicker(); else stopTicker() })
 
 /** Entrada da abertura: o letreiro acende em pontos, o texto sobe palavra por palavra, os botões depois. */
@@ -521,13 +562,19 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :on-signals="handleSceneSignals" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :on-rows="handleSceneRows" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <div v-if="!hasFallback" class="landing-signals">
-        <span v-for="slot in SIGNAL_SLOT_COUNT" :key="slot" ref="signalSlots" class="landing-signal">
-          <span class="landing-signal-dot" />
-          <span data-signal-asset />
-          <span class="landing-signal-label" data-signal-label />
+      <div v-if="!hasFallback" ref="rowLayer" class="landing-rows">
+        <span class="landing-rows-caption">Binance · variação em 24 h</span>
+        <span v-for="(row, index) in rayRows" :key="row.symbol" :ref="element => setRowElement(element, index)" class="landing-row" :style="{ '--ray': row.color }">
+          <span class="landing-row-dot" />
+          <span class="landing-row-pair">{{ row.pair }}</span>
+          <template v-if="tickers.get(row.symbol)">
+            <span class="landing-row-price" data-row-price>{{ formatRowPrice(tickers.get(row.symbol)!.price) }}</span>
+            <span class="landing-row-change" :class="tickers.get(row.symbol)!.changePercent >= 0 ? 'is-up' : 'is-down'">{{ tickers.get(row.symbol)!.changePercent >= 0 ? '↑' : '↓' }} {{ percentFormat.format(tickers.get(row.symbol)!.changePercent) }}%</span>
+          </template>
+          <span v-else class="landing-row-waiting">—</span>
+          <span class="landing-row-signal" data-row-signal />
         </span>
       </div>
     </div>
@@ -722,15 +769,24 @@ onBeforeUnmount(() => {
 .landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
 
 /* Linha do título até a cena. */
-/* Etiquetas da onda de sinais, presas às moedas da cena (a posição vem da cena a cada quadro). */
-.landing-signals { position: absolute; inset: 0; overflow: hidden; }
-.landing-signal { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .4rem; padding: .2rem .55rem .2rem .45rem; border: 1px solid rgb(255 255 255 / .12); border-radius: 999px; background: rgb(7 8 10 / .72); font-family: var(--font-mono); font-size: .75rem; line-height: 1.4; color: var(--text); white-space: nowrap; opacity: 0; translate: -50% calc(-100% - 1.1rem); will-change: transform, opacity; }
-.landing-signal-dot { width: .4rem; height: .4rem; border-radius: 50%; background: var(--muted); }
-.landing-signal-label { color: var(--muted); }
-.landing-signal[data-signal='buy'] .landing-signal-dot { background: var(--green); }
-.landing-signal[data-signal='buy'] .landing-signal-label { color: var(--green); }
-.landing-signal[data-signal='sell'] .landing-signal-dot { background: var(--red); }
-.landing-signal[data-signal='sell'] .landing-signal-label { color: var(--red); }
+/* Linhas de cotação na ponta dos raios (a posição vem da cena a cada quadro). Uma faixa escura
+   suave atrás da coluna deixa o texto ler sobre os glifos do leque. */
+.landing-rows { position: absolute; inset: 0; overflow: hidden; }
+.landing-rows::before { content: ''; position: absolute; inset: 0 0 0 calc(var(--rows-x, 60vw) - 2.5rem); background: linear-gradient(90deg, transparent, rgb(7 8 10 / .62) 4rem); opacity: var(--rows-opacity, 0); }
+.landing-rows-caption { position: absolute; top: 0; left: 0; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; color: var(--dimmed); white-space: nowrap; opacity: var(--rows-opacity, 0); transform: translate(calc(var(--rows-x, 0px) + 1.1rem), calc(var(--rows-top, 0px) - 1.9rem)); }
+.landing-row { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .75rem; translate: -.25rem -50%; font-family: var(--font-mono); font-size: .75rem; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; text-shadow: 0 0 .4rem #07080a, 0 0 .15rem #07080a; will-change: transform, opacity; }
+.landing-row-dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ray); box-shadow: 0 0 0 calc(var(--pulse, 0) * .3rem) rgb(255 255 255 / .08), 0 0 calc(.25rem + var(--pulse, 0) * .6rem) var(--ray); }
+/* Larguras fixas: cada linha é posicionada sozinha, e as colunas só alinham se todas medirem igual. */
+.landing-row-pair { width: 14ch; letter-spacing: .04em; }
+.landing-row-price { width: 12ch; text-align: right; color: var(--text); }
+.landing-row-change { width: 9.5ch; text-align: right; }
+.landing-row-change.is-up { color: var(--green); }
+.landing-row-change.is-down { color: var(--red); }
+/* Sem cotação ainda: o traço fica na coluna do preço e o sinal continua alinhado. */
+.landing-row-waiting { width: 12ch; margin-right: calc(9.5ch + .75rem); text-align: right; color: var(--dimmed); }
+.landing-row-signal { font-size: .625rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.landing-row[data-signal='buy'] .landing-row-signal { color: var(--green); }
+.landing-row[data-signal='sell'] .landing-row-signal { color: var(--red); }
 
 /* Detalhe de cada parada, embaixo do parágrafo. */
 .landing-detail { margin-top: 1.75rem; }
@@ -800,7 +856,7 @@ onBeforeUnmount(() => {
   .landing-rail { display: none; }
   .landing-door { padding: 0; }
   .landing-authorship > div { grid-template-columns: 1fr; gap: .15rem; }
-  .landing-signals { display: none; }
+  .landing-rows { display: none; }
   .landing-detail { margin-top: 1.25rem; }
   .landing-spectrum { display: none; }
 }

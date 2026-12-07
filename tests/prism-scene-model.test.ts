@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
-  getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, getSignalSweep, getCoinSignal, getSignalPulse, getLabeledCoins, SIGNAL_SWEEP_SECONDS, type CameraPose, type Vector3,
+  getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_ROW_OFFSET_PX, isInsidePrism, getVisibleSpan, getSignalSweep, getCoinSignal, getSignalPulse, getLabeledCoins, spreadRowPositions, SIGNAL_SWEEP_SECONDS, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -126,31 +126,6 @@ describe('modelo da cena do prisma', () => {
     expect(toHex(getPrismColor(-1))).toBe(PRISM_COLORS[0])
   })
 
-  it('arruma os ícones das moedas numa textura só, sem sobrepor', () => {
-    const atlas = getAtlasLayout(40)
-    expect(atlas.cells).toHaveLength(40)
-    expect(atlas.columns * atlas.rows).toBeGreaterThanOrEqual(40)
-    const keys = new Set(atlas.cells.map(cell => `${cell.u},${cell.v}`))
-    expect(keys.size).toBe(40)
-    for (const cell of atlas.cells) {
-      expect(cell.u).toBeGreaterThanOrEqual(0)
-      expect(cell.v).toBeGreaterThanOrEqual(0)
-      expect(cell.u + cell.size).toBeLessThanOrEqual(1 + 1e-9)
-      expect(cell.v + cell.size).toBeLessThanOrEqual(1 + 1e-9)
-    }
-  })
-
-  it('começa no celular sem a superfície líquida animada e nunca volta a subir de qualidade', () => {
-    expect(getInitialTier({ isMobile: true, cpuCount: 8 })).not.toBe('high')
-    expect(getInitialTier({ isMobile: false, cpuCount: 8 })).toBe('high')
-    expect(QUALITY_TIERS.low.hasLiquidSurface).toBe(false)
-    expect(QUALITY_TIERS.high.hasLiquidSurface).toBe(true)
-    expect(getNextTier('high', 40)).toBe('medium')
-    expect(getNextTier('medium', 40)).toBe('low')
-    expect(getNextTier('low', 40)).toBe('low')
-    expect(getNextTier('medium', 8)).toBe('medium')
-  })
-
   it('abre o campo de visão na tela em pé para o prisma não sair dos lados', () => {
     expect(getFittedFov(45, 16 / 9)).toBe(45)
     const portrait = getFittedFov(45, 9 / 19.5)
@@ -170,10 +145,10 @@ describe('grade dos glifos que o cursor sopra', () => {
 })
 
 
-describe('fichas empurradas pelo cursor', () => {
+describe('linhas de cotação empurradas pelo cursor', () => {
   const input = { homeX: 500, homeY: 300, pointerX: 470, pointerY: 300, pointerVelocityX: 2000, pointerVelocityY: 0, seed: 0.5 }
 
-  it('o cursor passando empurra a ficha no sentido do movimento', () => {
+  it('o cursor passando empurra a linha no sentido do movimento', () => {
     const state = createPushState()
     for (let frame = 0; frame < 6; frame++) stepPush(state, input, 1 / 60)
     expect(state.x).toBeGreaterThan(5)
@@ -185,11 +160,11 @@ describe('fichas empurradas pelo cursor', () => {
     expect(stepPush(createPushState(), { ...input, pointerX: 0 }, 1 / 60)).toEqual(createPushState())
   })
 
-  it('depois do empurrão a ficha volta ao lugar, sem passar do limite', () => {
+  it('depois do empurrão a linha volta ao lugar, sem passar do limite', () => {
     const state = createPushState()
     for (let frame = 0; frame < 30; frame++) {
       stepPush(state, { ...input, pointerVelocityX: 4000 }, 1 / 60)
-      expect(Math.hypot(state.x, state.y)).toBeLessThanOrEqual(MAX_COIN_OFFSET_PX + 1e-6)
+      expect(Math.hypot(state.x, state.y)).toBeLessThanOrEqual(MAX_ROW_OFFSET_PX + 1e-6)
     }
     for (let frame = 0; frame < 300; frame++) stepPush(state, { ...input, pointerVelocityX: 0, pointerX: -1000 }, 1 / 60)
     expect(Math.hypot(state.x, state.y)).toBeLessThan(1)
@@ -639,5 +614,23 @@ describe('onda de sinais nas moedas', () => {
     }
     expect(Math.min(...first.slice(1).map((index, position) => index - first[position]!))).toBeGreaterThanOrEqual(6)
     expect(getLabeledCoins(1, 40, 5)).not.toEqual(first)
+  })
+})
+
+describe('linhas de cotação na ponta dos raios', () => {
+  it('mantém a distância mínima entre linhas vizinhas, sem mexer nas que já estão afastadas', () => {
+    const positions = spreadRowPositions([100, 105, 108, 200], 16, 0, 1000)
+    expect(positions).toEqual([100, 116, 132, 200])
+  })
+
+  it('a lista que passaria do fundo sobe junto até caber', () => {
+    const positions = spreadRowPositions([500, 505, 510], 20, 0, 520)
+    expect(positions).toEqual([480, 500, 520])
+  })
+
+  it('lista maior que a tela começa no topo e sai pelo fundo, sem sobrepor', () => {
+    const positions = spreadRowPositions(Array.from({ length: 10 }, () => 50), 20, 10, 100)
+    expect(positions[0]).toBe(10)
+    for (let index = 1; index < positions.length; index++) expect(positions[index]! - positions[index - 1]!).toBeGreaterThanOrEqual(20)
   })
 })

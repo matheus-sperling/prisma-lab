@@ -1,13 +1,13 @@
 // Cena 3D da landing com three.js: fundo preto sólido (#07080a), um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
-// leque de luz, também em ASCII e colorido, com 40 fichas, uma por moeda, cada uma na cor da sua
-// moeda. A rolagem move a câmera (setProgress), o prisma gira para o cursor e o cursor em movimento
-// sopra os glifos e empurra as fichas (setPointer); tudo volta ao lugar, e o resto anda sozinho
+// leque de luz, também em ASCII e colorido, um raio por moeda; a página desenha a cotação de cada
+// moeda na ponta do raio dela (onRows). A rolagem move a câmera (setProgress), o prisma gira para o
+// cursor e o cursor em movimento sopra os glifos e empurra as linhas (setPointer); tudo volta ao lugar, e o resto anda sozinho
 // enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, Color, DoubleSide,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
   MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
@@ -17,10 +17,10 @@ import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
-  LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
+  LIQUID_AMPLITUDE, MAX_POINTER_SPEED, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
-  getCoinSignal, getLabeledCoins, getSignalPulse, getSignalSweep,
+  INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
+  getCoinSignal, getLabeledCoins, getSignalPulse, getSignalSweep, spreadRowPositions,
   type CoinSignal, type PushState, type QualityTier,
 } from './model'
 import {
@@ -28,18 +28,26 @@ import {
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
-const ATLAS_CELL_PX = 128
-/** Moedas viajando pelos raios: entre estas distâncias do prisma, em unidades da cena. */
-const COIN_NEAR = 2.2
-const COIN_FAR = 22
-/** Raio da ficha de cada moeda, em unidades da cena. */
-const COIN_RADIUS = 0.15
-const COIN_THICKNESS = 0.035
+/** Trecho de cada raio onde a linha de cotação pode pousar, em unidades da cena a partir da saída. */
+const ROW_MIN_DISTANCE = 1.5
+const ROW_MAX_DISTANCE = 60
+/** Coluna das linhas: fração da largura da tela, e o espaço que a linha precisa à direita (px CSS). */
+const ROW_COLUMN_X = 0.6
+const ROW_WIDTH_PX = 300
+/** Distância mínima entre linhas vizinhas e margens de cima e de baixo, em px CSS. */
+const ROW_MIN_GAP_PX = 17
+const ROW_EDGE_PX = 72
+/** Busca do ponto do raio que cai na coluna: passos que crescem 25% até achar o trecho, depois bissecção. */
+const ROW_SCAN_GROWTH = 1.25
+const ROW_SEARCH_STEPS = 14
+/** As linhas acendem ao chegar ao espectro e somem antes do teste (paradas, com rampa de meia parada). */
+const ROW_FADE_IN_STOP = 2.45
+const ROW_FADE_OUT_STOP = 3.6
+const ROW_FADE_STOPS = 0.45
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
-/** Ordem de desenho: a luz (feixe, leque, pontos) antes das moedas, para nunca riscar um ícone. */
+/** Ordem de desenho: a luz (feixe, leque, pontos) depois do prisma. */
 const LIGHT_RENDER_ORDER = 1
-const COIN_RENDER_ORDER = 2
 /** O prisma em ASCII entra depois do fundo e antes da luz. */
 const PRISM_RENDER_ORDER = 0
 // O véu do lado do texto vem depois de tudo.
@@ -104,27 +112,25 @@ transformed += normalize(normal) * liquid(position) * ${LIQUID_AMPLITUDE.toFixed
 /** Cursor fora da janela: o prisma volta de frente. */
 const POINTER_REST = new Vector2()
 
-/** Paradas que o foco destaca com mais do que o véu: o feixe (luz), o vidro (prisma) e as moedas (espectro). */
+/** Paradas que o foco destaca com mais do que o véu: o feixe (luz) e o vidro (prisma). No espectro, quem acende são as linhas de cotação. */
 const LIGHT_STOP = 1
 const PRISM_STOP = 2
-const SPECTRUM_STOP = 3
 /** Quanto o feixe e o vidro acendem na parada deles. */
 const BEAM_HIGHLIGHT = 0.5
 /** Foco mais fraco no celular, onde o texto já fica por cima da cena. */
 const NARROW_FOCUS_SCALE = 0.5
-/** Etiquetas de sinal por volta da onda, e só do lado da cena (fora do véu do texto). */
-const SIGNAL_LABEL_COUNT = 5
-const SIGNAL_LABEL_MIN_X = 0.45
-/** Moeda abaixo desta opacidade (nascendo ou sumindo no raio) não ganha etiqueta. */
-const SIGNAL_MIN_COIN_OPACITY = 0.6
-/** Quanto a ficha cresce e brilha quando a onda passa por ela. */
-const COIN_PULSE_SCALE = 0.35
-const COIN_PULSE_GLOW = 4
+/** Com "reduzir movimento" não há onda: estas moedas ficam com o sinal de exemplo aceso. */
+const STILL_SIGNAL_COUNT = 5
+/** Brilho da onda acima do qual a linha mostra o sinal de exemplo. */
+const ROW_SIGNAL_PULSE = 0.2
 
-/** Etiqueta de sinal sobre uma moeda, em px CSS do canvas (y para baixo), com a opacidade dela (0..1). */
-export interface SceneSignal { asset: string; signal: CoinSignal; x: number; y: number; opacity: number }
+/**
+ * Linha de cotação da moeda `index` (ordem de PORTFOLIO e dos raios), em px CSS do canvas (y para
+ * baixo): opacidade 0..1, brilho da onda 0..1 e o sinal de exemplo aceso, se houver.
+ */
+export interface SceneRow { index: number; x: number; y: number; opacity: number; pulse: number; signal: CoinSignal | null }
 
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onSignals?: (signals: SceneSignal[]) => void; isReduced: boolean }
+export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onRows?: (rows: readonly SceneRow[]) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -207,15 +213,14 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  private coins: { token: Group; film: MeshPhysicalMaterial; baseEmissive: Color; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
-  private coinPhases: number[] = []
-  /** Empurrão do cursor em cada ficha, em px CSS na tela (mesma física do sopro dos glifos). */
-  private coinPushes: PushState[] = []
-  private coinHome = new Vector3()
-  private coinScreen = new Vector3()
-  private cameraRight = new Vector3()
-  private cameraUp = new Vector3()
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
+  /** Uma linha de cotação por raio, reaproveitada a cada quadro. */
+  private rows: SceneRow[] = this.rays.map((_, index) => ({ index, x: 0, y: 0, opacity: 0, pulse: 0, signal: null }))
+  /** Empurrão do cursor em cada linha, em px CSS na tela (mesma física do sopro dos glifos). */
+  private rowPushes: PushState[] = this.rays.map(() => createPushState())
+  private rowPoint = new Vector3()
+  private rowPositions: number[] = []
+  private rowIndexes: number[] = []
   private progress = 0
   private isReduced: boolean
   private isVisible = !document.hidden
@@ -229,16 +234,15 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private onFallback: () => void
   private onReady: () => void
-  private onSignals?: (signals: SceneSignal[]) => void
-  private signals: SceneSignal[] = []
-  private hasSignals = false
+  private onRows?: (rows: readonly SceneRow[]) => void
+  private hasRows = false
   private focusPoint = new Vector3()
   private cssSize = new Vector2(1, 1)
 
-  constructor({ onFallback, onReady, onSignals, isReduced }: PrismSceneOptions) {
+  constructor({ onFallback, onReady, onRows, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
     this.onReady = onReady
-    this.onSignals = onSignals
+    this.onRows = onRows
     this.isReduced = isReduced
     const isMobile = matchMedia('(pointer: coarse)').matches
     this.tier = getInitialTier({ isMobile, cpuCount: navigator.hardwareConcurrency ?? 4 })
@@ -286,7 +290,6 @@ export class PrismScene {
     this.buildPrism()
     this.buildBeam()
     this.buildRays()
-    this.buildCoins()
     this.buildVeil()
   }
 
@@ -777,152 +780,83 @@ export class PrismScene {
   }
 
   /**
-   * Uma ficha por moeda viajando no seu raio: disco fino na cor da moeda com o ícone na face (os ícones vêm de /coins num atlas só), sempre virada para a câmera.
+   * Linhas de cotação: cada raio cruza a coluna das linhas (ROW_COLUMN_X) num ponto, achado por busca
+   * binária ao longo do raio; ali fica a linha da moeda. As vizinhas se afastam o mínimo para não se
+   * sobrepor, e o cursor em movimento as empurra (stepPush), em px CSS. Com "reduzir movimento"
+   * (deltaSeconds 0 e sem onda) ficam paradas, com o sinal de exemplo aceso em poucas moedas.
    */
-  private buildCoins() {
-    const layout = getAtlasLayout(PORTFOLIO.length)
-    const atlas = document.createElement('canvas')
-    atlas.width = atlas.height = Math.max(layout.columns, layout.rows) * ATLAS_CELL_PX
-    const context = atlas.getContext('2d')!
-    const texture = this.track(new CanvasTexture(atlas))
-    texture.colorSpace = SRGBColorSpace
-    const group = new Group()
-    const maps: Texture[] = []
-    const discGeometry = this.track(new CylinderGeometry(COIN_RADIUS, COIN_RADIUS, COIN_THICKNESS, 40, 1))
-    discGeometry.rotateX(Math.PI / 2)
-    const faceGeometry = this.track(new CircleGeometry(COIN_RADIUS * 0.8, 40))
-    PORTFOLIO.forEach((coin, index) => {
-      const cell = layout.cells[index]!
-      // Corpo na cor da moeda (lida do próprio ícone ao carregar), com só um brilho de película por cima.
-      const film = this.track(new MeshPhysicalMaterial({
-        color: new Color().setRGB(...NEUTRAL_COIN_COLOR, SRGBColorSpace), metalness: 0.55, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06,
-        iridescence: 0.25, iridescenceIOR: 1.35, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620,
-        transparent: true, opacity: 0,
-      }))
-      const baseEmissive = new Color(0, 0, 0)
-      const image = new Image()
-      image.decoding = 'async'
-      image.onload = () => {
-        const size = cell.size * atlas.width
-        const x = cell.u * atlas.width
-        const y = cell.v * atlas.height
-        context.save()
-        context.beginPath()
-        context.arc(x + size / 2, y + size / 2, size / 2 - 4, 0, Math.PI * 2)
-        context.clip()
-        context.drawImage(image, x + 4, y + 4, size - 8, size - 8)
-        context.restore()
-        try {
-          const color = getCoinColor(context.getImageData(x, y, size, size).data)
-          film.color.setRGB(...color, SRGBColorSpace)
-          // Um pouco de luz própria: a cor lê sobre a névoa mesmo de costas para o estúdio.
-          film.emissive.setRGB(...color, SRGBColorSpace).multiplyScalar(0.18)
-          baseEmissive.copy(film.emissive)
-        }
-        catch {
-          // Canvas sem leitura (raro): a ficha fica neutra.
-        }
-        // Os recortes são clones da mesma textura: cada um precisa saber que a imagem mudou.
-        for (const map of maps) map.needsUpdate = true
-        this.needsRender = true
-      }
-      image.src = `/coins/${coin.asset.toLowerCase()}.webp`
-      // Cada face usa a mesma imagem com um recorte próprio (o clone não copia os pixels).
-      const map = this.track(texture.clone())
-      map.repeat.set(cell.size, cell.size)
-      map.offset.set(cell.u, 1 - cell.v - cell.size)
-      maps.push(map)
-      const face = this.track(new MeshBasicMaterial({ map, transparent: true, opacity: 0, toneMapped: false, depthWrite: false }))
-      const token = new Group()
-      const disc = new Mesh(discGeometry, film)
-      const icon = new Mesh(faceGeometry, face)
-      icon.position.z = COIN_THICKNESS / 2 + 0.002
-      disc.renderOrder = COIN_RENDER_ORDER
-      icon.renderOrder = COIN_RENDER_ORDER + 1
-      token.add(disc, icon)
-      this.coins.push({ token, film, baseEmissive, materials: [film, face] })
-      this.coinPhases.push((index * 0.618) % 1)
-      this.coinPushes.push(createPushState())
-      group.add(token)
-    })
-    this.scene.add(group)
-  }
-
-  /**
-   * Fichas no raio, empurradas pelo cursor em movimento: o lugar da ficha é projetado na tela, o
-   * empurrão anda em px CSS (stepPush) e volta ao mundo no plano da câmera, na profundidade da ficha.
-   * Com "reduzir movimento" (deltaSeconds 0 e cursor ignorado) as fichas ficam no lugar.
-   */
-  private placeCoins(time: number, deltaSeconds: number, isAnimated: boolean, spectrumFocus: number) {
+  private placeRows(time: number, deltaSeconds: number, isAnimated: boolean) {
     const width = this.canvas.clientWidth || 1
     const height = this.canvas.clientHeight || 1
-    const isPushing = isAnimated && this.hasPointer
-    this.camera.updateMatrixWorld()
-    this.cameraRight.setFromMatrixColumn(this.camera.matrixWorld, 0)
-    this.cameraUp.setFromMatrixColumn(this.camera.matrixWorld, 1)
-    const viewHeightPerDistance = 2 * Math.tan(this.camera.fov * Math.PI / 360)
-    // As moedas aparecem quando a câmera chega ao espectro e somem antes da autoria.
     const stop = this.progress * (STOP_COUNT - 1)
-    const visibility = Math.max(0, Math.min(1, stop - 2.2, 4.8 - stop))
-    const exit = new Vector3(...RAY_EXIT)
-    // Onda de sinais: varre o leque de cima para baixo; algumas moedas por volta ganham etiqueta.
-    // Com "reduzir movimento" a onda fica parada e as etiquetas da primeira volta ficam fixas.
+    const visibility = this.narrowQuery.matches ? 0 : Math.max(0, Math.min(1, (stop - ROW_FADE_IN_STOP) / ROW_FADE_STOPS + 1, (ROW_FADE_OUT_STOP - stop) / ROW_FADE_STOPS + 1)) * Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
+    for (const row of this.rows) row.opacity = 0
+    if (visibility <= 0) return
+    const columnX = Math.min(width * ROW_COLUMN_X, width - ROW_WIDTH_PX)
+    const isPushing = isAnimated && this.hasPointer
     const sweep = getSignalSweep(time)
-    const labeled = getLabeledCoins(sweep.cycle, this.coins.length, SIGNAL_LABEL_COUNT)
-    const canLabel = spectrumFocus > 0 && !this.narrowQuery.matches
-    this.signals.length = 0
-    this.coins.forEach(({ token, film, baseEmissive, materials }, index) => {
-      const ray = this.rays[index]!
-      const coinPhase = this.coinPhases[index]!
-      const phase = (coinPhase + time * 0.018) % 1
-      const distance = COIN_NEAR + phase * (COIN_FAR - COIN_NEAR)
-      token.position.copy(exit).addScaledVector(new Vector3(...ray.direction), distance)
-      token.position.y += 0.12 + Math.sin(time * 0.8 + coinPhase * 9) * 0.03
-      const push = this.coinPushes[index]!
-      this.coinHome.copy(token.position)
-      this.coinScreen.copy(this.coinHome).project(this.camera)
-      // Atrás da câmera não há o que empurrar: a ficha só volta para o lugar.
-      const isInFront = this.coinScreen.z < 1
-      const homeX = (this.coinScreen.x * 0.5 + 0.5) * width
-      const homeY = (0.5 - this.coinScreen.y * 0.5) * height
+    const stillSignals = isAnimated ? [] : getLabeledCoins(0, this.rays.length, STILL_SIGNAL_COUNT)
+    const exit = new Vector3(...RAY_EXIT)
+    this.rowPositions.length = 0
+    this.rowIndexes.length = 0
+    this.camera.updateMatrixWorld()
+    this.rays.forEach((ray, index) => {
+      const direction = new Vector3(...ray.direction)
+      const getScreenX = (distance: number) => {
+        this.rowPoint.copy(exit).addScaledVector(direction, distance).project(this.camera)
+        return this.rowPoint.z < 1 ? (this.rowPoint.x * 0.5 + 0.5) * width : Number.NaN
+      }
+      // O começo do raio pode estar atrás da câmera: anda pelo raio em passos que crescem até achar
+      // um trecho na frente dela que cruze a coluna. Raio que não cruza fica sem linha.
+      let near = Number.NaN
+      let far = Number.NaN
+      let previousX = Number.NaN
+      let previousDistance = ROW_MIN_DISTANCE
+      for (let distance = ROW_MIN_DISTANCE; distance <= ROW_MAX_DISTANCE; distance *= ROW_SCAN_GROWTH) {
+        const x = getScreenX(distance)
+        if (Number.isFinite(x) && Number.isFinite(previousX) && (previousX - columnX) * (x - columnX) <= 0) {
+          near = previousDistance
+          far = distance
+          break
+        }
+        previousX = x
+        previousDistance = distance
+      }
+      if (!Number.isFinite(near)) return
+      const isGrowing = getScreenX(far) > getScreenX(near)
+      for (let step = 0; step < ROW_SEARCH_STEPS; step++) {
+        const middle = (near + far) / 2
+        if ((getScreenX(middle) < columnX) === isGrowing) near = middle
+        else far = middle
+      }
+      this.rowPoint.copy(exit).addScaledVector(direction, (near + far) / 2).project(this.camera)
+      this.rowIndexes.push(index)
+      this.rowPositions.push((0.5 - this.rowPoint.y * 0.5) * height)
+    })
+    spreadRowPositions(this.rowPositions, ROW_MIN_GAP_PX, ROW_EDGE_PX, height - ROW_EDGE_PX)
+    this.rowIndexes.forEach((index, order) => {
+      const row = this.rows[index]!
+      const push = this.rowPushes[index]!
+      const homeY = this.rowPositions[order]!
+      const seed = (index * 0.618) % 1
       stepPush(push, {
-        homeX,
+        homeX: columnX,
         homeY,
         pointerX: this.pointerClient.x,
         pointerY: this.pointerClient.y,
-        pointerVelocityX: isPushing && isInFront ? this.pointerVelocity.x : 0,
-        pointerVelocityY: isPushing && isInFront ? this.pointerVelocity.y : 0,
-        seed: coinPhase,
+        pointerVelocityX: isPushing ? this.pointerVelocity.x : 0,
+        pointerVelocityY: isPushing ? this.pointerVelocity.y : 0,
+        seed,
       }, deltaSeconds)
-      // px CSS → unidades da cena na profundidade da ficha (y da tela para baixo, da cena para cima).
-      const depth = this.coinHome.sub(this.camera.position).dot(this.camera.getWorldDirection(this.coinScreen))
-      const unitsPerPixel = viewHeightPerDistance * Math.max(depth, 0.1) / height
-      token.position.addScaledVector(this.cameraRight, push.x * unitsPerPixel).addScaledVector(this.cameraUp, -push.y * unitsPerPixel)
-      // De frente para a câmera, balançando um pouco: o filme fino muda de cor com o ângulo.
-      token.lookAt(this.camera.position)
-      token.rotateY(Math.sin(time * 0.6 + coinPhase * 12) * 0.45)
-      token.rotateX(Math.cos(time * 0.5 + coinPhase * 7) * 0.2)
-      // Empurrada, a ficha tomba um pouco para o lado em que foi.
-      token.rotateZ(-push.velocityX * 0.0004)
-      token.rotateX(push.velocityY * 0.0004)
-      // Nasce e morre em fade nas pontas do raio.
-      const edge = Math.min(1, phase * 6, (1 - phase) * 4)
-      const opacity = visibility * edge
-      for (const material of materials) material.opacity = opacity
-      token.visible = opacity > 0.01
-      // A onda passa: a ficha cresce e acende na própria cor, e apaga devagar.
-      const rayPosition = this.coins.length > 1 ? index / (this.coins.length - 1) : 0.5
+      // A onda de sinais varre o leque de cima para baixo e acende cada linha ao passar.
+      const rayPosition = this.rays.length > 1 ? index / (this.rays.length - 1) : 0.5
       const pulse = isAnimated ? getSignalPulse(rayPosition, sweep.position) : 0
-      token.scale.setScalar(1 + pulse * COIN_PULSE_SCALE)
-      film.emissive.copy(baseEmissive).multiplyScalar(1 + pulse * COIN_PULSE_GLOW)
-      if (!canLabel || !isInFront || opacity < SIGNAL_MIN_COIN_OPACITY || !labeled.includes(index)) return
-      const x = homeX + push.x
-      const y = homeY + push.y
-      if (x < width * SIGNAL_LABEL_MIN_X || x > width || y < 0 || y > height) return
-      // Etiqueta nasce com a onda e some com o brilho; parada, fica acesa.
-      const labelOpacity = isAnimated ? Math.min(1, pulse * 2.5) : 1
-      if (labelOpacity <= 0.01) return
-      this.signals.push({ asset: PORTFOLIO[index]!.asset, signal: getCoinSignal(index, sweep.cycle), x, y, opacity: labelOpacity * spectrumFocus })
+      const hasSignal = isAnimated ? pulse > ROW_SIGNAL_PULSE : stillSignals.includes(index)
+      row.x = columnX + push.x
+      row.y = homeY + push.y
+      row.opacity = visibility
+      row.pulse = pulse
+      row.signal = hasSignal ? getCoinSignal(index, isAnimated ? sweep.cycle : 0) : null
     })
   }
 
@@ -1067,7 +1001,7 @@ export class PrismScene {
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
     for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
-    this.placeCoins(time, isAnimated ? deltaSeconds : 0, isAnimated, getFocus(SPECTRUM_STOP))
+    this.placeRows(time, isAnimated ? deltaSeconds : 0, isAnimated)
     // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
     this.renderer.setRenderTarget(this.prismTarget)
     this.renderer.setClearColor(0x000000, 0)
@@ -1085,7 +1019,7 @@ export class PrismScene {
       this.canvas.dataset.ready = ''
       this.onReady()
     }
-    this.reportSignals()
+    this.reportRows()
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
@@ -1110,13 +1044,13 @@ export class PrismScene {
     return { stop: anchor.stop, strength }
   }
 
-  /** Avisa a página das etiquetas de sinal do quadro; sem nenhuma, avisa uma vez só. */
-  private reportSignals() {
-    if (!this.onSignals) return
-    const hasSignals = this.signals.length > 0
-    if (!hasSignals && !this.hasSignals) return
-    this.hasSignals = hasSignals
-    this.onSignals(this.signals)
+  /** Avisa a página das linhas de cotação do quadro; com todas apagadas, avisa uma vez só. */
+  private reportRows() {
+    if (!this.onRows) return
+    const hasRows = this.rows.some(row => row.opacity > 0)
+    if (!hasRows && !this.hasRows) return
+    this.hasRows = hasRows
+    this.onRows(this.rows)
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */

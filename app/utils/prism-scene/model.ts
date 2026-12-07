@@ -371,17 +371,6 @@ export function getRayLayout(count: number, spread: number, baseAngle = 0): Ray[
   })
 }
 
-export interface AtlasCell { u: number; v: number; size: number }
-
-/** Grade quadrada para desenhar os ícones das moedas numa textura só (u, v e lado em 0..1). */
-export function getAtlasLayout(count: number) {
-  const columns = Math.ceil(Math.sqrt(count))
-  const rows = Math.ceil(count / columns)
-  const size = 1 / Math.max(columns, rows)
-  const cells: AtlasCell[] = Array.from({ length: count }, (_, index) => ({ u: (index % columns) * size, v: Math.floor(index / columns) * size, size }))
-  return { columns, rows, cells }
-}
-
 export type QualityTier = 'high' | 'medium' | 'low'
 
 /**
@@ -424,16 +413,16 @@ export const SCATTER_STRENGTH = 13
 export const SCATTER_RETURN_SECONDS = 1.2
 /** Velocidade do cursor, em px CSS por segundo, acima da qual o sopro não cresce mais. */
 export const MAX_POINTER_SPEED = 4000
-/** As fichas sentem o sopro num raio um pouco maior que os glifos (são alvos maiores na tela). */
-export const COIN_PUSH_RADIUS_PX = 160
-/** Até onde uma ficha empurrada pode ir, em px CSS: sai do caminho sem fugir do raio. */
-export const MAX_COIN_OFFSET_PX = 260
+/** As linhas de cotação sentem o sopro num raio um pouco maior que os glifos. */
+export const ROW_PUSH_RADIUS_PX = 160
+/** Até onde uma linha empurrada pode ir, em px CSS: sai do caminho sem fugir do raio. */
+export const MAX_ROW_OFFSET_PX = 260
 
-/** Ficha empurrada: deslocamento em relação ao lugar dela no raio e velocidade, em px CSS (y para baixo). */
+/** Linha empurrada: deslocamento em relação ao lugar dela no raio e velocidade, em px CSS (y para baixo). */
 export interface PushState { x: number; y: number; velocityX: number; velocityY: number }
 
 export interface PushInput {
-  /** Lugar da ficha na tela, sem o empurrão (px CSS). */
+  /** Lugar da linha na tela, sem o empurrão (px CSS). */
   homeX: number
   homeY: number
   /** Cursor e sua velocidade (px CSS e px CSS por segundo); velocidade zero não empurra. */
@@ -441,16 +430,16 @@ export interface PushInput {
   pointerY: number
   pointerVelocityX: number
   pointerVelocityY: number
-  /** 0..1 por ficha: cada uma pega uma fração diferente do sopro e volta no seu ritmo. */
+  /** 0..1 por linha: cada uma pega uma fração diferente do sopro e volta no seu ritmo. */
   seed: number
 }
 
 export const createPushState = (): PushState => ({ x: 0, y: 0, velocityX: 0, velocityY: 0 })
 
 /**
- * Um passo do empurrão de uma ficha, a mesma física do sopro dos glifos (SCATTER_SIMULATION_FRAGMENT):
+ * Um passo do empurrão de uma linha de cotação, a mesma física do sopro dos glifos (SCATTER_SIMULATION_FRAGMENT):
  * o cursor em movimento empurra no sentido dele e um pouco para fora, e uma mola quase crítica traz
- * a ficha de volta. Muda e devolve `state`.
+ * a linha de volta. Muda e devolve `state`.
  */
 export function stepPush(state: PushState, input: PushInput, deltaSeconds: number): PushState {
   const delta = Math.min(1 / 30, Math.max(0, deltaSeconds))
@@ -458,7 +447,7 @@ export function stepPush(state: PushState, input: PushInput, deltaSeconds: numbe
   const fromPointerX = input.homeX + state.x - input.pointerX
   const fromPointerY = input.homeY + state.y - input.pointerY
   const reach = Math.hypot(fromPointerX, fromPointerY)
-  const linear = 1 - smoothstep(clamp(reach / COIN_PUSH_RADIUS_PX, 0, 1))
+  const linear = 1 - smoothstep(clamp(reach / ROW_PUSH_RADIUS_PX, 0, 1))
   const falloff = linear * linear
   const speed = Math.hypot(input.pointerVelocityX, input.pointerVelocityY)
   const outwardX = reach > 0.001 ? fromPointerX / reach : 0
@@ -472,9 +461,9 @@ export function stepPush(state: PushState, input: PushInput, deltaSeconds: numbe
   state.x += state.velocityX * delta
   state.y += state.velocityY * delta
   const offset = Math.hypot(state.x, state.y)
-  if (offset > MAX_COIN_OFFSET_PX) {
-    state.x *= MAX_COIN_OFFSET_PX / offset
-    state.y *= MAX_COIN_OFFSET_PX / offset
+  if (offset > MAX_ROW_OFFSET_PX) {
+    state.x *= MAX_ROW_OFFSET_PX / offset
+    state.y *= MAX_ROW_OFFSET_PX / offset
   }
   return state
 }
@@ -491,50 +480,22 @@ export function getScatterGrid(width: number, height: number, cell: number) {
   return { columns, rows, count: columns * rows }
 }
 
-/** Cor neutra das fichas antes de o ícone carregar e para ícones sem cor. */
-export const NEUTRAL_COIN_COLOR: Color = [0.79, 0.81, 0.85]
-/** Brilho mínimo (luminância 0..1) da ficha: as escuras ainda aparecem sobre a névoa. */
-const MIN_COIN_LUMINANCE = 0.32
-
-const getLuminance = ([red, green, blue]: Color) => 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
 /**
- * Cor de uma moeda a partir dos pixels RGBA do seu ícone: média dos pixels opacos ponderada pela
- * saturação, sem o quase branco e o quase preto (letras e contornos). Ícone sem cor (cinza) fica
- * com a média opaca; sem nenhum pixel opaco, a cor neutra. Clareia até um brilho mínimo.
+ * Linhas de cotação na ponta dos raios, em ordem de raio (de cima para baixo): cada uma desce o
+ * mínimo para ficar a `minGap` px da anterior e, se a última passar de `maxY`, todas sobem juntas
+ * até caber, sem subir acima de `minY`. Muda e devolve `positions` (y em px CSS).
  */
-export function getCoinColor(pixels: Uint8ClampedArray): Color {
-  const saturated = [0, 0, 0]
-  let saturatedWeight = 0
-  const opaque = [0, 0, 0]
-  let opaqueCount = 0
-  for (let index = 0; index + 3 < pixels.length; index += 4) {
-    if (pixels[index + 3]! < 200) continue
-    const red = pixels[index]! / 255
-    const green = pixels[index + 1]! / 255
-    const blue = pixels[index + 2]! / 255
-    opaque[0]! += red
-    opaque[1]! += green
-    opaque[2]! += blue
-    opaqueCount++
-    const max = Math.max(red, green, blue)
-    const min = Math.min(red, green, blue)
-    if (max < 0.12 || min > 0.9) continue
-    const saturation = max === 0 ? 0 : (max - min) / max
-    if (saturation < 0.2) continue
-    const weight = saturation * saturation
-    saturated[0]! += red * weight
-    saturated[1]! += green * weight
-    saturated[2]! += blue * weight
-    saturatedWeight += weight
+export function spreadRowPositions(positions: number[], minGap: number, minY: number, maxY: number): number[] {
+  const count = positions.length
+  if (!count) return positions
+  positions[0] = Math.max(positions[0]!, minY)
+  for (let index = 1; index < count; index++) positions[index] = Math.max(positions[index]!, positions[index - 1]! + minGap)
+  positions[count - 1] = Math.min(positions[count - 1]!, maxY)
+  for (let index = count - 2; index >= 0; index--) positions[index] = Math.min(positions[index]!, positions[index + 1]! - minGap)
+  // Lista maior que a tela: o topo vence e o fim sai pela borda de baixo.
+  if (positions[0]! < minY) {
+    positions[0] = minY
+    for (let index = 1; index < count; index++) positions[index] = Math.max(positions[index]!, positions[index - 1]! + minGap)
   }
-  let color: Color
-  if (saturatedWeight > 0) color = saturated.map(value => value / saturatedWeight) as Color
-  else if (opaqueCount > 0) color = opaque.map(value => value / opaqueCount) as Color
-  else return NEUTRAL_COIN_COLOR
-  const luminance = getLuminance(color)
-  if (luminance >= MIN_COIN_LUMINANCE) return color
-  // Mistura com branco o bastante para chegar ao brilho mínimo, mantendo o matiz.
-  const amount = (MIN_COIN_LUMINANCE - luminance) / (1 - luminance)
-  return color.map(value => value + (1 - value) * amount) as Color
+  return positions
 }
