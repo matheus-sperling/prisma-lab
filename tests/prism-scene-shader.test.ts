@@ -99,7 +99,7 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('hasPrism')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('BEAM_LENGTH_WORLD')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('EXIT_TRANSIT_LENGTH_WORLD')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.78, arrivedSeed)')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.08, arrivedSeed)')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('step(0.45,')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('flicker')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('iridescence(')
@@ -165,8 +165,8 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
   it('os dados de mercado correm pelo feixe só como candles verdes e vermelhos, sem candle branco', () => {
     expect(BEAM_CELL_VERTEX).toContain('varying vec3 vInk')
     expect(BEAM_CELL_FRAGMENT).toContain('vInk')
-    expect(BEAM_CELL_VERTEX).toContain('step(0.78, arrivedSeed)')
-    expect(BEAM_CELL_VERTEX).toContain('step(0.78, pulseSeed)')
+    expect(BEAM_CELL_VERTEX).toContain('step(0.08, arrivedSeed)')
+    expect(BEAM_CELL_VERTEX).toContain('step(0.08, pulseSeed)')
     expect(BEAM_CELL_VERTEX).not.toContain('step(0.45,')
   })
 

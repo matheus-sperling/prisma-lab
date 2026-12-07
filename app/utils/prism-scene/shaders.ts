@@ -288,7 +288,7 @@ void main() {
         float blockPhase = fract(exitPhase);
         float arrivedIndex = floor(exitPhase) + step(0.32, blockPhase);
         float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-        float isPulse = step(0.78, arrivedSeed);
+        float isPulse = step(0.08, arrivedSeed);
         float age = fract(0.32 - blockPhase);
         float fade = (1.0 - age) * (1.0 - age);
         // Ponto quente estável: só pisca e dispara onda quando um candle verde ou vermelho entra.
@@ -415,9 +415,10 @@ ${CELL_HASH}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
-// Só existem candles verdes e vermelhos (nunca candle branco), saturados para a cor não lavar na mistura aditiva.
+// Só existem candles verdes e vermelhos (nunca candle branco), meio a meio e saturados para a cor não lavar na mistura aditiva.
+// O feixe vem lotado: quase todo bloco (92%) é um candle, numa fila densa e sem trégua até o prisma.
 vec3 getPulseInk(float pulseSeed) {
-  return pulseSeed > 0.89 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
+  return pulseSeed > 0.54 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
 }
 void main() {
   vec2 cellIndex = position.xy;
@@ -479,7 +480,7 @@ void main() {
       float blockPhase = fract(entryPhase);
       float arrivedIndex = floor(entryPhase) + step(0.32, blockPhase);
       float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-      float isPulse = step(0.78, arrivedSeed);
+      float isPulse = step(0.08, arrivedSeed);
       float age = fract(0.32 - blockPhase);
       float fade = (1.0 - age) * (1.0 - age);
       // Ponto quente: núcleo aceso que pisca quando o pulso bate e esmaece até pontos, sem sorteio por casa.
@@ -504,7 +505,7 @@ void main() {
   float pulseIndex = floor(pulsePhase);
   float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
   float inPulse = fract(pulsePhase);
-  float pulse = step(0.78, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * (1.0 - smoothstep(0.35, 0.65, inPulse));
+  float pulse = step(0.08, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * (1.0 - smoothstep(0.35, 0.65, inPulse));
   vInk = getPulseInk(pulseSeed);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
