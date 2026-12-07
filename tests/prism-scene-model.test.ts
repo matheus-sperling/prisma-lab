@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
+  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, RAY_SPREAD, STOP_COUNT, QUALITY_TIERS,
   getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS,
-  MAX_RAY_LABELS, composeRayLabelLayout, type CameraPose, type RayLabelCandidate, type RayLabelPlacement, type Vector3,
+  MAX_RAY_LABELS, RAY_FEATURED_HYSTERESIS_PERCENT, composeFixedRayAnchors, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -568,6 +568,29 @@ describe('o mercado no leque', () => {
   it('etiqueta as maiores altas e as maiores quedas, na ordem dos raios', () => {
     expect(getRayMarket([1, 9, -4, 3, -1, 6, null, -7, 0.5], 2).labeled).toEqual([1, 2, 5, 7])
   })
+
+  it('aplica histerese no Top 6 para evitar troca nervosa por oscilações mínimas, mas cede quando a margem é superada, o sinal inverte ou o valor some', () => {
+    expect(RAY_FEATURED_HYSTERESIS_PERCENT).toBeCloseTo(0.25)
+    // Estado anterior: altas [0 (+5,30%), 1 (+6,00%)], quedas [2 (-4,00%), 4 (-3,50%)].
+    const initial = getRayMarket([5.3, 6.0, -4.0, 5.1, -3.5, -3.4], 2)
+    expect(initial.labeled).toEqual([0, 1, 2, 4])
+
+    // Desafiante de alta 3 (+5,45%) e de queda 5 (-3,65%) ficam dentro da margem de 0,25 p.p.: incumbentes 0 e 4 seguram.
+    const smallTick = getRayMarket([5.3, 6.0, -4.0, 5.45, -3.5, -3.65], 2, initial)
+    expect(smallTick.labeled).toEqual([0, 1, 2, 4])
+
+    // Desafiante de alta 3 (+5,60%) e de queda 5 (-3,80%) superam 0,25 p.p.: assumem os lugares.
+    const clearLead = getRayMarket([5.3, 6.0, -4.0, 5.6, -3.5, -3.8], 2, initial)
+    expect(clearLead.labeled).toEqual([1, 2, 3, 5])
+
+    // Ex-alta 0 vira queda leve (-0,10%) e ex-queda 4 vira alta leve (+0,10%): perdem incumbência sem bônus no lado oposto.
+    const flipped = getRayMarket([-0.1, 6.0, -4.0, 5.1, 0.1, -0.2], 2, initial)
+    expect(flipped.labeled).toEqual([1, 2, 3, 5])
+
+    // Incumbente que zera ou perde cotação (null) cede imediatamente.
+    const dropped = getRayMarket([0, 6.0, null, 5.1, -3.5, -3.4], 2, initial)
+    expect(dropped.labeled).toEqual([1, 3, 4, 5])
+  })
 })
 
 describe('candles correndo pelos raios', () => {
@@ -588,22 +611,19 @@ describe('candles correndo pelos raios', () => {
   })
 })
 
-describe('posicionamento sem colisão das etiquetas ao longo dos raios', () => {
-  function getCorners(placement: RayLabelPlacement) {
-    const cosAngle = Math.cos(placement.angle)
-    const sinAngle = Math.sin(placement.angle)
-    return [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ].map(([signX, signY]) => ({
-      x: placement.centerX + cosAngle * signX! * placement.halfLength - sinAngle * signY! * placement.halfHeight,
-      y: placement.centerY + sinAngle * signX! * placement.halfLength + cosAngle * signY! * placement.halfHeight,
+describe('âncoras 3D fixas das 40 moedas ao longo dos raios', () => {
+  interface ProjectedBox { centerX: number; centerY: number; angle: number; halfLength: number; halfHeight: number }
+
+  function getCorners(box: ProjectedBox) {
+    const cosAngle = Math.cos(box.angle)
+    const sinAngle = Math.sin(box.angle)
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([signX, signY]) => ({
+      x: box.centerX + cosAngle * signX! * box.halfLength - sinAngle * signY! * box.halfHeight,
+      y: box.centerY + sinAngle * signX! * box.halfLength + cosAngle * signY! * box.halfHeight,
     }))
   }
 
-  function hasCollision(first: RayLabelPlacement, second: RayLabelPlacement) {
+  function hasCollision(first: ProjectedBox, second: ProjectedBox) {
     const axes = [first.angle, first.angle + Math.PI / 2, second.angle, second.angle + Math.PI / 2]
       .map(angle => ({ x: Math.cos(angle), y: Math.sin(angle) }))
     const firstCorners = getCorners(first)
@@ -618,157 +638,67 @@ describe('posicionamento sem colisão das etiquetas ao longo dos raios', () => {
     return true
   }
 
-  it('distribui as etiquetas em faixas escalonadas no raio, mantendo ângulo legível e distância 3D exata', () => {
-    const candidates: RayLabelCandidate[] = [
-      { index: 4, x1: 200, y1: 180, distance1: 4, depth1: 5, x2: 1400, y2: 360, distance2: 45, depth2: 36, width: 130 },
-      // Segmento invertido (x2 < x1): o ângulo devolvido ainda precisa ficar entre -pi/2 e pi/2.
-      { index: 18, x1: 1400, y1: 620, distance1: 45, depth1: 36, x2: 200, y2: 410, distance2: 4, depth2: 5, width: 140 },
-      { index: 31, x1: 200, y1: 640, distance1: 4, depth1: 5, x2: 1400, y2: 860, distance2: 45, depth2: 36, width: 120 },
-    ]
-    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 22 })
-    expect(placements).toHaveLength(3)
-    expect(MAX_RAY_LABELS).toBe(40)
-    // Três colunas distintas nas três primeiras etiquetas.
-    expect(Math.abs(placements[0]!.centerX - placements[1]!.centerX)).toBeGreaterThan(100)
-    expect(Math.abs(placements[1]!.centerX - placements[2]!.centerX)).toBeGreaterThan(100)
-    // A etiqueta 18 cai exatamente sobre a reta do raio e recupera a distância 3D pela projeção perspectiva.
-    const second = placements[1]!
-    const expectedProgress = (second.centerX - 1400) / (200 - 1400)
-    expect(second.centerY).toBeCloseTo(620 + expectedProgress * (410 - 620), 4)
-    expect(second.angle).toBeGreaterThan(-Math.PI / 2)
-    expect(second.angle).toBeLessThan(Math.PI / 2)
-    expect(second.worldDistance).toBeCloseTo(getBeamWorldDistance(expectedProgress, 45, 4, 36, 5), 4)
-  })
-
-  it('evita colisão quando quatro raios vizinhos disputam espaço na mesma faixa vertical', () => {
-    const candidates: RayLabelCandidate[] = [0, 1, 2, 3].map(offset => ({
-      index: 10 + offset,
-      x1: 200,
-      y1: 360 + offset * 14,
-      distance1: 4,
-      depth1: 5,
-      x2: 1400,
-      y2: 500 + offset * 16,
-      distance2: 45,
-      depth2: 36,
-      width: 144,
-    }))
-    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 24, paddingPx: 8 })
-    expect(placements.length).toBeGreaterThanOrEqual(3)
-    for (let first = 0; first < placements.length; first++) {
-      for (let second = first + 1; second < placements.length; second++) {
-        expect(hasCollision(placements[first]!, placements[second]!), `colisão entre ${first} e ${second}`).toBe(false)
-      }
+  it('gera 40 distâncias 3D fixas e determinísticas que projetam sem colisão na parada do espectro, mesmo promovendo destaques no lugar', () => {
+    const rays = getRayLayout(MAX_RAY_LABELS, RAY_SPREAD, RAY_BASE_ANGLE)
+    const distances = composeFixedRayAnchors(rays)
+    expect(distances).toHaveLength(40)
+    expect(composeFixedRayAnchors(rays)).toEqual(distances)
+    for (const distance of distances) {
+      expect(Number.isFinite(distance)).toBe(true)
+      expect(distance).toBeGreaterThan(2)
     }
-  })
 
-  it('mantém os quatro cantos da cápsula rotacionada dentro da área segura à direita do texto', () => {
-    const candidates: RayLabelCandidate[] = [
-      { index: 2, x1: 100, y1: 60, distance1: 4, depth1: 5, x2: 1300, y2: 140, distance2: 45, depth2: 36, width: 160 },
-      { index: 20, x1: 100, y1: 420, distance1: 4, depth1: 5, x2: 1300, y2: 540, distance2: 45, depth2: 36, width: 160 },
-    ]
-    const placements = composeRayLabelLayout(candidates, {
-      viewportWidth: 1280,
-      viewportHeight: 800,
-      capsuleHeight: 24,
-      minLeftFraction: 0.47,
-      rightMarginPx: 54,
-      edgeMarginPx: 56,
-    })
-    expect(placements.length).toBeGreaterThan(0)
-    for (const placement of placements) {
-      for (const corner of getCorners(placement)) {
-        expect(corner.x).toBeGreaterThanOrEqual(1280 * 0.47 - 1e-4)
-        expect(corner.x).toBeLessThanOrEqual(1280 - 54 + 1e-4)
-        expect(corner.y).toBeGreaterThanOrEqual(56 - 1e-4)
-        expect(corner.y).toBeLessThanOrEqual(800 - 56 + 1e-4)
-      }
-    }
-  })
-
-  it('omite etiquetas que não cabem sem sobreposição ou ficam fora da tela', () => {
-    const candidates: RayLabelCandidate[] = [
-      // Raio fora da altura segura.
-      { index: 0, x1: 200, y1: 12, distance1: 4, depth1: 5, x2: 1400, y2: 20, distance2: 45, depth2: 36, width: 130 },
-      // Dois raios exatamente idênticos numa janela muito estreita onde só cabe uma etiqueta.
-      { index: 1, x1: 300, y1: 400, distance1: 4, depth1: 5, x2: 760, y2: 420, distance2: 45, depth2: 36, width: 220 },
-      { index: 2, x1: 300, y1: 400, distance1: 4, depth1: 5, x2: 760, y2: 420, distance2: 45, depth2: 36, width: 220 },
-    ]
-    const placements = composeRayLabelLayout(candidates, { viewportWidth: 760, viewportHeight: 720, capsuleHeight: 24 })
-    expect(placements.map(item => item.index)).toEqual([1])
-  })
-
-  it('respeita o teto MAX_RAY_LABELS e devolve vazio para tela ou largura inválidas', () => {
-    const manyCandidates: RayLabelCandidate[] = Array.from({ length: 45 }, (_, index) => ({
-      index,
-      x1: 200,
-      y1: 50 + index * 24,
-      distance1: 4,
-      depth1: 5,
-      x2: 1400,
-      y2: 70 + index * 24,
-      distance2: 45,
-      depth2: 36,
-      width: 52,
-      height: 12,
-      tier: 'secondary',
-    }))
-    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 1440, viewportHeight: 1200, capsuleHeight: 16 })).toHaveLength(MAX_RAY_LABELS)
-    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 0, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
-    expect(composeRayLabelLayout([{ ...manyCandidates[0]!, width: Number.NaN }], { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
-  })
-
-  it('prioriza os 6 destaques sobre as 34 secundárias e encaixa as 40 moedas na câmera real do espectro sem colisões', () => {
+    // Projeta as 40 âncoras 3D na câmera canônica de stop 3 (1440×900) com largura cheia de destaque em TODOS os 40 raios,
+    // provando ausência de colisão para qualquer combinação possível de Top 6 (inclusive raios vizinhos).
     const aspect = 1440 / 900
     const pose = getCameraPose(stopProgress(3), aspect)
-    const rays = getRayLayout(40, 0.5, RAY_BASE_ANGLE)
-    const featuredIndices = new Set([5, 12, 24, 31, 33, 37])
-    const candidates: RayLabelCandidate[] = []
-
-    rays.forEach((ray, index) => {
-      const pointAt = (distance: number): Vector3 => [
+    const boxes: ProjectedBox[] = rays.map((ray, index) => {
+      const distance = distances[index]!
+      const anchorPoint: Vector3 = [
         RAY_EXIT[0] + ray.direction[0] * distance,
         RAY_EXIT[1] + ray.direction[1] * distance,
         RAY_EXIT[2] + ray.direction[2] * distance,
       ]
-      const near = project(pointAt(3), pose, aspect)
-      const far = project(pointAt(45), pose, aspect)
-      const isFeatured = featuredIndices.has(index)
-      candidates.push({
-        index,
-        x1: (near.x * 0.5 + 0.5) * 1440,
-        y1: (0.5 - near.y * 0.5) * 900,
-        distance1: 3,
-        depth1: near.depth,
-        x2: (far.x * 0.5 + 0.5) * 1440,
-        y2: (0.5 - far.y * 0.5) * 900,
-        distance2: 45,
-        depth2: far.depth,
-        width: isFeatured ? 124 : 46,
-        height: isFeatured ? 15 : 12,
-        tier: isFeatured ? 'featured' : 'secondary',
-      })
+      const tipPoint: Vector3 = [
+        anchorPoint[0] + ray.direction[0] * 0.5,
+        anchorPoint[1] + ray.direction[1] * 0.5,
+        anchorPoint[2] + ray.direction[2] * 0.5,
+      ]
+      const screen = project(anchorPoint, pose, aspect)
+      const tip = project(tipPoint, pose, aspect)
+      expect(screen.depth, `raio ${index}`).toBeGreaterThan(0.2)
+      const centerX = (screen.x * 0.5 + 0.5) * 1440
+      const centerY = (0.5 - screen.y * 0.5) * 900
+      const tipX = (tip.x * 0.5 + 0.5) * 1440
+      const tipY = (0.5 - tip.y * 0.5) * 900
+      let angle = Math.atan2(tipY - centerY, tipX - centerX)
+      if (angle > Math.PI / 2) angle -= Math.PI
+      if (angle < -Math.PI / 2) angle += Math.PI
+      return {
+        centerX,
+        centerY,
+        angle,
+        halfLength: 124 * 0.5,
+        halfHeight: 15 * 0.5,
+      }
     })
 
-    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 15 })
-    const placedFeatured = placements.filter(item => item.tier === 'featured')
-    // Todos os 6 destaques entram com prioridade e as 40 moedas cabem no leque em 1440×900 sem sobreposição.
-    expect(placedFeatured).toHaveLength(6)
-    expect(placements.length).toBeGreaterThanOrEqual(38)
-    for (let first = 0; first < placements.length; first++) {
-      for (let second = first + 1; second < placements.length; second++) {
-        expect(hasCollision(placements[first]!, placements[second]!), `colisão entre ${placements[first]!.index} e ${placements[second]!.index}`).toBe(false)
+    for (let index = 0; index < boxes.length; index++) {
+      for (const corner of getCorners(boxes[index]!)) {
+        expect(corner.x, `raio ${index} fora à esquerda`).toBeGreaterThanOrEqual(1440 * 0.42)
+        expect(corner.x, `raio ${index} fora à direita`).toBeLessThanOrEqual(1440 - 44)
+        expect(corner.y, `raio ${index} fora em cima`).toBeGreaterThanOrEqual(24)
+        expect(corner.y, `raio ${index} fora embaixo`).toBeLessThanOrEqual(900 - 24)
+      }
+    }
+    for (let first = 0; first < boxes.length; first++) {
+      for (let second = first + 1; second < boxes.length; second++) {
+        expect(hasCollision(boxes[first]!, boxes[second]!), `colisão entre raios ${first} e ${second}`).toBe(false)
       }
     }
   })
 
-  it('aloca destaque antes de secundária mesmo quando ambos disputam o mesmo raio', () => {
-    const candidates: RayLabelCandidate[] = [
-      { index: 1, x1: 300, y1: 420, distance1: 4, depth1: 5, x2: 760, y2: 440, distance2: 45, depth2: 36, width: 200, height: 12, tier: 'secondary' },
-      { index: 2, x1: 300, y1: 420, distance1: 4, depth1: 5, x2: 760, y2: 440, distance2: 45, depth2: 36, width: 200, height: 15, tier: 'featured' },
-    ]
-    const placements = composeRayLabelLayout(candidates, { viewportWidth: 760, viewportHeight: 720, capsuleHeight: 15 })
-    expect(placements.map(item => item.index)).toEqual([2])
-    expect(placements[0]!.tier).toBe('featured')
+  it('devolve lista vazia quando não há raios', () => {
+    expect(composeFixedRayAnchors([])).toEqual([])
   })
 })

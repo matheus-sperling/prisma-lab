@@ -275,6 +275,8 @@ export function getStopAnchor(progress: number): { stop: number; point: Vector3;
 
 /** Variação de 24 h (em %) abaixo da qual a escala do leque não desce: num dia parado, nenhum raio acende demais. */
 export const MIN_RAY_SCALE_PERCENT = 3
+/** Margem mínima (em pontos percentuais) para uma moeda desbancar quem já está no Top 6, evitando pisca-pisca por 0,01%. */
+export const RAY_FEATURED_HYSTERESIS_PERCENT = 0.25
 
 /** O mercado lido pelo leque: brilho (0..1) e direção de cada raio, e as moedas que ganham etiqueta. */
 export interface RayMarket { strengths: number[]; isUp: boolean[]; hasData: boolean[]; labeled: number[] }
@@ -282,20 +284,43 @@ export interface RayMarket { strengths: number[]; isUp: boolean[]; hasData: bool
 /**
  * Brilho de cada raio pela variação de 24 h da moeda dele (`null` = sem cotação ainda). A maior
  * variação do momento acende por inteiro (escala nunca abaixo de MIN_RAY_SCALE_PERCENT) e a raiz
- * deixa as pequenas ainda visíveis. Etiqueta: as `labelCount` maiores altas e as maiores quedas.
+ * deixa as pequenas ainda visíveis. Etiqueta: as `labelCount` maiores altas e as maiores quedas,
+ * com histerese opcional sobre o estado anterior para evitar alternância nervosa por 0,01%.
  */
-export function getRayMarket(changes: readonly (number | null)[], labelCount = 3): RayMarket {
+export function getRayMarket(
+  changes: readonly (number | null)[],
+  labelCount = 3,
+  previous?: Pick<RayMarket, 'labeled' | 'isUp'>,
+  hysteresisPercent = RAY_FEATURED_HYSTERESIS_PERCENT,
+): RayMarket {
   const valid = changes.map(change => typeof change === 'number' && Number.isFinite(change))
   const scale = Math.max(MIN_RAY_SCALE_PERCENT, ...changes.map((change, index) => valid[index] ? Math.abs(change!) : 0))
   const strengths = changes.map((change, index) => valid[index] ? Math.sqrt(Math.min(1, Math.abs(change!) / scale)) : 0)
+  const previousGains = new Set<number>()
+  const previousLosses = new Set<number>()
+  if (previous) {
+    for (const index of previous.labeled) {
+      if (previous.isUp[index]) previousGains.add(index)
+      else previousLosses.add(index)
+    }
+  }
+  const safeHysteresis = Number.isFinite(hysteresisPercent) && hysteresisPercent > 0 ? hysteresisPercent : 0
   const ranked = changes.map((change, index) => ({ change: valid[index] ? change! : 0, index })).filter(({ index }) => valid[index])
-  const gains = ranked.filter(({ change }) => change > 0).sort((a, b) => b.change - a.change).slice(0, labelCount)
-  const losses = ranked.filter(({ change }) => change < 0).sort((a, b) => a.change - b.change).slice(0, labelCount)
+  const getGainScore = (item: { change: number; index: number }) => item.change + (previousGains.has(item.index) ? safeHysteresis : 0)
+  const getLossScore = (item: { change: number; index: number }) => Math.abs(item.change) + (previousLosses.has(item.index) ? safeHysteresis : 0)
+  const gains = ranked
+    .filter(({ change }) => change > 0)
+    .sort((first, second) => getGainScore(second) - getGainScore(first) || second.change - first.change || first.index - second.index)
+    .slice(0, labelCount)
+  const losses = ranked
+    .filter(({ change }) => change < 0)
+    .sort((first, second) => getLossScore(second) - getLossScore(first) || first.change - second.change || first.index - second.index)
+    .slice(0, labelCount)
   return {
     strengths,
     isUp: changes.map((change, index) => !!valid[index] && change! >= 0),
     hasData: valid,
-    labeled: [...gains, ...losses].map(({ index }) => index).sort((a, b) => a - b),
+    labeled: [...gains, ...losses].map(({ index }) => index).sort((first, second) => first - second),
   }
 }
 
@@ -443,49 +468,43 @@ export const MAX_RAY_LABELS = 40
 
 export type RayLabelTier = 'featured' | 'secondary'
 
-const DEFAULT_LABEL_COLUMNS = [0.53, 0.68, 0.82] as const
-const FALLBACK_LABEL_COLUMNS = [0.6, 0.75, 0.48] as const
-const SECONDARY_LABEL_COLUMNS = [0.46, 0.53, 0.6, 0.67, 0.74, 0.81, 0.88, 0.93] as const
+const CANONICAL_VIEWPORT_WIDTH = 1440
+const CANONICAL_VIEWPORT_HEIGHT = 900
+const ANCHOR_COLUMNS = [0.47, 0.535, 0.6, 0.665, 0.73, 0.795, 0.86, 0.91] as const
+const ANCHOR_NEAR_DISTANCE = 3
+const ANCHOR_FAR_DISTANCE = 45
+const ANCHOR_STOP_INDEX = 3
 
-export interface RayLabelCandidate {
-  index: number
-  /** Dois pontos do trecho visível do raio em px CSS (y para baixo) e as distâncias/profundidades 3D correspondentes. */
-  x1: number
-  y1: number
-  distance1: number
-  depth1: number
-  x2: number
-  y2: number
-  distance2: number
-  depth2: number
-  /** Largura total da cápsula da etiqueta (texto + folga horizontal), em px CSS. */
-  width: number
-  /** Altura da cápsula em px CSS (usa options.capsuleHeight quando omitida). */
-  height?: number
-  /** Hierarquia visual: destaques (maiores altas e quedas) são alocados antes das moedas secundárias. */
-  tier?: RayLabelTier
-}
-
-export interface RayLabelLayoutOptions {
-  viewportWidth: number
-  viewportHeight: number
-  capsuleHeight: number
-  minLeftFraction?: number
-  rightMarginPx?: number
-  edgeMarginPx?: number
-  paddingPx?: number
-  columnFractions?: readonly number[]
-}
-
-export interface RayLabelPlacement {
-  index: number
-  tier: RayLabelTier
+interface AnchorBox {
   centerX: number
   centerY: number
   angle: number
-  worldDistance: number
   halfLength: number
   halfHeight: number
+}
+
+function projectCanonicalPoint(point: Vector3, pose: CameraPose, aspect: number) {
+  const subtract = (first: Vector3, second: Vector3): Vector3 => [first[0] - second[0], first[1] - second[1], first[2] - second[2]]
+  const normalize = (vector: Vector3): Vector3 => {
+    const length = Math.hypot(...vector) || 1
+    return [vector[0] / length, vector[1] / length, vector[2] / length]
+  }
+  const cross = (first: Vector3, second: Vector3): Vector3 => [
+    first[1] * second[2] - first[2] * second[1],
+    first[2] * second[0] - first[0] * second[2],
+    first[0] * second[1] - first[1] * second[0],
+  ]
+  const forward = normalize(subtract(pose.target, pose.position))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const offset = subtract(point, pose.position)
+  const depth = dotProduct(offset, forward)
+  const halfHeight = Math.tan(getFittedFov(pose.fov, aspect) * Math.PI / 360)
+  return {
+    x: (dotProduct(offset, right) / depth / (halfHeight * aspect) * 0.5 + 0.5) * CANONICAL_VIEWPORT_WIDTH,
+    y: (0.5 - dotProduct(offset, up) / depth / halfHeight * 0.5) * CANONICAL_VIEWPORT_HEIGHT,
+    depth,
+  }
 }
 
 /** Ângulo do segmento na tela (px CSS, y para baixo), virado para o texto ler sempre da esquerda para a direita. */
@@ -496,7 +515,7 @@ function getReadableSegmentAngle(x1: number, y1: number, x2: number, y2: number)
 }
 
 /** Teste de separação (SAT 2D) entre duas cápsulas orientadas com folga mínima `paddingPx`. */
-function hasOrientedBoxOverlap(first: RayLabelPlacement, second: RayLabelPlacement, paddingPx: number): boolean {
+function hasOrientedBoxOverlap(first: AnchorBox, second: AnchorBox, paddingPx: number): boolean {
   const margin = paddingPx * 0.5
   const firstHalfLength = first.halfLength + margin
   const firstHalfHeight = first.halfHeight + margin
@@ -532,114 +551,83 @@ function hasOrientedBoxOverlap(first: RayLabelPlacement, second: RayLabelPlaceme
 }
 
 /**
- * Distribui até MAX_RAY_LABELS etiquetas diretamente sobre os raios do espectro na metade direita
- * da tela: aloca primeiro os destaques (em 3 faixas escalonadas) e depois as demais moedas (em 8
- * colunas distribuídas com passo coprimo para evitar escadinhas), garantindo margem segura nas bordas,
- * ângulo legível, distância 3D exata e zero sobreposição entre cápsulas rotacionadas.
+ * Calcula uma única vez a distância 3D fixa de cada moeda ao longo do seu raio (a partir de RAY_EXIT),
+ * usando a câmera canônica da parada do espectro e passo coprimo em 8 faixas para garantir folga entre
+ * vizinhas mesmo quando qualquer moeda vira destaque no próprio lugar. Como a âncora é fixa em 3D, os
+ * textos acompanham os raios em paralaxe real sem jamais pular de coluna na rolagem, no mouse ou nas cotações.
  */
-export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], options: RayLabelLayoutOptions): RayLabelPlacement[] {
-  const {
-    viewportWidth,
-    viewportHeight,
-    capsuleHeight,
-    minLeftFraction = 0.44,
-    rightMarginPx = 52,
-    edgeMarginPx = 52,
-    paddingPx = 10,
-    columnFractions = DEFAULT_LABEL_COLUMNS,
-  } = options
+export function composeFixedRayAnchors(rays: readonly Ray[]): number[] {
+  if (rays.length === 0) return []
 
-  if (viewportWidth <= 0 || viewportHeight <= 0 || capsuleHeight <= 0 || columnFractions.length === 0) return []
+  const pose = getCameraPose(ANCHOR_STOP_INDEX / (STOP_COUNT - 1), REFERENCE_ASPECT)
+  const minLeft = CANONICAL_VIEWPORT_WIDTH * 0.44
+  const maxRight = CANONICAL_VIEWPORT_WIDTH - 52
+  const edgeMargin = 32
+  const placedBoxes: AnchorBox[] = []
+  const distances: number[] = []
 
-  const minLeft = viewportWidth * minLeftFraction
-  const maxRight = viewportWidth - rightMarginPx
-  const secondaryEdgeMargin = Math.min(edgeMarginPx, 32)
-  const secondaryPadding = Math.min(paddingPx, 6)
-  const placements: RayLabelPlacement[] = []
+  const envelopes = [
+    { halfLength: 64, halfHeight: 8.5, padding: 6 },
+    { halfLength: 32, halfHeight: 6.5, padding: 5 },
+  ] as const
 
-  // Destaques entram primeiro para nunca perderem lugar para uma sigla secundária.
-  const ordered = [
-    ...candidates.filter(candidate => (candidate.tier ?? 'featured') === 'featured'),
-    ...candidates.filter(candidate => candidate.tier === 'secondary'),
-  ]
+  for (let index = 0; index < rays.length; index++) {
+    const ray = rays[index]!
+    const pointAt = (distance: number): Vector3 => [
+      RAY_EXIT[0] + ray.direction[0] * distance,
+      RAY_EXIT[1] + ray.direction[1] * distance,
+      RAY_EXIT[2] + ray.direction[2] * distance,
+    ]
+    const near = projectCanonicalPoint(pointAt(ANCHOR_NEAR_DISTANCE), pose, REFERENCE_ASPECT)
+    const far = projectCanonicalPoint(pointAt(ANCHOR_FAR_DISTANCE), pose, REFERENCE_ASPECT)
+    const spanX = far.x - near.x
+    const startColumn = (index * 5) % ANCHOR_COLUMNS.length
+    let chosenDistance = 10 + startColumn * 2.1
 
-  let featuredOrder = 0
-  for (let index = 0; index < ordered.length && placements.length < MAX_RAY_LABELS; index++) {
-    const candidate = ordered[index]!
-    const tier: RayLabelTier = candidate.tier ?? 'featured'
-    if (!Number.isFinite(candidate.x1) || !Number.isFinite(candidate.y1) || !Number.isFinite(candidate.x2) || !Number.isFinite(candidate.y2)) continue
-    const spanX = candidate.x2 - candidate.x1
-    const candidateHeight = candidate.height ?? capsuleHeight
-    if (Math.abs(spanX) < 1e-3 || !Number.isFinite(candidate.width) || candidate.width <= 0 || !Number.isFinite(candidateHeight) || candidateHeight <= 0) continue
+    if (near.depth > 0.2 && far.depth > 0.2 && Math.abs(spanX) >= 1e-3) {
+      const angle = getReadableSegmentAngle(near.x, near.y, far.x, far.y)
+      const cosAngle = Math.cos(angle)
+      const sinAngle = Math.sin(angle)
+      const segmentMinX = Math.min(near.x, far.x)
+      const segmentMaxX = Math.max(near.x, far.x)
+      let isPlaced = false
 
-    const angle = getReadableSegmentAngle(candidate.x1, candidate.y1, candidate.x2, candidate.y2)
-    const cosAngle = Math.cos(angle)
-    const sinAngle = Math.sin(angle)
-    const halfLength = candidate.width * 0.5
-    const halfHeight = candidateHeight * 0.5
-    const projectedHalfX = Math.abs(cosAngle) * halfLength + Math.abs(sinAngle) * halfHeight
-    const projectedHalfY = Math.abs(sinAngle) * halfLength + Math.abs(cosAngle) * halfHeight
+      for (const envelope of envelopes) {
+        if (isPlaced) break
+        const projectedHalfX = Math.abs(cosAngle) * envelope.halfLength + Math.abs(sinAngle) * envelope.halfHeight
+        const projectedHalfY = Math.abs(sinAngle) * envelope.halfLength + Math.abs(cosAngle) * envelope.halfHeight
+        const minCenterX = minLeft + projectedHalfX
+        const maxCenterX = maxRight - projectedHalfX
+        if (minCenterX > maxCenterX) continue
 
-    const minCenterX = minLeft + projectedHalfX
-    const maxCenterX = maxRight - projectedHalfX
-    if (minCenterX > maxCenterX) continue
+        for (let offset = 0; offset < ANCHOR_COLUMNS.length; offset++) {
+          const fraction = ANCHOR_COLUMNS[(startColumn + offset) % ANCHOR_COLUMNS.length]!
+          const centerX = clamp(CANONICAL_VIEWPORT_WIDTH * fraction, minCenterX, maxCenterX)
+          if (centerX < segmentMinX || centerX > segmentMaxX) continue
+          const progress = (centerX - near.x) / spanX
+          const centerY = near.y + progress * (far.y - near.y)
+          if (!Number.isFinite(centerY)) continue
+          if (centerY - projectedHalfY < edgeMargin || centerY + projectedHalfY > CANONICAL_VIEWPORT_HEIGHT - edgeMargin) continue
 
-    const segmentMinX = Math.min(candidate.x1, candidate.x2)
-    const segmentMaxX = Math.max(candidate.x1, candidate.x2)
-    const isSecondary = tier === 'secondary'
-    const activeEdgeMargin = isSecondary ? secondaryEdgeMargin : edgeMarginPx
-    const triedFractions: number[] = []
-
-    if (isSecondary) {
-      const startColumn = Math.abs(candidate.index * 5) % SECONDARY_LABEL_COLUMNS.length
-      for (let offset = 0; offset < SECONDARY_LABEL_COLUMNS.length; offset++) {
-        triedFractions.push(SECONDARY_LABEL_COLUMNS[(startColumn + offset) % SECONDARY_LABEL_COLUMNS.length]!)
+          const box: AnchorBox = {
+            centerX,
+            centerY,
+            angle,
+            halfLength: envelope.halfLength,
+            halfHeight: envelope.halfHeight,
+          }
+          if (placedBoxes.some(existing => hasOrientedBoxOverlap(existing, box, envelope.padding))) continue
+          placedBoxes.push(box)
+          chosenDistance = getBeamWorldDistance(progress, ANCHOR_NEAR_DISTANCE, ANCHOR_FAR_DISTANCE, near.depth, far.depth)
+          isPlaced = true
+          break
+        }
       }
     }
-    else {
-      const primaryStart = featuredOrder % columnFractions.length
-      featuredOrder++
-      for (let offset = 0; offset < columnFractions.length; offset++) {
-        triedFractions.push(columnFractions[(primaryStart + offset) % columnFractions.length]!)
-      }
-      if (columnFractions === DEFAULT_LABEL_COLUMNS) {
-        for (const fallback of FALLBACK_LABEL_COLUMNS) triedFractions.push(fallback)
-      }
-    }
 
-    const triedCenters = new Set<number>()
-    for (const fraction of triedFractions) {
-      const centerX = clamp(viewportWidth * fraction, minCenterX, maxCenterX)
-      const quantized = Math.round(centerX * 10)
-      if (triedCenters.has(quantized)) continue
-      triedCenters.add(quantized)
-
-      if (centerX < segmentMinX || centerX > segmentMaxX) continue
-      const progress = (centerX - candidate.x1) / spanX
-      const centerY = candidate.y1 + progress * (candidate.y2 - candidate.y1)
-      if (!Number.isFinite(centerY)) continue
-      if (centerY - projectedHalfY < activeEdgeMargin || centerY + projectedHalfY > viewportHeight - activeEdgeMargin) continue
-
-      const placement: RayLabelPlacement = {
-        index: candidate.index,
-        tier,
-        centerX,
-        centerY,
-        angle,
-        worldDistance: getBeamWorldDistance(progress, candidate.distance1, candidate.distance2, candidate.depth1, candidate.depth2),
-        halfLength,
-        halfHeight,
-      }
-      const hasOverlap = placements.some(existing => {
-        const gap = existing.tier === 'secondary' && tier === 'secondary' ? secondaryPadding : paddingPx
-        return hasOrientedBoxOverlap(existing, placement, gap)
-      })
-      if (hasOverlap) continue
-      placements.push(placement)
-      break
-    }
+    distances.push(chosenDistance)
   }
 
-  return placements
+  return distances
 }
 

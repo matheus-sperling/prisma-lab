@@ -106,7 +106,7 @@ export function composeRayLabelGlyphs(
   changePercent: number | null,
   advancePx: number,
   tier: RayLabelTier = 'featured',
-): { glyphs: RayLabelGlyphPlacement[]; totalWidthPx: number; capsuleWidthPx: number } {
+): { glyphs: RayLabelGlyphPlacement[]; assetWidthPx: number; totalWidthPx: number; capsuleWidthPx: number } {
   const shouldShowChange = tier === 'featured' && typeof changePercent === 'number'
   const formatted = shouldShowChange ? composeRayLabelText(asset, changePercent) : null
   const assetText = formatted ? formatted.assetText : asset.trim().toUpperCase()
@@ -121,6 +121,7 @@ export function composeRayLabelGlyphs(
     rawGlyphs.push({ entry, center: cursor + width * 0.5, tone: 'asset' })
     cursor += width
   }
+  const assetWidthPx = cursor
 
   if (formatted) {
     const changeTone: RayLabelGlyphTone = formatted.isUp ? 'up' : 'down'
@@ -155,6 +156,7 @@ export function composeRayLabelGlyphs(
 
   return {
     glyphs,
+    assetWidthPx,
     totalWidthPx,
     capsuleWidthPx: totalWidthPx + horizontalPadding * 2,
   }

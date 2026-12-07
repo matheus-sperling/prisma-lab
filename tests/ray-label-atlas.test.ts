@@ -78,6 +78,8 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
       expect(result.glyphs[index]!.revealOrder).toBeGreaterThan(result.glyphs[index - 1]!.revealOrder)
     }
     expect(result.capsuleWidthPx).toBeCloseTo(result.totalWidthPx + RAY_LABEL_HORIZONTAL_PADDING_PX * 2, 5)
+    expect(result.assetWidthPx).toBeGreaterThan(0)
+    expect(result.assetWidthPx).toBeLessThan(result.totalWidthPx)
 
     // Maior nome da carteira com variação extrema ainda cabe em MAX_GLYPHS_PER_LABEL.
     const longest = composeRayLabelGlyphs('MARSCOIN', -1234.56, advancePx)
