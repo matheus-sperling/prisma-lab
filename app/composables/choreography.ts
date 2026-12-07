@@ -307,8 +307,9 @@ export function exitAccessScreen(button: HTMLElement | null): AccessExit {
     const card = screen.querySelector('.access-card')
     if (card) {
       timeline.to(card, { scale: 1.025, duration: .8, ease: TEXT_EASE }, .08)
-      // O vidro se desfaz junto com a íris: no fim sobra só o botão.
-      timeline.to(card, { '--glass': 0, duration: .5, ease: 'power2.in' }, .45)
+      // O vidro se desfaz antes de a íris chegar ao cartão (~0,83 s): com vidro sobrando, o desfoque
+      // mostrava o tecido já recortado e deixava um retângulo fantasma de bordas pontilhadas.
+      timeline.to(card, { '--glass': 0, duration: .45, ease: 'power1.inOut' }, .3)
     }
     const content = screen.querySelectorAll('.access-card > .brand, .access-header > *')
     if (content.length) timeline.to(content, { autoAlpha: 0, y: -14, filter: 'blur(6px)', duration: .42, ease: 'power2.in', stagger: .05 }, .12)

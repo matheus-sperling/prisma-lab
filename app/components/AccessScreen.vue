@@ -91,7 +91,9 @@ onBeforeUnmount(() => {
   border: 1px solid rgb(255 255 255 / calc(.07 * var(--glass)));
   border-radius: 1.25rem;
   background: color-mix(in srgb, #0b0c0f calc(72% * var(--glass)), transparent);
-  backdrop-filter: blur(18px) saturate(1.2);
+  /* O desfoque também segue --glass: sem isso, na saída o cartão seguia borrando o tecido já fechado
+     pela íris e deixava um retângulo fantasma com as bordas pontilhadas em volta do botão. */
+  backdrop-filter: blur(calc(18px * var(--glass))) saturate(calc(1 + .2 * var(--glass)));
   box-shadow:
     0 1px 0 rgb(255 255 255 / calc(.05 * var(--glass))) inset,
     0 calc(36px + 22px * var(--highlight)) calc(110px + 40px * var(--highlight)) -20px rgb(0 0 0 / calc(.85 * var(--glass)));
