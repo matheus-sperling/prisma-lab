@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED } from './model'
+import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
@@ -584,9 +584,16 @@ uniform sampler2D uRayData;
 uniform float uRayCount;
 uniform float uRayMargin;
 uniform float uDataAmount;
+// Candles das últimas 24 h de cada moeda (uma linha por raio, a vela mais nova na coluna 0; r = corpo,
+// g = 1 se subiu, a = 1 com vela). Correm pelo raio para fora do prisma, em blocos do mesmo tamanho e
+// na mesma velocidade dos pulsos do feixe.
+uniform sampler2D uCandleData;
 varying vec3 vWorld;
 ${NOISE}
 ${IRIDESCENCE}
+const float CANDLE_SLOTS = ${glslFloat(CANDLE_SLOTS)};
+const float CANDLE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
+const float CANDLE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 void main() {
   vec2 fromExit = vWorld.xy - uExit;
   float distanceFromExit = length(fromExit);
@@ -605,17 +612,29 @@ void main() {
   float falloff = 1.0 / (1.0 + distanceFromExit * 0.06);
   float far = smoothstep(1.0, 0.55, along);
   float light = edges * near * falloff * far * sheen * (0.55 + 0.45 * smoke) * uIntensity;
-  // Cada moeda vira uma faixa do leque: o centro da faixa brilha conforme a variação, o vão entre
-  // faixas apaga, e a cor puxa um pouco para verde (alta) ou vermelho (queda). O raio sob o cursor acende.
+  // Cada moeda vira um raio fino, como o feixe: o vão entre raios apaga, o raio brilha conforme a
+  // variação de 24 h e por ele saem do prisma os candles da moeda, hora a hora, verdes ou vermelhos
+  // como os pulsos do feixe, mais acesos quanto maior o corpo. O raio sob o cursor acende inteiro.
   float rayCoordinate = (across - uRayMargin) / (1.0 - 2.0 * uRayMargin) * (uRayCount - 1.0);
   float rayIndex = clamp(floor(rayCoordinate + 0.5), 0.0, uRayCount - 1.0);
   vec4 ray = texture2D(uRayData, vec2((rayIndex + 0.5) / uRayCount, 0.5));
-  float lane = 1.0 - smoothstep(0.05, 0.32, abs(rayCoordinate - rayIndex));
+  float lane = 1.0 - smoothstep(0.03, 0.2, abs(rayCoordinate - rayIndex));
   float strength = ray.r * ray.a;
-  float dataLight = 0.04 + lane * (0.12 + 2.6 * strength) + lane * ray.b * 2.2;
-  vec3 trend = ray.g > 0.5 ? vec3(0.42, 0.93, 0.6) : vec3(1.0, 0.42, 0.45);
-  vec3 dataColor = mix(color, trend, lane * strength * 0.75 * ray.a);
-  dataColor = mix(dataColor, vec3(1.0), lane * ray.b * 0.35);
+  // Cada raio começa a fila num ponto próprio: os candles vizinhos não se alinham em colunas.
+  float rayOffset = fract(sin(rayIndex * 12.9898) * 43758.5453) * CANDLE_SLOTS;
+  float candlePhase = (distanceFromExit - uTime * CANDLE_SPEED_WORLD) / CANDLE_BLOCK_WORLD + rayOffset;
+  float candleSlot = mod(floor(candlePhase), CANDLE_SLOTS);
+  vec4 candle = texture2D(uCandleData, vec2((candleSlot + 0.5) / CANDLE_SLOTS, (rayIndex + 0.5) / uRayCount));
+  float inBlock = fract(candlePhase);
+  // O mesmo bloco dos pulsos do feixe: curto, com vão, para ler como fila de candles e não como faixa.
+  float block = smoothstep(0.0, 0.2, inBlock) * (1.0 - smoothstep(0.3, 0.5, inBlock)) * candle.a;
+  float candleLight = lane * block * (0.3 + 1.3 * candle.r);
+  vec3 candleInk = candle.g > 0.5 ? vec3(0.22, 1.0, 0.36) : vec3(1.0, 0.16, 0.24);
+  // A película do espectro fica de fundo (mais baixa entre os raios), como a luz branca do feixe por
+  // baixo dos pulsos.
+  float dataLight = 0.22 + lane * (0.3 + 0.8 * strength) + candleLight * 3.2 + lane * ray.b * 1.8;
+  vec3 dataColor = mix(color, candleInk, clamp(candleLight * 2.0, 0.0, 1.0));
+  dataColor = mix(dataColor, vec3(1.0), lane * ray.b * 0.3);
   gl_FragColor = vec4(mix(color, dataColor, uDataAmount) * light * mix(1.0, dataLight, uDataAmount), 1.0);
 }
 `

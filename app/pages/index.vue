@@ -359,18 +359,19 @@ function setLabelElement(element: unknown, slot: number) { labelElements[slot] =
 /** Moeda de cada etiqueta e do cartão: só mudam quando muda quem está no topo ou sob o cursor. */
 const labelIndexes = ref<number[]>([])
 const hoveredIndex = ref(-1)
-const { sparklines, loadSparkline } = useSparklines()
+// Candles das últimas 24 h de cada moeda: correm pelos raios e desenham o gráfico do cartão.
+const { candles, loadCandles } = useHourlyCandles()
+const rayCandles = computed(() => rayCoins.map(({ symbol }) => candles.value.get(symbol) ?? null))
 const hoveredCoin = computed(() => {
   const coin = rayCoins[hoveredIndex.value]
   if (!coin) return null
   const ticker = tickers.value.get(coin.symbol)
-  const closes = sparklines.value.get(coin.symbol)
+  const closes = candles.value.get(coin.symbol)?.map(candle => candle.close)
   return { ...coin, ticker, sparklinePath: closes ? composeSparklinePath(closes, SPARKLINE_WIDTH, SPARKLINE_HEIGHT, 1.5) : '' }
 })
-watch(hoveredIndex, (index) => {
-  const coin = rayCoins[index]
-  if (coin) void loadSparkline(coin.symbol)
-})
+// Os candles vêm ao chegar perto do espectro (e de novo quando envelhecem, ao voltar a ele).
+const isSpectrumNear = computed(() => activeStop.value >= 2 && activeStop.value <= 4)
+watch(isSpectrumNear, (isNear) => { if (isNear) void loadCandles(PORTFOLIO_SYMBOLS) }, { immediate: true })
 
 function handleSceneMarks(marks: SceneMarks) {
   const layer = marksLayer.value
@@ -380,7 +381,8 @@ function handleSceneMarks(marks: SceneMarks) {
   if (indexes.join() !== labelIndexes.value.join()) labelIndexes.value = indexes
   marks.labels.forEach((label, slot) => {
     const element = labelElements[slot]
-    if (element) element.style.transform = `translate(${label.x.toFixed(1)}px, ${label.y.toFixed(1)}px)`
+    // A etiqueta é escrita em cima do raio, no ângulo dele, como texto correndo na luz.
+    if (element) element.style.transform = `translate(${label.x.toFixed(1)}px, ${label.y.toFixed(1)}px) rotate(${label.angle.toFixed(4)}rad)`
   })
   const hover = marks.opacity > 0 ? marks.hover : null
   if ((hover?.index ?? -1) !== hoveredIndex.value) hoveredIndex.value = hover?.index ?? -1
@@ -556,13 +558,12 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- As maiores altas e quedas de agora, na ponta dos raios delas. -->
         <span v-for="slot in LABEL_SLOT_COUNT" :key="slot" :ref="element => setLabelElement(element, slot - 1)" class="landing-mark" :class="{ 'is-shown': labelIndexes[slot - 1] !== undefined }">
           <template v-if="rayCoins[labelIndexes[slot - 1] ?? -1] && tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)">
-            <span class="landing-mark-dot" :class="tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent >= 0 ? 'is-up' : 'is-down'" />
             <span class="landing-mark-asset">{{ rayCoins[labelIndexes[slot - 1]!]!.asset }}</span>
             <span :class="tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent >= 0 ? 'is-up' : 'is-down'">{{ tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent >= 0 ? '↑' : '↓' }} {{ percentFormat.format(tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent) }}%</span>
           </template>
@@ -653,7 +654,7 @@ onBeforeUnmount(() => {
                 <span v-for="(color, index) in spectrumTicks" :key="index" class="landing-spectrum-tick" :style="{ background: color }" data-spectrum-tick />
               </span>
               <span class="landing-spread-caption">moedas, as mesmas regras</span>
-              <span class="landing-spread-legend">Cada raio é uma moeda e brilha com a variação dela em 24 h, ao vivo da Binance.<span class="landing-spread-hint"> Passe o cursor num raio para ver a cotação.</span></span>
+              <span class="landing-spread-legend">Cada raio é uma moeda: por ele saem do prisma os candles das últimas 24 h dela, como no feixe, ao vivo da Binance.<span class="landing-spread-hint"> Passe o cursor num raio para ver a cotação.</span></span>
             </span>
           </div>
 
@@ -778,9 +779,11 @@ onBeforeUnmount(() => {
 /* Mercado no leque: etiquetas das maiores altas e quedas e o cartão do raio sob o cursor (a posição
    vem da cena a cada quadro). */
 .landing-marks { position: absolute; inset: 0; overflow: hidden; opacity: var(--marks-opacity, 0); }
-.landing-mark { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .45rem; padding: .3rem .6rem .3rem .5rem; border: 1px solid rgb(255 255 255 / .1); border-radius: 999px; background: rgb(7 8 10 / .78); backdrop-filter: blur(6px); font-family: var(--font-mono); font-size: .75rem; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; translate: -.55rem -50%; opacity: 0; transition: opacity .4s ease; will-change: transform; }
+.landing-mark { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: .5rem; padding-bottom: .3rem; font-family: var(--font-mono); font-size: .6875rem; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-shadow: 0 0 .35rem #07080a, 0 0 .12rem #07080a; transform-origin: 0 0; translate: 0 -100%; opacity: 0; transition: opacity .4s ease; will-change: transform; }
+/* Traço curto que liga a etiqueta à luz do raio, embaixo dela. */
+.landing-mark::after { content: ''; position: absolute; left: 0; bottom: 0; width: 2.5rem; height: 1px; background: linear-gradient(90deg, currentColor, transparent); opacity: .7; }
 .landing-mark.is-shown { opacity: 1; }
-.landing-mark-asset { letter-spacing: .04em; }
+.landing-mark-asset { font-weight: 600; }
 .landing-mark-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 .45rem currentColor; }
 .landing-marks .is-up { color: var(--green); }
 .landing-marks .is-down { color: var(--red); }

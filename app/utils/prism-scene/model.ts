@@ -299,6 +299,35 @@ export function getRayMarket(changes: readonly (number | null)[], labelCount = 3
   }
 }
 
+/** Candles por raio no leque: as últimas 24 horas de cada moeda, uma por bloco. */
+export const CANDLE_SLOTS = 24
+/** Corpo mínimo (0..1) de um candle com dado: o candle quase parado ainda aparece no raio. */
+const MIN_CANDLE_BODY = 0.22
+
+export interface CandleInput { open: number; close: number }
+
+/**
+ * Candles de cada raio em texels RGBA, uma linha por raio e CANDLE_SLOTS colunas, a mais nova na
+ * coluna 0: r = corpo do candle em relação ao maior corpo da mesma moeda (nunca abaixo de
+ * MIN_CANDLE_BODY), g = 255 se fechou acima da abertura, a = 255 se há candle. Raio sem dado fica zerado.
+ */
+export function composeCandleTexels(series: readonly (readonly CandleInput[] | null)[]): Uint8Array {
+  const texels = new Uint8Array(series.length * CANDLE_SLOTS * 4)
+  series.forEach((candles, ray) => {
+    if (!candles?.length) return
+    const recent = candles.slice(-CANDLE_SLOTS).reverse()
+    const bodies = recent.map(({ open, close }) => open > 0 ? Math.abs(close - open) / open : 0)
+    const maxBody = Math.max(...bodies) || 1
+    recent.forEach(({ open, close }, slot) => {
+      const offset = (ray * CANDLE_SLOTS + slot) * 4
+      texels[offset] = Math.round(Math.max(MIN_CANDLE_BODY, bodies[slot]! / maxBody) * 255)
+      texels[offset + 1] = close >= open ? 255 : 0
+      texels[offset + 3] = 255
+    })
+  })
+  return texels
+}
+
 /** Mistura duas poses (0 = from, 1 = to): leva a câmera da abertura até a pose da rolagem. */
 export function mixCameraPose(from: CameraPose, to: CameraPose, amount: number): CameraPose {
   if (amount <= 0) return from
@@ -409,22 +438,3 @@ export function getScatterGrid(width: number, height: number, cell: number) {
   return { columns, rows, count: columns * rows }
 }
 
-/**
- * Etiquetas na ponta dos raios, em ordem de raio (de cima para baixo): cada uma desce o
- * mínimo para ficar a `minGap` px da anterior e, se a última passar de `maxY`, todas sobem juntas
- * até caber, sem subir acima de `minY`. Muda e devolve `positions` (y em px CSS).
- */
-export function spreadRowPositions(positions: number[], minGap: number, minY: number, maxY: number): number[] {
-  const count = positions.length
-  if (!count) return positions
-  positions[0] = Math.max(positions[0]!, minY)
-  for (let index = 1; index < count; index++) positions[index] = Math.max(positions[index]!, positions[index - 1]! + minGap)
-  positions[count - 1] = Math.min(positions[count - 1]!, maxY)
-  for (let index = count - 2; index >= 0; index--) positions[index] = Math.min(positions[index]!, positions[index + 1]! - minGap)
-  // Lista maior que a tela: o topo vence e o fim sai pela borda de baixo.
-  if (positions[0]! < minY) {
-    positions[0] = minY
-    for (let index = 1; index < count; index++) positions[index] = Math.max(positions[index]!, positions[index - 1]! + minGap)
-  }
-  return positions
-}

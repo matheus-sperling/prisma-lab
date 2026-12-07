@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
   getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, spreadRowPositions, type CameraPose, type Vector3,
+  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -569,20 +569,20 @@ describe('o mercado no leque', () => {
   })
 })
 
-describe('etiquetas na ponta dos raios', () => {
-  it('mantém a distância mínima entre linhas vizinhas, sem mexer nas que já estão afastadas', () => {
-    const positions = spreadRowPositions([100, 105, 108, 200], 16, 0, 1000)
-    expect(positions).toEqual([100, 116, 132, 200])
+describe('candles correndo pelos raios', () => {
+  it('põe a vela mais nova primeiro, com corpo relativo ao maior da moeda e a direção dela', () => {
+    const texels = composeCandleTexels([[{ open: 100, close: 104 }, { open: 104, close: 102 }], null])
+    expect(texels).toHaveLength(2 * CANDLE_SLOTS * 4)
+    // Coluna 0: a vela mais nova (queda de 2 em 104), corpo metade do maior.
+    expect(Array.from(texels.slice(0, 4))).toEqual([Math.round((2 / 104) / (4 / 100) * 255), 0, 0, 255])
+    expect(Array.from(texels.slice(4, 8))).toEqual([255, 255, 0, 255])
+    // Sem mais velas, e o raio sem dado, ficam zerados.
+    expect(texels[8 + 3]).toBe(0)
+    expect(Math.max(...texels.slice(CANDLE_SLOTS * 4))).toBe(0)
   })
 
-  it('a lista que passaria do fundo sobe junto até caber', () => {
-    const positions = spreadRowPositions([500, 505, 510], 20, 0, 520)
-    expect(positions).toEqual([480, 500, 520])
-  })
-
-  it('lista maior que a tela começa no topo e sai pelo fundo, sem sobrepor', () => {
-    const positions = spreadRowPositions(Array.from({ length: 10 }, () => 50), 20, 10, 100)
-    expect(positions[0]).toBe(10)
-    for (let index = 1; index < positions.length; index++) expect(positions[index]! - positions[index - 1]!).toBeGreaterThanOrEqual(20)
+  it('a vela quase parada ainda aparece', () => {
+    const texels = composeCandleTexels([[{ open: 100, close: 110 }, { open: 110, close: 110 }]])
+    expect(texels[0]).toBe(Math.round(0.22 * 255))
   })
 })

@@ -3,10 +3,12 @@
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene, SceneMarks } from '~/utils/prism-scene/engine'
+import type { CandleInput } from '~/utils/prism-scene/model'
 
-// rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda).
+// rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
+// rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
 // onMarks é função, não evento: chega a cada quadro e a página move as etiquetas direto, sem reatividade.
-const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; onMarks?: (marks: SceneMarks) => void }>()
+const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
@@ -27,6 +29,7 @@ onMounted(async () => {
     scene.setIntro(props.intro)
     scene.setPaused(props.isPaused)
     scene.setRayChanges(props.rayChanges)
+    scene.setRayCandles(props.rayCandles)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
     document.documentElement.addEventListener('pointerleave', handlePointerLeave)
@@ -50,6 +53,7 @@ watch(() => props.intro, intro => scene?.setIntro(intro))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
 watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
 watch(() => props.rayChanges, changes => scene?.setRayChanges(changes))
+watch(() => props.rayCandles, series => scene?.setRayCandles(series))
 
 onBeforeUnmount(() => {
   isUnmounted = true

@@ -1,8 +1,9 @@
 // Cena 3D da landing com three.js: fundo preto sólido (#07080a), um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, um raio por moeda. No espectro o mercado move o leque:
-// cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges), e a página põe as
-// etiquetas e o cartão do raio sob o cursor onde a cena manda (onMarks). A rolagem move a câmera
+// cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges) e por ele correm os
+// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); a página põe as etiquetas
+// ao longo dos raios e o cartão do raio sob o cursor onde a cena manda (onMarks). A rolagem move a câmera
 // (setProgress), o prisma gira para o cursor e o cursor em movimento sopra os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho
 // enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
@@ -21,8 +22,8 @@ import {
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
   INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
-  getRayMarket, spreadRowPositions,
-  type QualityTier, type RayMarket,
+  CANDLE_SLOTS, composeCandleTexels, getRayMarket,
+  type CandleInput, type QualityTier, type RayMarket,
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, LIGHT_VERTEX,
@@ -33,11 +34,13 @@ import {
 const RAY_SCAN_START = 1.5
 const RAY_SCAN_GROWTH = 1.25
 const RAY_FAR_DISTANCE = 45
-/** Etiquetas das maiores altas e quedas: coluna (fração da largura), espaço à direita, vão e margens (px CSS). */
-const LABEL_COLUMN_X = 0.74
-const LABEL_WIDTH_PX = 170
-const LABEL_MIN_GAP_PX = 26
-const LABEL_EDGE_PX = 80
+/**
+ * Etiquetas das maiores altas e quedas, escritas ao longo do raio: duas colunas alternadas (fração da
+ * largura) para vizinhas não se encostarem, espaço que a etiqueta precisa à direita e margem de cima e de baixo (px CSS).
+ */
+const LABEL_COLUMNS_X = [0.6, 0.76]
+const LABEL_WIDTH_PX = 190
+const LABEL_EDGE_PX = 56
 const LABELS_PER_SIDE = 3
 /** Cursor a até esta distância (px CSS) do raio o escolhe; à esquerda desta fração da largura está o texto. */
 const HOVER_RADIUS_PX = 9
@@ -121,8 +124,11 @@ const PRISM_STOP = 2
 const BEAM_HIGHLIGHT = 0.5
 /** Foco mais fraco no celular, onde o texto já fica por cima da cena. */
 const NARROW_FOCUS_SCALE = 0.5
-/** Ponto de um raio na tela, em px CSS do canvas (y para baixo), com o índice da moeda (ordem de PORTFOLIO e dos raios). */
-export interface SceneMark { index: number; x: number; y: number }
+/**
+ * Ponto de um raio na tela, em px CSS do canvas (y para baixo), com o índice da moeda (ordem de
+ * PORTFOLIO e dos raios) e o ângulo do raio ali (radianos, no sentido da tela).
+ */
+export interface SceneMark { index: number; x: number; y: number; angle: number }
 /** O que a página desenha sobre o leque: opacidade geral 0..1, etiquetas das maiores altas e quedas e o raio sob o cursor. */
 export interface SceneMarks { opacity: number; labels: SceneMark[]; hover: SceneMark | null }
 
@@ -217,7 +223,8 @@ export class PrismScene {
   /** Cada raio na tela é uma reta: dois pontos dela (px CSS) por raio, ou NaN se não aparece. */
   private rayLines = new Float32Array(this.rays.length * 4)
   private rayPoint = new Vector3()
-  private labelPositions: number[] = []
+  /** Candles das últimas 24 h de cada moeda, uma linha por raio (ver composeCandleTexels). */
+  private candleData = new DataTexture(new Uint8Array(this.rays.length * CANDLE_SLOTS * 4), CANDLE_SLOTS, this.rays.length, RGBAFormat)
   private marks: SceneMarks = { opacity: 0, labels: [], hover: null }
   private progress = 0
   private isReduced: boolean
@@ -773,8 +780,12 @@ export class PrismScene {
       // Os raios ocupam RAY_SPREAD no meio do leque, que abre 12% a mais.
       uRayMargin: { value: (1 - RAY_SPREAD / fanSpread) / 2 },
       uDataAmount: { value: 0 },
+      uCandleData: { value: this.candleData },
     })
     this.track(this.rayData)
+    this.track(this.candleData)
+    this.candleData.magFilter = NearestFilter
+    this.candleData.minFilter = NearestFilter
     this.rayData.magFilter = NearestFilter
     this.rayData.minFilter = NearestFilter
     const fan = new Mesh(geometry, material)
@@ -792,6 +803,14 @@ export class PrismScene {
   setRayChanges(changes: readonly (number | null)[]) {
     this.rayMarket = getRayMarket(changes, LABELS_PER_SIDE)
     this.writeRayData()
+    this.needsRender = true
+    this.requestFrame()
+  }
+
+  /** Candles de hora em hora das últimas 24 h de cada moeda, na ordem dos raios (`null` = ainda sem). */
+  setRayCandles(series: readonly (readonly CandleInput[] | null)[]) {
+    ;(this.candleData.image.data as Uint8Array).set(composeCandleTexels(series))
+    this.candleData.needsUpdate = true
     this.needsRender = true
     this.requestFrame()
   }
@@ -839,6 +858,14 @@ export class PrismScene {
     })
   }
 
+  /** Ângulo do raio `index` na tela (radianos, y para baixo), virado para o texto nunca ficar de cabeça para baixo. */
+  private getRayAngle(index: number) {
+    const offset = index * 4
+    const angle = Math.atan2(this.rayLines[offset + 3]! - this.rayLines[offset + 1]!, this.rayLines[offset + 2]! - this.rayLines[offset]!)
+    if (angle > Math.PI / 2) return angle - Math.PI
+    return angle < -Math.PI / 2 ? angle + Math.PI : angle
+  }
+
   /** Altura do raio `index` na tela na coluna `x` (px CSS), ou NaN se o trecho visível dele não passa por ali. */
   private getRayY(index: number, x: number) {
     const offset = index * 4
@@ -869,11 +896,13 @@ export class PrismScene {
     let hovered = -1
     if (marks.opacity > 0) {
       this.projectRays(width, height)
-      const labelX = Math.min(width * LABEL_COLUMN_X, width - LABEL_WIDTH_PX)
-      const labeled = this.rayMarket.labeled.filter(index => Number.isFinite(this.getRayY(index, labelX)))
-      this.labelPositions = labeled.map(index => this.getRayY(index, labelX))
-      spreadRowPositions(this.labelPositions, LABEL_MIN_GAP_PX, LABEL_EDGE_PX, height - LABEL_EDGE_PX)
-      marks.labels = labeled.map((index, order) => ({ index, x: labelX, y: this.labelPositions[order]! }))
+      // Cada etiqueta fica em cima do próprio raio, no ângulo dele; vizinhas alternam de coluna.
+      this.rayMarket.labeled.forEach((index, order) => {
+        const x = Math.min(width * LABEL_COLUMNS_X[order % LABEL_COLUMNS_X.length]!, width - LABEL_WIDTH_PX)
+        const y = this.getRayY(index, x)
+        if (!Number.isFinite(y) || y < LABEL_EDGE_PX || y > height - LABEL_EDGE_PX) return
+        marks.labels.push({ index, x, y, angle: this.getRayAngle(index) })
+      })
       if (this.hasPointer && this.pointerClient.x > width * HOVER_MIN_X) {
         let nearest = HOVER_RADIUS_PX
         for (let index = 0; index < this.rays.length; index++) {
@@ -885,7 +914,7 @@ export class PrismScene {
         }
       }
     }
-    marks.hover = hovered >= 0 ? { index: hovered, x: this.pointerClient.x, y: this.getRayY(hovered, this.pointerClient.x) } : null
+    marks.hover = hovered >= 0 ? { index: hovered, x: this.pointerClient.x, y: this.getRayY(hovered, this.pointerClient.x), angle: this.getRayAngle(hovered) } : null
     if (hovered !== this.hoveredRay) {
       this.hoveredRay = hovered
       this.writeRayData()
