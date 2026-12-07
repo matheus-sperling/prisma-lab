@@ -29,6 +29,9 @@ export class CandleFabric {
   private uniforms = {} as Record<UniformName, WebGLUniformLocation | null>
   private listeners: Listener[] = []
   private frame = 0
+  // Pausado: o contexto e o shader já existem, mas nada é desenhado quadro a quadro (a landing monta o
+  // login cedo só para compilar o shader fora da rolagem; no Firefox isso trava a página por ~0,7 s).
+  private isPaused: boolean
   private lost = false
   private discarded = false
   private level = 0
@@ -70,8 +73,9 @@ export class CandleFabric {
   private cardVariables = ''
   private spotlight: boolean
 
-  constructor({ mode = 'app', isReducedMotion = false }: { mode?: FabricMode; isReducedMotion?: boolean } = {}) {
+  constructor({ mode = 'app', isReducedMotion = false, isPaused = false }: { mode?: FabricMode; isReducedMotion?: boolean; isPaused?: boolean } = {}) {
     this.isReducedMotion = isReducedMotion
+    this.isPaused = isPaused
     this.intensity = this.target = getIntensity(mode)
     this.spotlight = hasSpotlight(mode)
     this.bornAt = this.lastCardMoveTime = this.time
@@ -239,7 +243,7 @@ export class CandleFabric {
   get state() {
     if (!this.isActive || this.lost) return 'off'
     if (this.isReducedMotion) return 'estatico'
-    return document.hidden ? 'paused' : 'rodando'
+    return document.hidden || this.isPaused ? 'paused' : 'rodando'
   }
 
   setMode(mode: FabricMode, { immediate = false } = {}) {
@@ -255,6 +259,14 @@ export class CandleFabric {
     if (!this.isActive || isReducedMotion === this.isReducedMotion) return
     this.isReducedMotion = isReducedMotion
     if (isReducedMotion) { this.stop(); this.intensity = this.target; this.draw() }
+    else this.requestPaint()
+    this.canvas.dataset.state = this.state
+  }
+
+  setPaused(isPaused: boolean) {
+    if (!this.isActive || isPaused === this.isPaused) return
+    this.isPaused = isPaused
+    if (isPaused) this.stop()
     else this.requestPaint()
     this.canvas.dataset.state = this.state
   }
@@ -284,7 +296,7 @@ export class CandleFabric {
   private get viewHeight() { return this.cssHeight || innerHeight }
 
   private requestPaint() {
-    if (!this.isActive || this.isReducedMotion || this.frame || this.lost || this.discarded || document.hidden) return
+    if (!this.isActive || this.isReducedMotion || this.isPaused || this.frame || this.lost || this.discarded || document.hidden) return
     this.last = 0
     this.canvas.dataset.state = this.state
     this.frame = requestAnimationFrame(this.step)

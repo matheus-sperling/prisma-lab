@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // `isEmbedded`: a mesma tela no fim da landing. O título vira h2 (a landing já tem o h1) e a
-// entrada só toca quando o cartão aparece na rolagem, não ao montar.
-const props = defineProps<{ title: string; description?: string; isEmbedded?: boolean }>()
+// entrada só toca quando o cartão aparece na rolagem, não ao montar. `isFabricPaused`: o tecido do
+// fundo fica montado, mas parado (a landing monta esta tela cedo, longe da porta).
+const props = defineProps<{ title: string; description?: string; isEmbedded?: boolean; isFabricPaused?: boolean }>()
 const card = ref<HTMLElement | null>(null)
 const screen = ref<HTMLElement | null>(null)
 let undo: (() => void) | undefined
@@ -29,7 +30,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="screen" class="access-screen">
-    <CandleFabricBackground mode="access" :focus="card" />
+    <CandleFabricBackground mode="access" :focus="card" :is-paused="isFabricPaused" />
     <div class="access-veil" aria-hidden="true" />
     <main ref="card" class="access-card">
       <span class="access-border" aria-hidden="true" />

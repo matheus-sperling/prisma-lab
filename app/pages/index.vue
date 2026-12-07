@@ -93,9 +93,11 @@ const isScrollLocked = ref(true)
 const DOOR_REVEAL_START = STOP_COUNT - 1.8
 /** 0..1: quanto a tela de login já tomou o lugar do prisma (do fim da autoria até a porta). */
 const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - DOOR_REVEAL_START) / (STOP_COUNT - 1 - DOOR_REVEAL_START)))
-// O tecido de candles do login só monta perto do fim, para não rodar dois WebGL a página toda.
+// A tela de login monta logo ao abrir, ainda no preto antes de a cena acender: o shader do tecido de
+// candles leva ~0,7 s para compilar no Firefox (sem compilação paralela) e, montado na rolagem, travava
+// a página ao chegar na autoria. O tecido só anima perto do fim, para não rodar dois WebGL a página toda.
 const hasDoor = ref(false)
-watch(() => activeStop.value >= STOP_COUNT - 2 || doorReveal.value > 0, (isNear) => { if (isNear) hasDoor.value = true })
+const isDoorNear = computed(() => activeStop.value >= STOP_COUNT - 2 || doorReveal.value > 0)
 let context: gsap.Context | undefined
 /** Tween que liga a rolagem ao progresso da câmera; o pulo até a porta o termina na hora. */
 let progressTween: gsap.core.Tween | undefined
@@ -611,6 +613,14 @@ onMounted(() => {
   else {
     introTimer = setTimeout(skipIntro, INTRO_TIMEOUT_MS)
   }
+  // Monta o login já agora (ver hasDoor) e recalcula os gatilhos com a altura final da página.
+  if (!hasDoor.value) {
+    hasDoor.value = true
+    void nextTick(() => {
+      lenis?.resize()
+      ScrollTrigger.refresh()
+    })
+  }
   // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
   document.fonts?.ready.then(() => ScrollTrigger.refresh())
   if (import.meta.dev) {
@@ -816,7 +826,7 @@ onBeforeUnmount(() => {
 
       <!-- Fim do voo: a tela de login de sempre, com o tecido de candles surgindo por trás. -->
       <section :id="door.id" class="landing-stop landing-door" :class="{ 'is-active': activeStop === STOP_COUNT - 1 }" :style="{ '--door-reveal': doorReveal }" aria-label="Entrar no laboratório">
-        <AccessScreen v-if="hasDoor" :title="door.title" :description="door.text" is-embedded>
+        <AccessScreen v-if="hasDoor" :title="door.title" :description="door.text" :is-fabric-paused="!isDoorNear" is-embedded>
           <UButton v-if="loggedIn" to="/painel" size="lg" block trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
           <GoogleSignInButton v-else to="/api/auth/google" />
         </AccessScreen>
