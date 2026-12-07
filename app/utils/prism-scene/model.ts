@@ -246,9 +246,9 @@ export const INTRO_CAMERA_POSE: CameraPose = { position: [0, PRISM_HEIGHT / 6, 1
 const pointOnCenterRay = (distance: number): Vector3 => [RAY_EXIT[0] + Math.cos(RAY_BASE_ANGLE) * distance, RAY_EXIT[1] + Math.sin(RAY_BASE_ANGLE) * distance, 0]
 
 /**
- * Onde a linha que sai do título de cada parada encosta na cena: no feixe chegando (luz), no
+ * Onde a cena acende o foco em cada parada (o véu escurece o resto): no feixe chegando (luz), no
  * centro do prisma, no começo do leque (espectro) e mais adiante nos raios (teste). A abertura, a
- * autoria e a porta não têm linha.
+ * autoria e a porta não têm foco.
  */
 export const STOP_ANCHORS: readonly (Vector3 | null)[] = [
   null,
@@ -261,8 +261,8 @@ export const STOP_ANCHORS: readonly (Vector3 | null)[] = [
 ]
 
 /**
- * Âncora da parada mais perto da rolagem `progress` (0..1) e quanto da linha aparece (0..1): cheia
- * na parada e recolhida a meio caminho da próxima, para a linha nunca apontar para a cena errada.
+ * Foco da parada mais perto da rolagem `progress` (0..1) e quanto dele aparece (0..1): cheio na
+ * parada e apagado antes do meio caminho da próxima, para nunca destacar a parte errada da cena.
  */
 export function getStopAnchor(progress: number): { stop: number; point: Vector3; strength: number } | null {
   const scaled = clampProgress(progress) * (STOP_COUNT - 1)
@@ -271,6 +271,48 @@ export function getStopAnchor(progress: number): { stop: number; point: Vector3;
   if (!point) return null
   const strength = smoothstep(clamp(1 - Math.abs(scaled - stop) * 2.5, 0, 1))
   return strength > 0 ? { stop, point, strength } : null
+}
+
+/** Uma volta da onda de sinais pelo leque, de cima para baixo, em segundos. */
+export const SIGNAL_SWEEP_SECONDS = 4
+/** Quanto da volta a moeda fica acesa depois que a onda passa (0..1 da volta). */
+const SIGNAL_PULSE_SPAN = 0.4
+
+/** Sinal de exemplo de uma moeda na onda. É ilustração, como a regra de exemplo, não resultado. */
+export type CoinSignal = 'buy' | 'sell' | 'hold'
+const COIN_SIGNALS: readonly CoinSignal[] = ['buy', 'sell', 'hold']
+
+/** Volta atual da onda e onde ela está no leque (0 = raio de cima, 1 = raio de baixo). */
+export function getSignalSweep(time: number): { cycle: number; position: number } {
+  const turns = Math.max(0, time) / SIGNAL_SWEEP_SECONDS
+  const cycle = Math.floor(turns)
+  return { cycle, position: turns - cycle }
+}
+
+/** Brilho da moeda no raio `rayPosition` (0..1) com a onda em `sweepPosition`: 1 quando a onda passa, caindo até apagar. */
+export function getSignalPulse(rayPosition: number, sweepPosition: number): number {
+  const elapsed = sweepPosition - rayPosition
+  if (elapsed < 0 || elapsed >= SIGNAL_PULSE_SPAN) return 0
+  return (1 - elapsed / SIGNAL_PULSE_SPAN) ** 2
+}
+
+/** Hash inteiro simples (0..1), estável entre navegadores. */
+function getHash(a: number, b: number): number {
+  let value = Math.imul(a + 1, 0x9e3779b1) ^ Math.imul(b + 7, 0x85ebca6b)
+  value = Math.imul(value ^ (value >>> 15), 0xc2b2ae35)
+  return ((value ^ (value >>> 13)) >>> 0) / 0x100000000
+}
+
+/** Sinal de exemplo da moeda `index` na volta `cycle`: fixo na volta, sorteado de novo na seguinte. */
+export function getCoinSignal(index: number, cycle: number): CoinSignal {
+  return COIN_SIGNALS[Math.floor(getHash(index, cycle) * COIN_SIGNALS.length)]!
+}
+
+/** Moedas que ganham etiqueta na volta `cycle`: `labelCount` espalhadas pelo leque, numa posição que muda a cada volta. */
+export function getLabeledCoins(cycle: number, count: number, labelCount: number): number[] {
+  const stride = Math.floor(count / labelCount)
+  const offset = (cycle * 3) % stride
+  return Array.from({ length: labelCount }, (_, slot) => offset + slot * stride)
 }
 
 /** Mistura duas poses (0 = from, 1 = to): leva a câmera da abertura até a pose da rolagem. */

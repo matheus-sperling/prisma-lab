@@ -2,10 +2,10 @@
 // Hospeda a cena 3D da landing. O three.js só é baixado aqui, por import dinâmico, depois de
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
-import type { PrismScene, SceneAnchor } from '~/utils/prism-scene/engine'
+import type { PrismScene, SceneSignal } from '~/utils/prism-scene/engine'
 
-// onAnchor é função, não evento: chega a cada quadro e a página desenha a linha direto, sem reatividade.
-const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; onAnchor?: (anchor: SceneAnchor | null) => void }>()
+// onSignals é função, não evento: chega a cada quadro e a página move as etiquetas direto, sem reatividade.
+const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; onSignals?: (signals: SceneSignal[]) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
@@ -21,7 +21,7 @@ onMounted(async () => {
   try {
     const { PrismScene } = await import('~/utils/prism-scene/engine')
     if (isUnmounted || !host.value) return
-    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onAnchor: anchor => props.onAnchor?.(anchor) })
+    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onSignals: signals => props.onSignals?.(signals) })
     scene.setProgress(props.progress)
     scene.setIntro(props.intro)
     scene.setPaused(props.isPaused)

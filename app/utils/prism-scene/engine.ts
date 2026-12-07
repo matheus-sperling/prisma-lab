@@ -20,7 +20,8 @@ import {
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
   INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
-  type PushState, type QualityTier,
+  getCoinSignal, getLabeledCoins, getSignalPulse, getSignalSweep,
+  type CoinSignal, type PushState, type QualityTier,
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, LIGHT_VERTEX,
@@ -103,10 +104,27 @@ transformed += normalize(normal) * liquid(position) * ${LIQUID_AMPLITUDE.toFixed
 /** Cursor fora da janela: o prisma volta de frente. */
 const POINTER_REST = new Vector2()
 
-/** Ponto da cena para onde a linha do título da parada aponta, em px CSS do canvas (y para baixo). */
-export interface SceneAnchor { stop: number; x: number; y: number; strength: number }
+/** Paradas que o foco destaca com mais do que o véu: o feixe (luz), o vidro (prisma) e as moedas (espectro). */
+const LIGHT_STOP = 1
+const PRISM_STOP = 2
+const SPECTRUM_STOP = 3
+/** Quanto o feixe e o vidro acendem na parada deles. */
+const BEAM_HIGHLIGHT = 0.5
+/** Foco mais fraco no celular, onde o texto já fica por cima da cena. */
+const NARROW_FOCUS_SCALE = 0.5
+/** Etiquetas de sinal por volta da onda, e só do lado da cena (fora do véu do texto). */
+const SIGNAL_LABEL_COUNT = 5
+const SIGNAL_LABEL_MIN_X = 0.45
+/** Moeda abaixo desta opacidade (nascendo ou sumindo no raio) não ganha etiqueta. */
+const SIGNAL_MIN_COIN_OPACITY = 0.6
+/** Quanto a ficha cresce e brilha quando a onda passa por ela. */
+const COIN_PULSE_SCALE = 0.35
+const COIN_PULSE_GLOW = 4
 
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onAnchor?: (anchor: SceneAnchor | null) => void; isReduced: boolean }
+/** Etiqueta de sinal sobre uma moeda, em px CSS do canvas (y para baixo), com a opacidade dela (0..1). */
+export interface SceneSignal { asset: string; signal: CoinSignal; x: number; y: number; opacity: number }
+
+export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onSignals?: (signals: SceneSignal[]) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -189,7 +207,7 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  private coins: { token: Group; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
+  private coins: { token: Group; film: MeshPhysicalMaterial; baseEmissive: Color; materials: (MeshPhysicalMaterial | MeshBasicMaterial)[] }[] = []
   private coinPhases: number[] = []
   /** Empurrão do cursor em cada ficha, em px CSS na tela (mesma física do sopro dos glifos). */
   private coinPushes: PushState[] = []
@@ -211,14 +229,16 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private onFallback: () => void
   private onReady: () => void
-  private onAnchor?: (anchor: SceneAnchor | null) => void
-  private anchorPoint = new Vector3()
+  private onSignals?: (signals: SceneSignal[]) => void
+  private signals: SceneSignal[] = []
+  private hasSignals = false
+  private focusPoint = new Vector3()
   private cssSize = new Vector2(1, 1)
 
-  constructor({ onFallback, onReady, onAnchor, isReduced }: PrismSceneOptions) {
+  constructor({ onFallback, onReady, onSignals, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
     this.onReady = onReady
-    this.onAnchor = onAnchor
+    this.onSignals = onSignals
     this.isReduced = isReduced
     const isMobile = matchMedia('(pointer: coarse)').matches
     this.tier = getInitialTier({ isMobile, cpuCount: navigator.hardwareConcurrency ?? 4 })
@@ -313,7 +333,7 @@ export class PrismScene {
     this.veil = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: VEIL_FRAGMENT,
-      uniforms: { uIsNarrow: { value: 0 }, uAmount: { value: 1 } },
+      uniforms: { uIsNarrow: { value: 0 }, uAmount: { value: 1 }, uFocus: { value: new Vector2(0.5, 0.5) }, uFocusStrength: { value: 0 }, uFocusAspect: { value: 1 } },
       transparent: true,
       depthWrite: false,
       depthTest: false,
@@ -405,6 +425,7 @@ export class PrismScene {
         uResolution: { value: new Vector2(1, 1) },
         uCell: { value: 8 },
         uScatterAmount: { value: 0 },
+        uHighlight: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -778,6 +799,7 @@ export class PrismScene {
         iridescence: 0.25, iridescenceIOR: 1.35, iridescenceThicknessMinimum: 180, iridescenceThicknessMaximum: 620,
         transparent: true, opacity: 0,
       }))
+      const baseEmissive = new Color(0, 0, 0)
       const image = new Image()
       image.decoding = 'async'
       image.onload = () => {
@@ -795,6 +817,7 @@ export class PrismScene {
           film.color.setRGB(...color, SRGBColorSpace)
           // Um pouco de luz própria: a cor lê sobre a névoa mesmo de costas para o estúdio.
           film.emissive.setRGB(...color, SRGBColorSpace).multiplyScalar(0.18)
+          baseEmissive.copy(film.emissive)
         }
         catch {
           // Canvas sem leitura (raro): a ficha fica neutra.
@@ -817,7 +840,7 @@ export class PrismScene {
       disc.renderOrder = COIN_RENDER_ORDER
       icon.renderOrder = COIN_RENDER_ORDER + 1
       token.add(disc, icon)
-      this.coins.push({ token, materials: [film, face] })
+      this.coins.push({ token, film, baseEmissive, materials: [film, face] })
       this.coinPhases.push((index * 0.618) % 1)
       this.coinPushes.push(createPushState())
       group.add(token)
@@ -830,7 +853,7 @@ export class PrismScene {
    * empurrão anda em px CSS (stepPush) e volta ao mundo no plano da câmera, na profundidade da ficha.
    * Com "reduzir movimento" (deltaSeconds 0 e cursor ignorado) as fichas ficam no lugar.
    */
-  private placeCoins(time: number, deltaSeconds: number, isAnimated: boolean) {
+  private placeCoins(time: number, deltaSeconds: number, isAnimated: boolean, spectrumFocus: number) {
     const width = this.canvas.clientWidth || 1
     const height = this.canvas.clientHeight || 1
     const isPushing = isAnimated && this.hasPointer
@@ -842,7 +865,13 @@ export class PrismScene {
     const stop = this.progress * (STOP_COUNT - 1)
     const visibility = Math.max(0, Math.min(1, stop - 2.2, 4.8 - stop))
     const exit = new Vector3(...RAY_EXIT)
-    this.coins.forEach(({ token, materials }, index) => {
+    // Onda de sinais: varre o leque de cima para baixo; algumas moedas por volta ganham etiqueta.
+    // Com "reduzir movimento" a onda fica parada e as etiquetas da primeira volta ficam fixas.
+    const sweep = getSignalSweep(time)
+    const labeled = getLabeledCoins(sweep.cycle, this.coins.length, SIGNAL_LABEL_COUNT)
+    const canLabel = spectrumFocus > 0 && !this.narrowQuery.matches
+    this.signals.length = 0
+    this.coins.forEach(({ token, film, baseEmissive, materials }, index) => {
       const ray = this.rays[index]!
       const coinPhase = this.coinPhases[index]!
       const phase = (coinPhase + time * 0.018) % 1
@@ -854,9 +883,11 @@ export class PrismScene {
       this.coinScreen.copy(this.coinHome).project(this.camera)
       // Atrás da câmera não há o que empurrar: a ficha só volta para o lugar.
       const isInFront = this.coinScreen.z < 1
+      const homeX = (this.coinScreen.x * 0.5 + 0.5) * width
+      const homeY = (0.5 - this.coinScreen.y * 0.5) * height
       stepPush(push, {
-        homeX: (this.coinScreen.x * 0.5 + 0.5) * width,
-        homeY: (0.5 - this.coinScreen.y * 0.5) * height,
+        homeX,
+        homeY,
         pointerX: this.pointerClient.x,
         pointerY: this.pointerClient.y,
         pointerVelocityX: isPushing && isInFront ? this.pointerVelocity.x : 0,
@@ -879,6 +910,19 @@ export class PrismScene {
       const opacity = visibility * edge
       for (const material of materials) material.opacity = opacity
       token.visible = opacity > 0.01
+      // A onda passa: a ficha cresce e acende na própria cor, e apaga devagar.
+      const rayPosition = this.coins.length > 1 ? index / (this.coins.length - 1) : 0.5
+      const pulse = isAnimated ? getSignalPulse(rayPosition, sweep.position) : 0
+      token.scale.setScalar(1 + pulse * COIN_PULSE_SCALE)
+      film.emissive.copy(baseEmissive).multiplyScalar(1 + pulse * COIN_PULSE_GLOW)
+      if (!canLabel || !isInFront || opacity < SIGNAL_MIN_COIN_OPACITY || !labeled.includes(index)) return
+      const x = homeX + push.x
+      const y = homeY + push.y
+      if (x < width * SIGNAL_LABEL_MIN_X || x > width || y < 0 || y > height) return
+      // Etiqueta nasce com a onda e some com o brilho; parada, fica acesa.
+      const labelOpacity = isAnimated ? Math.min(1, pulse * 2.5) : 1
+      if (labelOpacity <= 0.01) return
+      this.signals.push({ asset: PORTFOLIO[index]!.asset, signal: getCoinSignal(index, sweep.cycle), x, y, opacity: labelOpacity * spectrumFocus })
     })
   }
 
@@ -1013,13 +1057,17 @@ export class PrismScene {
       material.uniforms.uResolution!.value.copy(this.drawingSize)
       material.uniforms.uCell!.value = cell
     }
+    const focus = this.placeFocus(lightAmount)
+    const getFocus = (stop: number) => focus?.stop === stop ? focus.strength : 0
     this.placeBeamGlyphs(lightAmount)
+    this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
+    this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     this.placeExitImpact(lightAmount)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
     for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
-    this.placeCoins(time, isAnimated ? deltaSeconds : 0, isAnimated)
+    this.placeCoins(time, isAnimated ? deltaSeconds : 0, isAnimated, getFocus(SPECTRUM_STOP))
     // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
     this.renderer.setRenderTarget(this.prismTarget)
     this.renderer.setClearColor(0x000000, 0)
@@ -1037,29 +1085,38 @@ export class PrismScene {
       this.canvas.dataset.ready = ''
       this.onReady()
     }
-    this.reportAnchor(lightAmount)
+    this.reportSignals()
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
   }
 
   /**
-   * Projeta a âncora da parada atual na tela e avisa a página. Some fora do quadro, atrás da câmera
-   * e enquanto a abertura ainda não acendeu a luz.
+   * Foco da parada atual: projeta o ponto que ela descreve e manda ao véu, que escurece o resto da
+   * cena em volta. Some fora do quadro, atrás da câmera e enquanto a abertura não acendeu a luz.
    */
-  private reportAnchor(lightAmount: number) {
-    if (!this.onAnchor) return
+  private placeFocus(lightAmount: number): { stop: number; strength: number } | null {
+    const uniforms = this.veil.uniforms
     const anchor = getStopAnchor(this.progress)
-    if (!anchor || lightAmount <= 0) return this.onAnchor(null)
-    this.anchorPoint.set(...anchor.point).project(this.camera)
-    const { x, y, z } = this.anchorPoint
-    if (z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return this.onAnchor(null)
-    this.onAnchor({
-      stop: anchor.stop,
-      x: (x * 0.5 + 0.5) * this.cssSize.x,
-      y: (0.5 - y * 0.5) * this.cssSize.y,
-      strength: anchor.strength * lightAmount,
-    })
+    uniforms.uFocusStrength!.value = 0
+    if (!anchor || lightAmount <= 0) return null
+    this.focusPoint.set(...anchor.point).project(this.camera)
+    const { x, y, z } = this.focusPoint
+    if (z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return null
+    const strength = anchor.strength * lightAmount
+    ;(uniforms.uFocus!.value as Vector2).set(x * 0.5 + 0.5, y * 0.5 + 0.5)
+    uniforms.uFocusAspect!.value = this.cssSize.x / Math.max(1, this.cssSize.y)
+    uniforms.uFocusStrength!.value = strength * (this.narrowQuery.matches ? NARROW_FOCUS_SCALE : 1)
+    return { stop: anchor.stop, strength }
+  }
+
+  /** Avisa a página das etiquetas de sinal do quadro; sem nenhuma, avisa uma vez só. */
+  private reportSignals() {
+    if (!this.onSignals) return
+    const hasSignals = this.signals.length > 0
+    if (!hasSignals && !this.hasSignals) return
+    this.hasSignals = hasSignals
+    this.onSignals(this.signals)
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */

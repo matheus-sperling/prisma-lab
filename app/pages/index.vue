@@ -11,7 +11,7 @@ import { releaseChoreography } from '~/composables/choreography'
 import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
-import type { SceneAnchor } from '~/utils/prism-scene/engine'
+import type { SceneSignal } from '~/utils/prism-scene/engine'
 
 definePageMeta({ layout: false })
 useSeoMeta({
@@ -328,43 +328,33 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
 }
 
 /**
- * Linha que sai do fim da primeira linha do título e encosta no ponto da cena de que a parada fala.
- * A cena manda a âncora a cada quadro; a rolagem redesenha também, porque o título anda com ela.
- * Tudo por atributo direto, sem reatividade do Vue, para não custar um render por quadro.
+ * Etiquetas da onda de sinais sobre as moedas (parada do espectro). A cena manda a lista a cada
+ * quadro; as etiquetas são poucas e fixas no DOM e só mudam por atributo e estilo, sem reatividade
+ * do Vue, para não custar um render por quadro.
  */
-const leader = ref<SVGSVGElement | null>(null)
-let sceneAnchor: SceneAnchor | null = null
+const SIGNAL_SLOT_COUNT = 5
 let narrowQuery: MediaQueryList | undefined
-const LEADER_GAP_PX = 18
-const LEADER_MIN_LENGTH_PX = 48
+const signalSlots = ref<HTMLElement[]>([])
 
-function handleSceneAnchor(anchor: SceneAnchor | null) {
-  sceneAnchor = anchor
-  drawLeader()
-}
-
-function drawLeader() {
-  const svg = leader.value
-  if (!svg) return
-  const anchor = sceneAnchor
-  const stop = anchor ? LANDING_STOPS[anchor.stop] : undefined
-  const line = stop && document.querySelector<HTMLElement>(`#${stop.id} .landing-title [data-scramble-text]`)?.getClientRects()[0]
-  const startX = line ? line.right + LEADER_GAP_PX : 0
-  if (!anchor || !line || narrowQuery?.matches || anchor.x - startX < LEADER_MIN_LENGTH_PX) {
-    svg.style.opacity = '0'
-    return
-  }
-  const startY = line.top + line.height * .55
-  const reach = anchor.x - startX
-  svg.querySelector('path')!.setAttribute('d', `M${startX},${startY} C${startX + reach * .5},${startY} ${anchor.x - reach * .3},${anchor.y} ${anchor.x},${anchor.y}`)
-  svg.style.setProperty('--leader-strength', String(anchor.strength))
-  const gradient = svg.querySelector('linearGradient')!
-  gradient.setAttribute('x1', String(startX))
-  gradient.setAttribute('y1', String(startY))
-  gradient.setAttribute('x2', String(anchor.x))
-  gradient.setAttribute('y2', String(anchor.y))
-  svg.querySelector<SVGGElement>('.landing-leader-tip')!.setAttribute('transform', `translate(${anchor.x} ${anchor.y})`)
-  svg.style.opacity = String(Math.min(1, anchor.strength * 1.4))
+function handleSceneSignals(signals: SceneSignal[]) {
+  signalSlots.value.forEach((slot, index) => {
+    const signal = signals[index]
+    if (!signal) {
+      slot.style.opacity = '0'
+      return
+    }
+    const text = `${signal.asset} · ${SIGNAL_LABELS[signal.signal]}`
+    if (slot.dataset.text !== text) {
+      slot.dataset.text = text
+      slot.dataset.signal = signal.signal
+      slot.querySelector('[data-signal-asset]')!.textContent = signal.asset
+      slot.querySelector('[data-signal-label]')!.textContent = SIGNAL_LABELS[signal.signal]
+    }
+    // Sobe um pouco enquanto acende, como se saísse da moeda.
+    const rise = (1 - signal.opacity) * 6
+    slot.style.transform = `translate(${signal.x}px, ${signal.y + rise}px)`
+    slot.style.opacity = String(signal.opacity)
+  })
 }
 
 /** Botões da landing embaralham o rótulo com os glifos do prisma quando o cursor entra. */
@@ -470,7 +460,6 @@ onMounted(() => {
   gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin)
   if (isTickerNear.value) startTicker()
   narrowQuery = matchMedia('(max-width: 720px)')
-  window.addEventListener('scroll', drawLeader, { passive: true })
   // Recarregar começa o voo do início, mesmo parado na porta: sem isso o navegador devolve a rolagem
   // do meio, a cena abre no meio e o login do fim aparece sem a entrada. Quem chega por âncora
   // (#porta ao sair do laboratório) vai direto a ela.
@@ -515,7 +504,6 @@ onBeforeUnmount(() => {
   if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
   unlockScroll()
   reducedQuery?.removeEventListener('change', handleReducedChange)
-  window.removeEventListener('scroll', drawLeader)
   for (const split of readingSplits) split.revert()
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
@@ -533,22 +521,15 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :on-anchor="handleSceneAnchor" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :on-signals="handleSceneSignals" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <svg v-if="!hasFallback" ref="leader" class="landing-leader">
-        <defs>
-          <linearGradient id="landing-leader-gradient" gradientUnits="userSpaceOnUse">
-            <stop offset="0" stop-color="rgb(255 255 255 / 0)" />
-            <stop offset=".35" stop-color="rgb(255 255 255 / .45)" />
-            <stop offset="1" stop-color="rgb(255 255 255 / .95)" />
-          </linearGradient>
-        </defs>
-        <path pathLength="1" stroke="url(#landing-leader-gradient)" />
-        <g class="landing-leader-tip">
-          <circle class="landing-leader-ring" r="10" />
-          <circle class="landing-leader-dot" r="3" />
-        </g>
-      </svg>
+      <div v-if="!hasFallback" class="landing-signals">
+        <span v-for="slot in SIGNAL_SLOT_COUNT" :key="slot" ref="signalSlots" class="landing-signal">
+          <span class="landing-signal-dot" />
+          <span data-signal-asset />
+          <span class="landing-signal-label" data-signal-label />
+        </span>
+      </div>
     </div>
 
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
@@ -741,12 +722,15 @@ onBeforeUnmount(() => {
 .landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
 
 /* Linha do título até a cena. */
-.landing-leader { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0; }
-.landing-leader path { fill: none; stroke-width: 1; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--leader-strength, 0)); }
-.landing-leader-dot { fill: #fff; }
-.landing-leader-ring { fill: none; stroke: rgb(255 255 255 / .55); stroke-width: 1; transform-box: fill-box; transform-origin: center; animation: landing-leader-pulse 2.4s cubic-bezier(.16, 1, .3, 1) infinite; }
-@keyframes landing-leader-pulse { from { scale: .3; opacity: 1; } to { scale: 1.6; opacity: 0; } }
-.is-reduced .landing-leader-ring { animation: none; opacity: .4; }
+/* Etiquetas da onda de sinais, presas às moedas da cena (a posição vem da cena a cada quadro). */
+.landing-signals { position: absolute; inset: 0; overflow: hidden; }
+.landing-signal { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: .4rem; padding: .2rem .55rem .2rem .45rem; border: 1px solid rgb(255 255 255 / .12); border-radius: 999px; background: rgb(7 8 10 / .72); font-family: var(--font-mono); font-size: .75rem; line-height: 1.4; color: var(--text); white-space: nowrap; opacity: 0; translate: -50% calc(-100% - 1.1rem); will-change: transform, opacity; }
+.landing-signal-dot { width: .4rem; height: .4rem; border-radius: 50%; background: var(--muted); }
+.landing-signal-label { color: var(--muted); }
+.landing-signal[data-signal='buy'] .landing-signal-dot { background: var(--green); }
+.landing-signal[data-signal='buy'] .landing-signal-label { color: var(--green); }
+.landing-signal[data-signal='sell'] .landing-signal-dot { background: var(--red); }
+.landing-signal[data-signal='sell'] .landing-signal-label { color: var(--red); }
 
 /* Detalhe de cada parada, embaixo do parágrafo. */
 .landing-detail { margin-top: 1.75rem; }
@@ -816,7 +800,7 @@ onBeforeUnmount(() => {
   .landing-rail { display: none; }
   .landing-door { padding: 0; }
   .landing-authorship > div { grid-template-columns: 1fr; gap: .15rem; }
-  .landing-leader { display: none; }
+  .landing-signals { display: none; }
   .landing-detail { margin-top: 1.25rem; }
   .landing-spectrum { display: none; }
 }

@@ -42,17 +42,24 @@ void main() {
  * tom sem criar faixas, e escurece só o feixe, o espectro e as moedas que passam atrás do texto.
  * Mesmos degradês do CSS (.landing-veil): da esquerda e de baixo mais um escurecimento geral; no
  * celular (uIsNarrow), só de baixo para cima. uAmount apaga o véu na abertura, com o prisma no centro.
+ * O foco (uFocus, em uv) escurece também o resto da cena em volta do que a parada descreve, num
+ * círculo suave corrigido pela proporção da tela (uFocusAspect), na força uFocusStrength.
  */
 export const VEIL_FRAGMENT = /* glsl */ `
 uniform float uIsNarrow;
 uniform float uAmount;
+uniform vec2 uFocus;
+uniform float uFocusStrength;
+uniform float uFocusAspect;
 varying vec2 vUv;
 void main() {
   float side = vUv.x < 0.38 ? mix(0.82, 0.35, vUv.x / 0.38) : mix(0.35, 0.0, clamp((vUv.x - 0.38) / 0.22, 0.0, 1.0));
   float bottom = mix(0.7, 0.0, clamp(vUv.y / 0.22, 0.0, 1.0));
   float wide = 1.0 - (1.0 - side) * (1.0 - bottom) * 0.8;
   float narrow = vUv.y < 0.45 ? mix(0.92, 0.6, vUv.y / 0.45) : mix(0.6, 0.0, clamp((vUv.y - 0.45) / 0.25, 0.0, 1.0));
-  float opacity = mix(wide, narrow, uIsNarrow) * uAmount;
+  float focusDistance = length((vUv - uFocus) * vec2(uFocusAspect, 1.0));
+  float focusShade = smoothstep(0.2, 0.62, focusDistance) * 0.5 * uFocusStrength;
+  float opacity = (1.0 - (1.0 - mix(wide, narrow, uIsNarrow)) * (1.0 - focusShade)) * uAmount;
   // O preto exato da página (#07080a): sobre o fundo liso não cria degraus, só escurece feixe e espectro.
   gl_FragColor = vec4(vec3(7.0, 8.0, 10.0) / 255.0, opacity);
 }
@@ -173,6 +180,8 @@ void main() {
 
 export const ASCII_PARTICLE_FRAGMENT = /* glsl */ `
 uniform float uCell;
+// Parada do prisma: o vidro acende um pouco (0..1).
+uniform float uHighlight;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -186,7 +195,7 @@ void main() {
   // Cromo frio nas sombras, puxando para o verde da marca nas altas luzes; mais claro quando solto.
   vec3 ink = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
   ink = mix(ink, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
-  float level = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
+  float level = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter) * (1.0 + 0.35 * uHighlight);
   float alpha = coverage * vAlpha;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(ink * level, alpha);

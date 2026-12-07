@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
+  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, getSignalSweep, getCoinSignal, getSignalPulse, getLabeledCoins, SIGNAL_SWEEP_SECONDS, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -570,14 +570,14 @@ describe('contato e visibilidade da face de saída do prisma', () => {
   })
 })
 
-describe('âncora da linha que liga o texto à cena', () => {
+describe('foco da cena em cada parada', () => {
   it('só as paradas do meio que falam de algo da cena têm âncora', () => {
     expect(STOP_ANCHORS).toHaveLength(STOP_COUNT)
     expect(STOP_ANCHORS.map(anchor => anchor !== null)).toEqual([false, true, true, true, true, false, false])
     for (const stop of [0, 5, 6]) expect(getStopAnchor(stopProgress(stop))).toBeNull()
   })
 
-  it('a linha aparece inteira na parada e some antes do meio do caminho', () => {
+  it('o foco aparece inteiro na parada e some antes do meio do caminho', () => {
     expect(getStopAnchor(stopProgress(2))).toMatchObject({ stop: 2, strength: 1 })
     expect(getStopAnchor(stopProgress(2.5))).toBeNull()
     expect(getStopAnchor(stopProgress(2.45))).toBeNull()
@@ -598,5 +598,46 @@ describe('âncora da linha que liga o texto à cena', () => {
         expect(screen.x, `parada ${stop}`).toBeLessThan(0.9)
       }
     }
+  })
+})
+
+describe('onda de sinais nas moedas', () => {
+  it('a varredura percorre o leque de cima para baixo e recomeça a cada ciclo', () => {
+    expect(getSignalSweep(0)).toEqual({ cycle: 0, position: 0 })
+    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS / 2).position).toBeCloseTo(0.5)
+    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS * 2.25)).toMatchObject({ cycle: 2 })
+    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS * 2.25).position).toBeCloseTo(0.25)
+    for (let time = 0; time < 30; time += 0.37) {
+      const { position } = getSignalSweep(time)
+      expect(position).toBeGreaterThanOrEqual(0)
+      expect(position).toBeLessThan(1)
+    }
+  })
+
+  it('a moeda acende quando a varredura passa pelo raio dela e apaga logo depois', () => {
+    expect(getSignalPulse(0.5, 0.4)).toBe(0)
+    expect(getSignalPulse(0.5, 0.5)).toBeCloseTo(1)
+    expect(getSignalPulse(0.5, 0.6)).toBeGreaterThan(0)
+    expect(getSignalPulse(0.5, 0.6)).toBeLessThan(1)
+    expect(getSignalPulse(0.5, 0.95)).toBe(0)
+  })
+
+  it('cada moeda tem um sinal fixo por ciclo, e um ciclo mistura os três', () => {
+    expect(getCoinSignal(7, 3)).toBe(getCoinSignal(7, 3))
+    const signals = Array.from({ length: 40 }, (_, index) => getCoinSignal(index, 1))
+    expect(new Set(signals)).toEqual(new Set(['buy', 'sell', 'hold']))
+    const changes = Array.from({ length: 40 }, (_, index) => getCoinSignal(index, 1) !== getCoinSignal(index, 2)).filter(Boolean)
+    expect(changes.length).toBeGreaterThan(0)
+  })
+
+  it('só algumas moedas ganham etiqueta por ciclo, espalhadas pelo leque e trocando a cada ciclo', () => {
+    const first = getLabeledCoins(0, 40, 5)
+    expect(first).toHaveLength(5)
+    for (const index of first) {
+      expect(index).toBeGreaterThanOrEqual(0)
+      expect(index).toBeLessThan(40)
+    }
+    expect(Math.min(...first.slice(1).map((index, position) => index - first[position]!))).toBeGreaterThanOrEqual(6)
+    expect(getLabeledCoins(1, 40, 5)).not.toEqual(first)
   })
 })

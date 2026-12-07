@@ -35,7 +35,7 @@ describe('fundo da landing', () => {
 
 describe('véu do lado do texto, dentro da cena', () => {
   it('escurece sem pontilhado nem grão, usando o preto exato da página (#07080a) sem pré-multiplicar', () => {
-    expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow', 'uAmount']))
+    expect(getUniforms(VEIL_FRAGMENT)).toEqual(expect.arrayContaining(['uIsNarrow', 'uAmount', 'uFocus', 'uFocusStrength', 'uFocusAspect']))
     expect(getDeclaredNames(VEIL_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
     expect(VEIL_FRAGMENT).toContain('vec3(7.0, 8.0, 10.0) / 255.0')
     expect(VEIL_FRAGMENT).toContain('gl_FragColor = vec4(vec3(7.0, 8.0, 10.0) / 255.0, opacity);')
@@ -51,7 +51,7 @@ function getUniforms(source: string) {
 describe('prisma em ASCII que o cursor sopra', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
     expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount']))
-    expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
+    expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell', 'uHighlight']))
     expect(getUniforms(SCATTER_SIMULATION_FRAGMENT)).toEqual(expect.arrayContaining([
       'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
     ]))
