@@ -52,6 +52,8 @@ const hasFallback = ref(false)
  */
 const intro = ref(0)
 const isIntroDone = ref(false)
+/** A página só rola depois que o prisma chega à pose da landing (fim do voo da abertura). */
+const isScrollLocked = ref(true)
 /** Parada (0..6) em que a tela de login começa a tomar o lugar do prisma: depois da autoria sair de foco. */
 const DOOR_REVEAL_START = STOP_COUNT - 1.8
 /** 0..1: quanto a tela de login já tomou o lugar do prisma (do fim da autoria até a porta). */
@@ -80,8 +82,23 @@ function setupSmoothScroll() {
   if (isReduced.value) return
   lenis = new Lenis({ lerp: .1, anchors: false })
   lenis.on('scroll', ScrollTrigger.update)
+  if (isScrollLocked.value) lenis.stop()
   gsap.ticker.add(handleTick)
   gsap.ticker.lagSmoothing(0)
+}
+
+/** Trava a rolagem da página (roda, toque, teclado e barra); os pulos programáticos seguem funcionando. */
+function lockScroll() {
+  isScrollLocked.value = true
+  document.documentElement.style.overflow = 'hidden'
+  lenis?.stop()
+}
+
+function unlockScroll() {
+  if (!isScrollLocked.value) return
+  isScrollLocked.value = false
+  document.documentElement.style.removeProperty('overflow')
+  lenis?.start()
 }
 
 function stopSmoothScroll() {
@@ -121,6 +138,8 @@ async function flyTo(id: string) {
   }
   const target = document.getElementById(id)
   if (!root || !target) return
+  // Pedir uma parada (como "Pular introdução") no meio da abertura também libera a rolagem.
+  unlockScroll()
   history.replaceState(history.state, '', `#${id}`)
   const focusDoor = () => {
     if (isDoor) target.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus({ preventScroll: true })
@@ -254,6 +273,7 @@ function skipIntro() {
   clearTimeout(introTimer)
   intro.value = 1
   finishIntro()
+  unlockScroll()
 }
 
 /**
@@ -275,7 +295,11 @@ async function playIntro() {
       intro.value = state.intro
       if (state.intro > .7) finishIntro()
     },
-    onComplete: finishIntro,
+    // O texto entra antes, mas a rolagem só solta com o prisma já parado no lugar dele.
+    onComplete: () => {
+      finishIntro()
+      unlockScroll()
+    },
   })
 }
 
@@ -307,6 +331,7 @@ onMounted(() => {
     window.scrollTo(0, 0)
   }
   const root = page.value
+  lockScroll()
   releaseChoreography()
   reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
   isReduced.value = reducedQuery.matches
@@ -335,6 +360,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
+  unlockScroll()
   reducedQuery?.removeEventListener('change', handleReducedChange)
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
