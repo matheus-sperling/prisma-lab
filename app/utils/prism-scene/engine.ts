@@ -15,7 +15,7 @@ import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModif
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_ENTRY, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
@@ -146,11 +146,9 @@ export class PrismScene {
   private beamGlyphs!: ShaderMaterial
   private beamPoints!: Points
   private beamStart = new Vector3(...BEAM_START)
-  private beamEntry = new Vector3(...BEAM_ENTRY)
-  private beamDirection = this.beamEntry.clone().sub(this.beamStart).normalize()
-  /** Fim do feixe dentro do prisma: quando o giro recua a face, a luz ainda encosta nela. */
-  private beamEnd = this.beamEntry.clone().add(this.beamDirection.clone().multiplyScalar(BEAM_OVERSHOOT))
-  private beamTotalLength = this.beamStart.distanceTo(this.beamEnd)
+  private beamDirection = new Vector3()
+  /** Fim do feixe dentro do prisma: acompanha o centro da face de entrada e avança para dentro do vidro. */
+  private beamEnd = new Vector3()
   /** Distância real do plano da face esquerda até a origem (medida na malha já com o chanfro). */
   private entryFaceOffset = PRISM_HEIGHT / 3
   private projected = new Vector3()
@@ -534,9 +532,7 @@ export class PrismScene {
         uWorldSpan: { value: new Vector4() },
         uBeamOverFace: { value: 0 },
         uImpactAmount: { value: 0 },
-        uHitDistance: { value: 0 },
         uClipToFace: { value: new Matrix3() },
-        uImpactHitLocal: { value: new Vector2() },
         uEntryHalfExtent: { value: ENTRY_FACE_HALF_EXTENT.clone() },
         uImpactWorldRadius: { value: IMPACT_RADIUS },
         uTime: { value: 0 },
@@ -563,49 +559,50 @@ export class PrismScene {
     }
     this.camera.updateMatrixWorld()
     this.prism.updateMatrixWorld()
+    // Face de entrada no referencial atual do prisma: o feixe mira sempre o centro exato dela.
+    this.entryNormalWorld.copy(ENTRY_FACE_NORMAL).applyQuaternion(this.prism.quaternion)
+    this.entryAxisUWorld.copy(ENTRY_FACE_AXIS_U).applyQuaternion(this.prism.quaternion)
+    this.entryAxisVWorld.copy(ENTRY_FACE_AXIS_V).applyQuaternion(this.prism.quaternion)
+    const contact = getEntryFaceContact({
+      beamStart: [this.beamStart.x, this.beamStart.y, this.beamStart.z],
+      faceNormal: [this.entryNormalWorld.x, this.entryNormalWorld.y, this.entryNormalWorld.z],
+      faceOffset: this.entryFaceOffset,
+      cameraPosition: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+    })
+    if (!contact) {
+      uniforms.uIntensity!.value = 0
+      uniforms.uBeamOverFace!.value = 0
+      uniforms.uImpactAmount!.value = 0
+      return
+    }
+    this.entryHitWorld.set(...contact.point)
+    this.beamDirection.set(...contact.direction)
+    // A ponta avança um pouco além do centro da face para a máscara do prisma cortar limpo quando a face está de costas.
+    this.beamEnd.copy(this.entryHitWorld).addScaledVector(this.beamDirection, BEAM_OVERSHOOT)
     // Só o trecho na frente da câmera vai para a tela: ponto atrás dela projeta espelhado, e nas
     // paradas das moedas (câmera à frente do prisma, olhando os raios) o feixe surgia solto no alto.
     const getDepth = (point: Vector3) => -this.cameraSpace.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
     const span = getVisibleSpan(getDepth(this.beamStart), getDepth(this.beamEnd), MIN_BEAM_DEPTH)
     if (!span) {
       uniforms.uIntensity!.value = 0
+      uniforms.uBeamOverFace!.value = 0
       uniforms.uImpactAmount!.value = 0
       return
     }
     const pointAt = (amount: number) => this.beamPoint.copy(this.beamStart).lerp(this.beamEnd, amount)
     const fromDepth = Math.max(getDepth(pointAt(span.from)), MIN_BEAM_DEPTH)
     toBuffer(this.beamPoint, uniforms.uFrom!.value)
-    // A ponta fica parada no mundo, um pouco além da face: o feixe não acompanha o prisma girando,
-    // e a máscara do prisma (isOutside no shader) corta a luz onde a face estiver.
     const toDepth = Math.max(getDepth(pointAt(span.to)), MIN_BEAM_DEPTH)
     toBuffer(this.beamPoint, uniforms.uTo!.value)
-    const fromDistance = span.from * this.beamTotalLength
-    const toDistance = span.to * this.beamTotalLength
-    uniforms.uWorldSpan!.value.set(fromDistance / fromDepth, toDistance / toDepth, 1 / fromDepth, 1 / toDepth)
-    // Face de entrada no referencial atual do prisma (incluindo o giro do cursor e o balanço).
-    this.entryNormalWorld.copy(ENTRY_FACE_NORMAL).applyQuaternion(this.prism.quaternion)
-    this.entryAxisUWorld.copy(ENTRY_FACE_AXIS_U).applyQuaternion(this.prism.quaternion)
-    this.entryAxisVWorld.copy(ENTRY_FACE_AXIS_V).applyQuaternion(this.prism.quaternion)
-    const contact = getEntryFaceContact({
-      beamStart: [this.beamStart.x, this.beamStart.y, this.beamStart.z],
-      beamDirection: [this.beamDirection.x, this.beamDirection.y, this.beamDirection.z],
-      faceNormal: [this.entryNormalWorld.x, this.entryNormalWorld.y, this.entryNormalWorld.z],
-      faceAxisU: [this.entryAxisUWorld.x, this.entryAxisUWorld.y, this.entryAxisUWorld.z],
-      faceAxisV: [this.entryAxisVWorld.x, this.entryAxisVWorld.y, this.entryAxisVWorld.z],
-      faceOffset: this.entryFaceOffset,
-      cameraPosition: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
-    })
-    if (!contact) {
-      uniforms.uBeamOverFace!.value = 0
-      uniforms.uImpactAmount!.value = 0
-      uniforms.uIntensity!.value = lightAmount
-      return
-    }
-    this.entryHitWorld.set(...contact.point)
+    // Coordenada no mundo ancorada no centro da face (= BEAM_LENGTH): nem rolagem nem cursor aceleram os pulsos.
+    const totalLength = contact.distance + BEAM_OVERSHOOT
+    const coordinateShift = BEAM_LENGTH - contact.distance
+    const fromCoordinate = span.from * totalLength + coordinateShift
+    const toCoordinate = span.to * totalLength + coordinateShift
+    uniforms.uWorldSpan!.value.set(fromCoordinate / fromDepth, toCoordinate / toDepth, 1 / fromDepth, 1 / toDepth)
     const hitDepth = getDepth(this.entryHitWorld)
-    const hitAmount = MathUtils.clamp(contact.distance / this.beamTotalLength, span.from, span.to)
+    const hitAmount = MathUtils.clamp(contact.distance / totalLength, span.from, span.to)
     toBuffer(pointAt(hitAmount), uniforms.uReach!.value)
-    uniforms.uHitDistance!.value = contact.distance
     const visibility = getEntryFaceVisibility(contact.facing)
     uniforms.uBeamOverFace!.value = hitDepth >= MIN_BEAM_DEPTH ? visibility.beamOverFace : 0
     let impactAmount = hitDepth >= MIN_BEAM_DEPTH ? visibility.impactAmount : 0
@@ -621,7 +618,6 @@ export class PrismScene {
       )
       if (Math.abs(this.faceToClip.determinant()) > 1e-8) {
         ;(uniforms.uClipToFace!.value as Matrix3).copy(this.faceToClip).invert()
-        uniforms.uImpactHitLocal!.value.set(contact.localU, contact.localV)
       }
       else {
         impactAmount = 0

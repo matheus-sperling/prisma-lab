@@ -294,14 +294,58 @@ describe('feixe: distância no mundo sem aceleração na rolagem', () => {
       }
     }
   })
+
+  it('mantém a coordenada dos pulsos fixa em BEAM_LENGTH no centro da face mesmo com giro do cursor e rolagem', () => {
+    const aspect = 16 / 10
+    const normalLength = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
+    const baseNormal: Vector3 = [-PRISM_HEIGHT / normalLength, PRISM_SIDE / 2 / normalLength, 0]
+    const rotateXY = ([x, y, z]: Vector3, rx: number, ry: number): Vector3 => {
+      const yx = x * Math.cos(ry) + z * Math.sin(ry)
+      const yz = -x * Math.sin(ry) + z * Math.cos(ry)
+      return [yx, y * Math.cos(rx) - yz * Math.sin(rx), y * Math.sin(rx) + yz * Math.cos(rx)]
+    }
+    const rotatedNormal = rotateXY(baseNormal, 0.3, 0.5)
+    for (const stop of [0, 0.6, 1.0, 1.6]) {
+      const pose = getCameraPose(stop / (STOP_COUNT - 1), aspect)
+      const contact = getEntryFaceContact({
+        beamStart: BEAM_START,
+        faceNormal: rotatedNormal,
+        faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
+        cameraPosition: pose.position,
+      })!
+      const total = contact.distance + 0.9
+      const pointOnRotatedBeam = (distance: number): Vector3 => [
+        BEAM_START[0] + contact.direction[0] * distance,
+        BEAM_START[1] + contact.direction[1] * distance,
+        BEAM_START[2] + contact.direction[2] * distance,
+      ]
+      const span = getVisibleSpan(project(BEAM_START, pose, aspect).depth, project(pointOnRotatedBeam(total), pose, aspect).depth, 0.2)!
+      const coordinateShift = BEAM_LENGTH - contact.distance
+      const fromCoordinate = span.from * total + coordinateShift
+      const toCoordinate = span.to * total + coordinateShift
+      const fromProjected = project(pointOnRotatedBeam(span.from * total), pose, aspect)
+      const toProjected = project(pointOnRotatedBeam(span.to * total), pose, aspect)
+      const pathX = toProjected.x - fromProjected.x
+      const pathY = toProjected.y - fromProjected.y
+      const pathLengthSquared = pathX * pathX + pathY * pathY
+      for (const offsetBeforeHit of [0, 1.5, 4]) {
+        const sampleDistance = contact.distance - offsetBeforeHit
+        if (sampleDistance < span.from * total) continue
+        const projected = project(pointOnRotatedBeam(sampleDistance), pose, aspect)
+        const progress = ((projected.x - fromProjected.x) * pathX + (projected.y - fromProjected.y) * pathY) / pathLengthSquared
+        const recovered = getBeamWorldDistance(progress, fromCoordinate, toCoordinate, fromProjected.depth, toProjected.depth)
+        expect(recovered, `parada ${stop}, recuo ${offsetBeforeHit}`).toBeCloseTo(BEAM_LENGTH - offsetBeforeHit, 4)
+      }
+    }
+  })
 })
 
 describe('contato e visibilidade da face de entrada do prisma', () => {
-  const beamDirection: Vector3 = [Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0]
   const normalLength = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
   const faceNormal: Vector3 = [-PRISM_HEIGHT / normalLength, PRISM_SIDE / 2 / normalLength, 0]
   const faceAxisU: Vector3 = [0, 0, 1]
   const faceAxisV: Vector3 = [PRISM_SIDE / 2 / normalLength, PRISM_HEIGHT / normalLength, 0]
+  const dot = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   const rotateY = ([x, y, z]: Vector3, angle: number): Vector3 => [
     x * Math.cos(angle) + z * Math.sin(angle),
     y,
@@ -311,10 +355,7 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
   it('acerta BEAM_ENTRY no centro da face quando o prisma está sem giro e sem chanfro', () => {
     const contact = getEntryFaceContact({
       beamStart: BEAM_START,
-      beamDirection,
       faceNormal,
-      faceAxisU,
-      faceAxisV,
       faceOffset: PRISM_HEIGHT / 3,
       cameraPosition: CAMERA_KEYFRAMES[1]!.position,
     })!
@@ -323,12 +364,11 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
     expect(contact.point[1]).toBeCloseTo(BEAM_ENTRY[1], 5)
     expect(contact.point[2]).toBeCloseTo(BEAM_ENTRY[2], 5)
     expect(contact.distance).toBeCloseTo(BEAM_LENGTH, 5)
-    expect(contact.localU).toBeCloseTo(0, 5)
-    expect(contact.localV).toBeCloseTo(0, 5)
+    expect(Math.hypot(...contact.direction)).toBeCloseTo(1, 5)
     expect(contact.facing).toBeGreaterThan(0.8)
   })
 
-  it('acompanha a face girada pelo cursor e atualiza a visibilidade real dela na câmera', () => {
+  it('acompanha sempre o centro exato da face girada pelo cursor e atualiza a visibilidade real dela na câmera', () => {
     const angle = 0.5
     const rotatedNormal = rotateY(faceNormal, angle)
     const rotatedAxisU = rotateY(faceAxisU, angle)
@@ -336,55 +376,44 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
     const cameraAtOblique = getCameraPose(1.75 / (STOP_COUNT - 1), 16 / 10).position
     const unrotated = getEntryFaceContact({
       beamStart: BEAM_START,
-      beamDirection,
       faceNormal,
-      faceAxisU,
-      faceAxisV,
       faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
       cameraPosition: cameraAtOblique,
     })!
     const rotated = getEntryFaceContact({
       beamStart: BEAM_START,
-      beamDirection,
       faceNormal: rotatedNormal,
-      faceAxisU: rotatedAxisU,
-      faceAxisV: rotatedAxisV,
       faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
       cameraPosition: cameraAtOblique,
     })!
-    // Sem giro a face já virou de costas; girada para a câmera ela está aberta e o impacto continua dentro dela.
+    // Sem giro a face já virou de costas; girada para a câmera ela está aberta e o feixe mira o centro exato (u=0, v=0).
     expect(unrotated.facing).toBeLessThan(0.05)
     expect(rotated.facing).toBeGreaterThan(0.35)
-    expect(Math.abs(rotated.localU)).toBeLessThan(PRISM_DEPTH / 2)
-    expect(Math.abs(rotated.localV)).toBeLessThan(PRISM_SIDE / 2)
-    expect(rotated.distance).toBeLessThan(BEAM_LENGTH)
+    expect(dot(rotated.point, rotatedAxisU)).toBeCloseTo(0, 6)
+    expect(dot(rotated.point, rotatedAxisV)).toBeCloseTo(0, 6)
+    expect(dot(rotated.point, rotatedNormal)).toBeCloseTo(PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2, 6)
+    // A direção do feixe aponta exatamente de BEAM_START para o centro girado da face.
+    expect(BEAM_START[0] + rotated.direction[0] * rotated.distance).toBeCloseTo(rotated.point[0], 5)
+    expect(BEAM_START[1] + rotated.direction[1] * rotated.distance).toBeCloseTo(rotated.point[1], 5)
+    expect(BEAM_START[2] + rotated.direction[2] * rotated.distance).toBeCloseTo(rotated.point[2], 5)
   })
 
-  it('devolve null quando o feixe não cruza a face pela frente ou nasce atrás dela', () => {
-    expect(getEntryFaceContact({
-      beamStart: BEAM_START,
-      beamDirection: [0, 0, 1],
-      faceNormal,
-      faceAxisU,
-      faceAxisV,
-      faceOffset: PRISM_HEIGHT / 3,
-      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
-    })).toBeNull()
-    expect(getEntryFaceContact({
-      beamStart: BEAM_START,
-      beamDirection: [-beamDirection[0], -beamDirection[1], 0],
-      faceNormal,
-      faceAxisU,
-      faceAxisV,
-      faceOffset: PRISM_HEIGHT / 3,
-      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
-    })).toBeNull()
+  it('devolve null quando a origem do feixe está atrás ou sobre o plano da face', () => {
     expect(getEntryFaceContact({
       beamStart: [0, 0, 0],
-      beamDirection,
       faceNormal,
-      faceAxisU,
-      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })).toBeNull()
+    expect(getEntryFaceContact({
+      beamStart: [BEAM_ENTRY[0], BEAM_ENTRY[1], BEAM_ENTRY[2]],
+      faceNormal,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })).toBeNull()
+    expect(getEntryFaceContact({
+      beamStart: [BEAM_ENTRY[0], BEAM_ENTRY[1], 1],
+      faceNormal,
       faceOffset: PRISM_HEIGHT / 3,
       cameraPosition: CAMERA_KEYFRAMES[1]!.position,
     })).toBeNull()
@@ -394,10 +423,7 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
     for (const stop of [0, 2]) {
       const contact = getEntryFaceContact({
         beamStart: BEAM_START,
-        beamDirection,
         faceNormal,
-        faceAxisU,
-        faceAxisV,
         faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
         cameraPosition: CAMERA_KEYFRAMES[stop]!.position,
       })!

@@ -267,8 +267,8 @@ void main() {
 /**
  * Feixe de luz em ASCII, na mesma grade e no mesmo tamanho dos glifos do prisma e do leque: uma faixa
  * de uma a duas células do começo (uFrom) à face do prisma (uTo), em px do buffer (y para cima).
- * Os dados de mercado correm por ela em coordenadas 3D do mundo (uWorldSpan), então a rolagem nunca
- * acelera nem desloca os pulsos verdes e vermelhos dos candles. Casa com metal (uPrism) fica de fora:
+ * Os dados de mercado correm por ela em coordenadas 3D do mundo ancoradas no contato (uWorldSpan),
+ * então nem a rolagem nem o giro do cursor aceleram ou deslocam os pulsos verdes e vermelhos dos candles. Casa com metal (uPrism) fica de fora:
  * com a face de entrada de costas, a luz para na silhueta e sem impacto. Quando a face de entrada vira
  * para a câmera (uBeamOverFace), o feixe segue até o contato real na face (uReach) e, quando ela está
  * realmente aberta (uImpactAmount), o impacto (ponto quente e ondas na cor do pulso) é projetado em
@@ -288,9 +288,7 @@ uniform vec2 uReach;
 uniform vec4 uWorldSpan;
 uniform float uBeamOverFace;
 uniform float uImpactAmount;
-uniform float uHitDistance;
 uniform mat3 uClipToFace;
-uniform vec2 uImpactHitLocal;
 uniform vec2 uEntryHalfExtent;
 uniform float uImpactWorldRadius;
 uniform float uTime;
@@ -319,7 +317,7 @@ void main() {
   float progress = dot(fromStart, along) / pathLength;
   float aside = abs(dot(fromStart, vec2(-along.y, along.x)));
   float clampedProgress = clamp(progress, 0.0, 1.0);
-  // Distância 3D exata ao longo do feixe (interpolação perspectiva em 1/depth): constante na rolagem.
+  // Distância 3D exata ao longo do feixe (interpolação perspectiva em 1/depth): constante na rolagem e no giro do cursor.
   float worldDistance = mix(uWorldSpan.x, uWorldSpan.y, clampedProgress) / max(mix(uWorldSpan.z, uWorldSpan.w, clampedProgress), 0.000001);
   // Espinha: uma casa por coluna (ou linha, se o feixe for mais de pé), a mais próxima do eixo, como
   // uma reta de Bresenham. Ela é contínua desde o começo; o halo em volta engrossa perto do prisma.
@@ -354,9 +352,8 @@ void main() {
     vec3 projectedFace = uClipToFace * vec3(clipCoordinate, 1.0);
     if (projectedFace.z > 0.0001) {
       vec2 faceOffset = projectedFace.xy / projectedFace.z;
-      vec2 faceLocal = faceOffset + uImpactHitLocal;
-      float faceMask = (1.0 - smoothstep(uEntryHalfExtent.x - 0.08, uEntryHalfExtent.x, abs(faceLocal.x)))
-        * (1.0 - smoothstep(uEntryHalfExtent.y - 0.08, uEntryHalfExtent.y, abs(faceLocal.y)));
+      float faceMask = (1.0 - smoothstep(uEntryHalfExtent.x - 0.08, uEntryHalfExtent.x, abs(faceOffset.x)))
+        * (1.0 - smoothstep(uEntryHalfExtent.y - 0.08, uEntryHalfExtent.y, abs(faceOffset.y)));
       float faceDistance = length(faceOffset);
       float radius = faceDistance / max(uImpactWorldRadius, 0.001);
       vec2 faceDirection = faceDistance > 0.0001 ? faceOffset / faceDistance : vec2(1.0, 0.0);
@@ -365,8 +362,8 @@ void main() {
       vec2 radiusGradient = vec2(dot(faceDirection, deltaFaceX), dot(faceDirection, deltaFaceY)) * (2.0 / uResolution) / max(uImpactWorldRadius, 0.001);
       float radiusGradientLength = length(radiusGradient);
       impactGradient = radiusGradientLength > 0.00001 ? radiusGradient / radiusGradientLength : vec2(1.0, 0.0);
-      // Pulso que chegou por último no contato real (uHitDistance em unidades do mundo, estável na rolagem).
-      float entryPhase = (uHitDistance - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
+      // Pulso que chegou por último no centro da face (coordenada fixa em BEAM_LENGTH_WORLD: imune à rolagem e ao cursor).
+      float entryPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
       float blockPhase = fract(entryPhase);
       float arrivedIndex = floor(entryPhase) + step(0.32, blockPhase);
       float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));

@@ -106,8 +106,8 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
 
   it('acende células da grade do prisma, do mesmo tamanho, do começo do feixe à face', () => {
     expect(getUniforms(BEAM_CELL_VERTEX)).toEqual(expect.arrayContaining([
-      'uFrom', 'uTo', 'uReach', 'uWorldSpan', 'uBeamOverFace', 'uImpactAmount', 'uHitDistance',
-      'uClipToFace', 'uImpactHitLocal', 'uEntryHalfExtent', 'uImpactWorldRadius',
+      'uFrom', 'uTo', 'uReach', 'uWorldSpan', 'uBeamOverFace', 'uImpactAmount',
+      'uClipToFace', 'uEntryHalfExtent', 'uImpactWorldRadius',
       'uPrism', 'uGrid', 'uState', 'uCell', 'uResolution', 'uScatterAmount', 'uIntensity', 'uTime',
     ]))
     expect(BEAM_CELL_VERTEX).toContain('gl_PointSize = uCell')
@@ -121,14 +121,16 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
 
   it('ancora os pulsos na distância 3D do feixe, sem depender do comprimento na tela', () => {
     expect(BEAM_CELL_VERTEX).toContain('uWorldSpan')
-    expect(BEAM_CELL_VERTEX).toContain('uHitDistance')
+    expect(BEAM_CELL_VERTEX).toContain('BEAM_LENGTH_WORLD')
+    expect(BEAM_CELL_VERTEX).not.toContain('uHitDistance')
     expect(BEAM_CELL_VERTEX).not.toContain('pathLength / uCell')
   })
 
-  it('projeta o impacto só sobre a face de entrada visível, sem puxar para a silhueta esquerda', () => {
+  it('projeta o impacto só sobre a face de entrada visível, centrado nela e sem puxar para a silhueta esquerda', () => {
     expect(BEAM_CELL_VERTEX).toContain('uClipToFace')
     expect(BEAM_CELL_VERTEX).toContain('uImpactAmount')
     expect(BEAM_CELL_VERTEX).toContain('clipCoordinate')
+    expect(BEAM_CELL_VERTEX).not.toContain('uImpactHitLocal')
     expect(BEAM_CELL_VERTEX).not.toContain('firstCovered')
     expect(BEAM_CELL_VERTEX).not.toContain('IMPACT_SEARCH_STEPS')
     expect(BEAM_CELL_VERTEX).not.toMatch(/smoothstep\(\s*uEntryHalfExtent\.\w+\s*,\s*uEntryHalfExtent\.\w+\s*-/)

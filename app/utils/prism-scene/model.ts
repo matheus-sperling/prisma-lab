@@ -51,39 +51,39 @@ export function getBeamWorldDistance(progress: number, fromDistance: number, toD
 
 export interface EntryFaceContactInput {
   beamStart: Vector3
-  beamDirection: Vector3
   faceNormal: Vector3
-  faceAxisU: Vector3
-  faceAxisV: Vector3
   faceOffset: number
   cameraPosition: Vector3
 }
 
 export interface EntryFaceContact {
   point: Vector3
+  direction: Vector3
   distance: number
-  localU: number
-  localV: number
   facing: number
 }
 
 const dotProduct = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 /**
- * Interseção 3D exata do feixe fixo no mundo com o plano da face de entrada girada do prisma,
- * mais as coordenadas locais (u, v) na face e o quanto ela está virada para a câmera (-1..1).
+ * Centro exato da face de entrada girada do prisma (`faceNormal` unitária), direção unitária do
+ * feixe da origem até esse centro e quanto a face está virada para a câmera (-1..1). Devolve null
+ * se a origem ficar atrás ou sobre o plano da face.
  */
 export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceContact | null {
-  const { beamStart, beamDirection, faceNormal, faceAxisU, faceAxisV, faceOffset, cameraPosition } = input
-  const denominator = dotProduct(beamDirection, faceNormal)
-  if (denominator >= -1e-6) return null
-  const distance = (faceOffset - dotProduct(beamStart, faceNormal)) / denominator
-  if (distance < 0) return null
+  const { beamStart, faceNormal, faceOffset, cameraPosition } = input
   const point: Vector3 = [
-    beamStart[0] + beamDirection[0] * distance,
-    beamStart[1] + beamDirection[1] * distance,
-    beamStart[2] + beamDirection[2] * distance,
+    faceNormal[0] * faceOffset,
+    faceNormal[1] * faceOffset,
+    faceNormal[2] * faceOffset,
   ]
+  const deltaX = point[0] - beamStart[0]
+  const deltaY = point[1] - beamStart[1]
+  const deltaZ = point[2] - beamStart[2]
+  const distance = Math.hypot(deltaX, deltaY, deltaZ)
+  if (distance <= 1e-6) return null
+  const direction: Vector3 = [deltaX / distance, deltaY / distance, deltaZ / distance]
+  if (dotProduct(direction, faceNormal) >= -1e-6) return null
   const toCameraX = cameraPosition[0] - point[0]
   const toCameraY = cameraPosition[1] - point[1]
   const toCameraZ = cameraPosition[2] - point[2]
@@ -91,13 +91,7 @@ export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceCont
   const facing = cameraDistance > 1e-6
     ? (toCameraX * faceNormal[0] + toCameraY * faceNormal[1] + toCameraZ * faceNormal[2]) / cameraDistance
     : 0
-  return {
-    point,
-    distance,
-    localU: dotProduct(point, faceAxisU),
-    localV: dotProduct(point, faceAxisV),
-    facing,
-  }
+  return { point, direction, distance, facing }
 }
 
 /**
