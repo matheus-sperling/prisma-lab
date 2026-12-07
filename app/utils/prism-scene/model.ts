@@ -29,6 +29,8 @@ const pointOnFace = (from: [number, number], to: [number, number], amount: numbe
 const BOTTOM_LEFT: [number, number] = [-PRISM_SIDE / 2, -PRISM_HEIGHT / 3]
 const BOTTOM_RIGHT: [number, number] = [PRISM_SIDE / 2, -PRISM_HEIGHT / 3]
 const APEX: [number, number] = [0, PRISM_HEIGHT * 2 / 3]
+/** Cantos da face triangular do prisma (x, y), na ordem ápice, base esquerda, base direita. */
+export const PRISM_FACE_CORNERS: readonly [number, number][] = [APEX, BOTTOM_LEFT, BOTTOM_RIGHT]
 export const BEAM_ENTRY: Vector3 = pointOnFace(BOTTOM_LEFT, APEX, 0.5)
 export const BEAM_ANGLE = -0.36
 export const BEAM_LENGTH = 18

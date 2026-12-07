@@ -60,6 +60,8 @@ export const TEST_STEPS: readonly { title: string; caption: string }[] = [
   { title: 'Backtest', caption: 'no histórico' },
   { title: 'Experimento', caption: 'na conta Demo' },
 ]
+/** Divisor da linha do tempo da parada do teste, entre o histórico e a conta Demo. */
+export const TEST_NOW_LABEL = 'agora'
 
 export interface Authorship { author: string; advisor: string; course: string; institution: string; year: string }
 

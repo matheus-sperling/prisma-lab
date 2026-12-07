@@ -19,7 +19,7 @@ import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModif
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
@@ -139,8 +139,24 @@ const NARROW_FOCUS_SCALE = 0.5
  * PORTFOLIO e dos raios) e o ângulo do raio ali (radianos, no sentido da tela).
  */
 export interface SceneMark { index: number; x: number; y: number; angle: number }
-/** O que a página desenha sobre o leque: opacidade geral 0..1 e o raio sob o cursor (as etiquetas vivem no WebGL). */
-export interface SceneMarks { opacity: number; hover: SceneMark | null }
+/** Parada do teste: a linha do tempo deita sobre o raio do meio do leque. */
+const TEST_STOP = 4
+/** Distâncias (unidades da cena) do ponto do raio do meio onde a linha do tempo ancora e do ponto que dá a direção dela. */
+const TEST_STAGE_DISTANCE = 10
+const TEST_STAGE_DIRECTION_DISTANCE = 11
+/** Quanto o leque acende no pulso do sinal (multiplica a intensidade) e quanto tempo ele leva para apagar. */
+const RAY_FLASH_GAIN = 0.9
+const RAY_FLASH_DECAY_SECONDS = 0.9
+/** Ponto da cena projetado na tela, em px CSS do canvas (y para baixo). */
+export interface ScenePoint { x: number; y: number }
+/**
+ * Âncoras da ilustração da parada atual, para a página desenhar por cima da cena: na parada do
+ * prisma, os três cantos da face da frente (ápice, base esquerda, base direita); na do teste, um
+ * ponto do raio do meio e outro um pouco adiante, que dá a direção dele na tela.
+ */
+export interface SceneStage { stop: number; strength: number; points: ScenePoint[] }
+/** O que a página desenha sobre a cena: opacidade do leque 0..1, o raio sob o cursor (as etiquetas vivem no WebGL) e as âncoras da parada. */
+export interface SceneMarks { opacity: number; hover: SceneMark | null; stage: SceneStage | null }
 
 export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
 
@@ -276,7 +292,9 @@ export class PrismScene {
   private labelMaskCenterAttribute!: InstancedBufferAttribute
   private labelMaskAxisAttribute!: InstancedBufferAttribute
   private labelMaskMetricsAttribute!: InstancedBufferAttribute
-  private marks: SceneMarks = { opacity: 0, hover: null }
+  private marks: SceneMarks = { opacity: 0, hover: null, stage: null }
+  private stagePoint = new Vector3()
+  private rayFlash = 0
   private isDisposed = false
   private progress = 0
   private isReduced: boolean
@@ -1434,7 +1452,9 @@ export class PrismScene {
     // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
     const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
     this.veil.uniforms.uAmount!.value = lightAmount
+    this.rayFlash = Math.max(0, this.rayFlash - deltaSeconds / RAY_FLASH_DECAY_SECONDS)
     for (const { material, intensity } of this.lights) material.uniforms.uIntensity!.value = intensity * lightAmount
+    this.fanMaterial.uniforms.uIntensity!.value *= 1 + RAY_FLASH_GAIN * this.rayFlash * this.rayFlash
     const pixelRatio = this.renderer.getPixelRatio()
     const cell = PRISM_CELL_PX[this.tier] * pixelRatio
     this.setScatterGrid(cell)
@@ -1450,6 +1470,8 @@ export class PrismScene {
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     this.placeExitImpact(lightAmount)
+    // Depois da saída: a linha do tempo do teste parte da raiz do leque, que acompanha a face girada.
+    this.placeStage(focus)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
@@ -1501,10 +1523,44 @@ export class PrismScene {
     return { stop: anchor.stop, strength }
   }
 
-  /** Avisa a página da visibilidade e do raio sob o cursor no quadro; apagado, avisa uma vez só. */
+  /**
+   * Âncoras da ilustração da parada (prisma ou teste), projetadas em px CSS. Seguem o balanço e o giro
+   * do prisma a cada quadro; fora dessas paradas, ou com algum ponto atrás da câmera, não há âncora.
+   */
+  private placeStage(focus: { stop: number; strength: number } | null) {
+    const marks = this.marks
+    marks.stage = null
+    if (!focus || (focus.stop !== PRISM_STOP && focus.stop !== TEST_STOP)) return
+    const world: Vector3[] = []
+    if (focus.stop === PRISM_STOP) {
+      this.prism.updateMatrixWorld()
+      for (const [x, y] of PRISM_FACE_CORNERS) world.push(new Vector3(x, y, PRISM_DEPTH / 2).applyMatrix4(this.prism.matrixWorld))
+    }
+    else {
+      const direction = new Vector3(Math.cos(RAY_BASE_ANGLE), Math.sin(RAY_BASE_ANGLE), 0)
+      world.push(this.fan.position.clone().addScaledVector(direction, TEST_STAGE_DISTANCE))
+      world.push(this.fan.position.clone().addScaledVector(direction, TEST_STAGE_DIRECTION_DISTANCE))
+    }
+    const points: ScenePoint[] = []
+    for (const point of world) {
+      this.stagePoint.copy(point).project(this.camera)
+      if (this.stagePoint.z > 1) return
+      points.push({ x: (this.stagePoint.x * 0.5 + 0.5) * this.cssSize.x, y: (0.5 - this.stagePoint.y * 0.5) * this.cssSize.y })
+    }
+    marks.stage = { stop: focus.stop, strength: focus.strength, points }
+  }
+
+  /** Acende o leque por um instante (o sinal da regra saindo do prisma). Com "reduzir movimento", nada. */
+  flashRays() {
+    if (this.isReduced) return
+    this.rayFlash = 1
+    this.requestFrame()
+  }
+
+  /** Avisa a página da visibilidade, do raio sob o cursor e das âncoras da parada no quadro; apagado, avisa uma vez só. */
   private reportMarks() {
     if (!this.onMarks) return
-    const hasMarks = this.marks.opacity > 0
+    const hasMarks = this.marks.opacity > 0 || this.marks.stage !== null
     if (!hasMarks && !this.hasMarks) return
     this.hasMarks = hasMarks
     this.onMarks(this.marks)

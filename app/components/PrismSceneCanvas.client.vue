@@ -48,6 +48,9 @@ function handlePointerLeave() {
   scene?.clearPointer()
 }
 
+/** A página acende o leque quando o sinal da regra sai do prisma. */
+defineExpose({ flashRays: () => scene?.flashRays() })
+
 watch(() => props.progress, progress => scene?.setProgress(progress))
 watch(() => props.intro, intro => scene?.setIntro(intro))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
