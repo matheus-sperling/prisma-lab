@@ -5,6 +5,9 @@ config({ path: '.env.local', quiet: true })
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-05',
   modules: ['@nuxt/ui', 'nuxt-auth-utils'],
+  // As fontes já vêm empacotadas localmente via @fontsource-variable/*; desativar o @nuxt/fonts
+  // evita buscas externas durante o build na Vercel (que falham por ETIMEDOUT quando um provedor oscila).
+  ui: { fonts: false },
   css: ['@fontsource-variable/geist', '@fontsource-variable/geist-mono', '~/assets/css/main.css'],
   icon: { clientBundle: { scan: { globInclude: ['app/**/*.vue', 'app/utils/navigation.ts'] } } },
   devtools: { enabled: false },
