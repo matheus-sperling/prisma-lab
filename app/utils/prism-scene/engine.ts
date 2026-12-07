@@ -1112,7 +1112,9 @@ export class PrismScene {
         }
       }
     }
-    marks.hover = hovered >= 0 ? { index: hovered, x: this.pointerClient.x, y: this.getRayY(hovered, this.pointerClient.x), angle: this.getRayAngle(hovered) } : null
+    // O cartão ancora no cursor, não no raio: o balanço contínuo do prisma move os raios e,
+    // presos a eles, os cartões subiam e desciam devagar mesmo com o mouse parado.
+    marks.hover = hovered >= 0 ? { index: hovered, x: this.pointerClient.x, y: this.pointerClient.y, angle: this.getRayAngle(hovered) } : null
     if (hovered !== this.hoveredRay) {
       this.hoveredRay = hovered
       this.writeRayData()
