@@ -41,6 +41,26 @@ export const LANDING_STOPS: readonly LandingStop[] = [
   },
 ]
 
+/** Par da cotação ao vivo que aparece na parada do mercado. */
+export const LIVE_TICKER_SYMBOL = 'BTCUSDT'
+
+export type RuleTokenKind = 'condition' | 'operator' | 'signal'
+
+/** Regra de exemplo da parada das regras, montada peça por peça. É ilustração, não resultado. */
+export const RULE_EXAMPLE: readonly { text: string; kind: RuleTokenKind }[] = [
+  { text: 'RSI(14) < 30', kind: 'condition' },
+  { text: 'E', kind: 'operator' },
+  { text: 'preço > EMA(50)', kind: 'condition' },
+  { text: 'compra', kind: 'signal' },
+]
+export const RULE_EXAMPLE_LABEL = 'Exemplo de regra: RSI de 14 períodos abaixo de 30 e preço acima da média móvel exponencial de 50 períodos, então compra.'
+
+/** Os dois passos da parada do teste: primeiro no histórico, depois na conta Demo. */
+export const TEST_STEPS: readonly { title: string; caption: string }[] = [
+  { title: 'Backtest', caption: 'no histórico' },
+  { title: 'Experimento', caption: 'na conta Demo' },
+]
+
 export interface Authorship { author: string; advisor: string; course: string; institution: string; year: string }
 
 // Um campo novo pode entrar como '[PREENCHER: …]': a landing avisa no console até ser trocado.

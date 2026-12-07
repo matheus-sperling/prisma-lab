@@ -19,7 +19,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -103,7 +103,10 @@ transformed += normalize(normal) * liquid(position) * ${LIQUID_AMPLITUDE.toFixed
 /** Cursor fora da janela: o prisma volta de frente. */
 const POINTER_REST = new Vector2()
 
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; isReduced: boolean }
+/** Ponto da cena para onde a linha do título da parada aponta, em px CSS do canvas (y para baixo). */
+export interface SceneAnchor { stop: number; x: number; y: number; strength: number }
+
+export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onAnchor?: (anchor: SceneAnchor | null) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -208,10 +211,14 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private onFallback: () => void
   private onReady: () => void
+  private onAnchor?: (anchor: SceneAnchor | null) => void
+  private anchorPoint = new Vector3()
+  private cssSize = new Vector2(1, 1)
 
-  constructor({ onFallback, onReady, isReduced }: PrismSceneOptions) {
+  constructor({ onFallback, onReady, onAnchor, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
     this.onReady = onReady
+    this.onAnchor = onAnchor
     this.isReduced = isReduced
     const isMobile = matchMedia('(pointer: coarse)').matches
     this.tier = getInitialTier({ isMobile, cpuCount: navigator.hardwareConcurrency ?? 4 })
@@ -888,6 +895,7 @@ export class PrismScene {
     const width = Math.max(1, host.clientWidth)
     const height = Math.max(1, host.clientHeight)
     this.renderer.setSize(width, height, false)
+    this.cssSize.set(width, height)
     this.resizePrismTarget()
     this.camera.aspect = width / height
     this.needsRender = true
@@ -1029,9 +1037,29 @@ export class PrismScene {
       this.canvas.dataset.ready = ''
       this.onReady()
     }
+    this.reportAnchor(lightAmount)
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
+  }
+
+  /**
+   * Projeta a âncora da parada atual na tela e avisa a página. Some fora do quadro, atrás da câmera
+   * e enquanto a abertura ainda não acendeu a luz.
+   */
+  private reportAnchor(lightAmount: number) {
+    if (!this.onAnchor) return
+    const anchor = getStopAnchor(this.progress)
+    if (!anchor || lightAmount <= 0) return this.onAnchor(null)
+    this.anchorPoint.set(...anchor.point).project(this.camera)
+    const { x, y, z } = this.anchorPoint
+    if (z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return this.onAnchor(null)
+    this.onAnchor({
+      stop: anchor.stop,
+      x: (x * 0.5 + 0.5) * this.cssSize.x,
+      y: (0.5 - y * 0.5) * this.cssSize.y,
+      strength: anchor.strength * lightAmount,
+    })
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */

@@ -4,12 +4,14 @@
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
+import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin'
 import Lenis from 'lenis'
 import 'lenis/dist/lenis.css'
 import { releaseChoreography } from '~/composables/choreography'
 import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
-import { STOP_COUNT } from '~/utils/prism-scene/model'
+import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
+import type { SceneAnchor } from '~/utils/prism-scene/engine'
 
 definePageMeta({ layout: false })
 useSeoMeta({
@@ -32,6 +34,26 @@ const [opening, ...middleStops] = LANDING_STOPS
 // A última parada não é um bloco de texto: é a própria tela de login, que entra no fim do voo.
 const door = middleStops.pop()!
 const stops = middleStops
+/** Um traço por moeda na parada do espectro, nas cores do prisma, da primeira à última. */
+const SPECTRUM_TICK_COUNT = 40
+const spectrumTicks = Array.from({ length: SPECTRUM_TICK_COUNT }, (_, index) => {
+  const [red, green, blue] = getPrismColor(index / (SPECTRUM_TICK_COUNT - 1)).map(channel => Math.round(channel * 255))
+  return `rgb(${red} ${green} ${blue})`
+})
+
+const { ticker, start: startTicker, stop: stopTicker } = useLiveTicker(LIVE_TICKER_SYMBOL)
+const tickerPair = `${LIVE_TICKER_SYMBOL.replace(/USDT$/, '')}/USDT`
+const priceFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const percentFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'never' })
+const tickerPrice = ref<HTMLElement | null>(null)
+// Função de ref: dentro do v-for das paradas um ref simples viraria lista.
+function setTickerPrice(element: unknown) { tickerPrice.value = element instanceof HTMLElement ? element : null }
+// A cada preço novo o número pisca na cor da direção e volta ao branco.
+watch(() => ticker.value?.price, (price, previousPrice) => {
+  if (!price || !previousPrice || price === previousPrice || isReduced.value) return
+  tickerPrice.value?.animate([{ color: price > previousPrice ? 'var(--green)' : 'var(--red)' }, { color: 'var(--text)' }], { duration: 900, easing: 'ease-out' })
+})
+
 const authorshipRows = computed(() => [
   { label: 'Autor', value: AUTHORSHIP.author },
   { label: 'Orientador', value: AUTHORSHIP.advisor },
@@ -187,11 +209,17 @@ function handleAnchorClick(event: MouseEvent) {
  */
 function setupScroll() {
   context?.revert()
+  for (const split of readingSplits) split.revert()
+  readingSplits = []
+  detailTimelines.clear()
   const root = page.value
   if (!root) return
   context = gsap.context(() => {
     const track = root.querySelector('.landing-stops')
     const sections = gsap.utils.toArray<HTMLElement>('.landing-stop', root)
+    if (!isReduced.value) {
+      for (const section of sections) setupStopMotion(section)
+    }
     sections.forEach((section, index) => {
       ScrollTrigger.create({
         trigger: section,
@@ -199,8 +227,8 @@ function setupScroll() {
         end: 'bottom 45%',
         onToggle: (self) => { if (self.isActive) activeStop.value = index },
         // Cada parada decodifica o título com o ruído da sua cena; a abertura e a porta não têm h2.
-        onEnter: () => playTitleScramble(section),
-        onEnterBack: () => playTitleScramble(section),
+        onEnter: () => playStopEntrance(section),
+        onEnterBack: () => playStopEntrance(section),
       })
     })
     if (isReduced.value) return
@@ -215,10 +243,128 @@ function setupScroll() {
   }, root)
 }
 
-function playTitleScramble(section: HTMLElement) {
+function playStopEntrance(section: HTMLElement) {
   if (isReduced.value) return
   const title = section.querySelector<HTMLElement>('.landing-title')
   if (title) scrambleTitle(title, getScrambleAlphabet(section.id))
+  detailTimelines.get(section)?.restart(true)
+}
+
+let readingSplits: SplitText[] = []
+/** Entrada do detalhe de cada parada (cotação, regra, espectro, passos, autoria), tocada ao chegar nela. */
+const detailTimelines = new Map<HTMLElement, gsap.core.Timeline>()
+
+/**
+ * Movimento de uma parada do meio, sem cartão: o bloco sobe do fundo desfocado e sai por cima
+ * (ligado à rolagem), o parágrafo acende palavra por palavra conforme se lê e o detalhe entra.
+ * O parágrafo recebe uma variável só (--read); cada palavra calcula a própria opacidade no CSS.
+ */
+function setupStopMotion(section: HTMLElement) {
+  if (section.matches('.landing-hero, .landing-door')) return
+  const block = section.querySelector<HTMLElement>('.landing-block')
+  if (block) {
+    const travel = gsap.timeline({ scrollTrigger: { trigger: section, start: 'top bottom', end: 'bottom top', scrub: true } })
+    travel.fromTo(block, { opacity: 0, y: 56, filter: 'blur(8px)' }, { opacity: 1, y: 0, filter: 'blur(0px)', ease: 'power2.out', duration: .32 }, .08)
+    // A autoria não sai: fica na tela enquanto o login acende por trás dela.
+    if (section.id === 'autoria') travel.set({}, {}, 1)
+    else travel.to(block, { opacity: 0, y: -56, filter: 'blur(6px)', ease: 'power2.in', duration: .3 }, .62)
+  }
+  const text = section.querySelector<HTMLElement>('[data-read]')
+  if (text) {
+    const split = SplitText.create(text, { type: 'words', wordsClass: 'landing-word' })
+    readingSplits.push(split)
+    split.words.forEach((word, index) => (word as HTMLElement).style.setProperty('--i', String(index)))
+    text.style.setProperty('--word-count', String(split.words.length))
+    gsap.fromTo(text, { '--read': 0 }, { '--read': 1, ease: 'none', scrollTrigger: { trigger: text, start: 'top 90%', end: () => narrowQuery?.matches ? 'bottom 94%' : 'bottom 76%', scrub: true } })
+  }
+  const detail = composeDetailTimeline(section)
+  if (!detail) return
+  detailTimelines.set(section, detail)
+  // Parada que já ficou para trás (chegou por âncora mais abaixo): o detalhe já aparece pronto.
+  if (section.getBoundingClientRect().bottom < innerHeight * .45) detail.progress(1)
+}
+
+function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undefined {
+  const timeline = gsap.timeline({ paused: true, defaults: { ease: 'expo.out' } })
+  const query = (selector: string) => gsap.utils.toArray<HTMLElement>(selector, section)
+  switch (section.id) {
+    case 'luz':
+      timeline.from(query('[data-detail]'), { opacity: 0, y: 10, duration: .7 }, .35)
+      break
+    case 'prisma': {
+      const tokens = query('[data-rule-token]')
+      timeline.from(query('[data-detail]'), { opacity: 0, duration: .4 }, .3)
+      tokens.forEach((token, index) => {
+        const at = .4 + index * .22
+        timeline.from(token, { opacity: 0, y: 8, duration: .6 }, at)
+        timeline.to(token, { duration: .55, ease: 'none', scrambleText: { text: token.textContent ?? '', chars: PRISM_ALPHABET.chars, speed: .6 } }, at)
+      })
+      timeline.from(query('[data-rule-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .5, ease: 'power2.inOut' }, .4 + (tokens.length - 1.6) * .22)
+      break
+    }
+    case 'espectro': {
+      const counter = section.querySelector<HTMLElement>('[data-count]')
+      const target = Number(counter?.dataset.count ?? 0)
+      const state = { value: 0 }
+      timeline.from(query('[data-detail]'), { opacity: 0, y: 10, duration: .6 }, .3)
+      timeline.to(state, { value: target, duration: 1.3, ease: 'power3.out', onUpdate: () => { if (counter) counter.textContent = String(Math.round(state.value)) } }, .35)
+      timeline.from(query('[data-spectrum-tick]'), { scaleY: 0, transformOrigin: 'bottom center', duration: .8, stagger: .018 }, .35)
+      break
+    }
+    case 'teste': {
+      const [first, second] = query('[data-step]')
+      timeline.from(first!, { opacity: 0, x: -10, duration: .6 }, .35)
+      timeline.from(query('[data-step-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .7, ease: 'power2.inOut' }, .55)
+      timeline.from(second!, { opacity: 0, x: -10, duration: .6 }, 1.05)
+      break
+    }
+    case 'autoria':
+      timeline.from(query('.landing-authorship > div'), { clipPath: 'inset(0 100% 0 0)', duration: .9, stagger: .09, ease: 'power3.inOut', clearProps: 'clipPath' }, .3)
+      break
+    default:
+      return undefined
+  }
+  return timeline
+}
+
+/**
+ * Linha que sai do fim da primeira linha do título e encosta no ponto da cena de que a parada fala.
+ * A cena manda a âncora a cada quadro; a rolagem redesenha também, porque o título anda com ela.
+ * Tudo por atributo direto, sem reatividade do Vue, para não custar um render por quadro.
+ */
+const leader = ref<SVGSVGElement | null>(null)
+let sceneAnchor: SceneAnchor | null = null
+let narrowQuery: MediaQueryList | undefined
+const LEADER_GAP_PX = 18
+const LEADER_MIN_LENGTH_PX = 48
+
+function handleSceneAnchor(anchor: SceneAnchor | null) {
+  sceneAnchor = anchor
+  drawLeader()
+}
+
+function drawLeader() {
+  const svg = leader.value
+  if (!svg) return
+  const anchor = sceneAnchor
+  const stop = anchor ? LANDING_STOPS[anchor.stop] : undefined
+  const line = stop && document.querySelector<HTMLElement>(`#${stop.id} .landing-title [data-scramble-text]`)?.getClientRects()[0]
+  const startX = line ? line.right + LEADER_GAP_PX : 0
+  if (!anchor || !line || narrowQuery?.matches || anchor.x - startX < LEADER_MIN_LENGTH_PX) {
+    svg.style.opacity = '0'
+    return
+  }
+  const startY = line.top + line.height * .55
+  const reach = anchor.x - startX
+  svg.querySelector('path')!.setAttribute('d', `M${startX},${startY} C${startX + reach * .5},${startY} ${anchor.x - reach * .3},${anchor.y} ${anchor.x},${anchor.y}`)
+  svg.style.setProperty('--leader-strength', String(anchor.strength))
+  const gradient = svg.querySelector('linearGradient')!
+  gradient.setAttribute('x1', String(startX))
+  gradient.setAttribute('y1', String(startY))
+  gradient.setAttribute('x2', String(anchor.x))
+  gradient.setAttribute('y2', String(anchor.y))
+  svg.querySelector<SVGGElement>('.landing-leader-tip')!.setAttribute('transform', `translate(${anchor.x} ${anchor.y})`)
+  svg.style.opacity = String(Math.min(1, anchor.strength * 1.4))
 }
 
 /** Botões da landing embaralham o rótulo com os glifos do prisma quando o cursor entra. */
@@ -233,6 +379,10 @@ function setupHoverScrambles() {
 watch(activeStop, (stop) => {
   if (isReduced.value) progress.value = stop / (STOP_COUNT - 1)
 })
+
+// A cotação só fica ligada perto da parada do mercado.
+const isTickerNear = computed(() => activeStop.value <= 2)
+watch(isTickerNear, (isNear) => { if (isNear) startTicker(); else stopTicker() })
 
 /** Entrada da abertura: o letreiro acende em pontos, o texto sobe palavra por palavra, os botões depois. */
 function enterOpening(root: HTMLElement) {
@@ -317,7 +467,10 @@ function handleSceneFallback() {
 let openingContext: gsap.Context | undefined
 let previousScrollRestoration: ScrollRestoration | undefined
 onMounted(() => {
-  gsap.registerPlugin(ScrollTrigger, SplitText)
+  gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin)
+  if (isTickerNear.value) startTicker()
+  narrowQuery = matchMedia('(max-width: 720px)')
+  window.addEventListener('scroll', drawLeader, { passive: true })
   // Recarregar começa o voo do início, mesmo parado na porta: sem isso o navegador devolve a rolagem
   // do meio, a cena abre no meio e o login do fim aparece sem a entrada. Quem chega por âncora
   // (#porta ao sair do laboratório) vai direto a ela.
@@ -362,6 +515,8 @@ onBeforeUnmount(() => {
   if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
   unlockScroll()
   reducedQuery?.removeEventListener('change', handleReducedChange)
+  window.removeEventListener('scroll', drawLeader)
+  for (const split of readingSplits) split.revert()
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
   for (const unbind of unbindHoverScrambles) unbind()
@@ -373,13 +528,27 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone }">
+  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced }">
     <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :on-anchor="handleSceneAnchor" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
+      <svg v-if="!hasFallback" ref="leader" class="landing-leader">
+        <defs>
+          <linearGradient id="landing-leader-gradient" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="rgb(255 255 255 / 0)" />
+            <stop offset=".35" stop-color="rgb(255 255 255 / .45)" />
+            <stop offset="1" stop-color="rgb(255 255 255 / .95)" />
+          </linearGradient>
+        </defs>
+        <path pathLength="1" stroke="url(#landing-leader-gradient)" />
+        <g class="landing-leader-tip">
+          <circle class="landing-leader-ring" r="10" />
+          <circle class="landing-leader-dot" r="3" />
+        </g>
+      </svg>
     </div>
 
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
@@ -411,7 +580,62 @@ onBeforeUnmount(() => {
             <span data-scramble-text>{{ stop.title }}</span>
             <span class="landing-title-noise" data-scramble-noise aria-hidden="true">{{ stop.title }}</span>
           </h2>
-          <p class="landing-text">{{ stop.text }}</p>
+          <p class="landing-text" data-read>{{ stop.text }}</p>
+
+          <!-- Mercado: a cotação de agora, direto da Binance. Sem conexão, diz que está conectando. -->
+          <p v-if="stop.id === 'luz'" class="landing-detail landing-ticker" :class="{ 'is-live': !!ticker }" data-detail aria-live="off">
+            <span class="landing-ticker-signal" aria-hidden="true" />
+            <span class="landing-ticker-pair">{{ tickerPair }}</span>
+            <template v-if="ticker">
+              <span :ref="setTickerPrice" class="landing-ticker-price">{{ priceFormat.format(ticker.price) }}</span>
+              <span class="landing-ticker-change" :class="ticker.changePercent >= 0 ? 'is-up' : 'is-down'">
+                <span aria-hidden="true">{{ ticker.changePercent >= 0 ? '↑' : '↓' }}</span>
+                <span class="sr-only">{{ ticker.changePercent >= 0 ? 'alta de' : 'queda de' }}</span>
+                {{ percentFormat.format(ticker.changePercent) }}% em 24 h
+              </span>
+            </template>
+            <span v-else class="landing-ticker-waiting">conectando à Binance</span>
+          </p>
+
+          <!-- Regras: uma condição de exemplo montada peça por peça. -->
+          <div v-else-if="stop.id === 'prisma'" class="landing-detail" data-detail>
+            <p class="sr-only">{{ RULE_EXAMPLE_LABEL }}</p>
+            <p class="landing-rule" aria-hidden="true">
+              <template v-for="token in RULE_EXAMPLE" :key="token.text">
+                <!-- O traço e o sinal quebram de linha juntos. -->
+                <span v-if="token.kind === 'signal'" class="landing-rule-outcome">
+                  <span class="landing-rule-link" data-rule-link />
+                  <span class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
+                </span>
+                <span v-else class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
+              </template>
+            </p>
+          </div>
+
+          <!-- Espectro: um traço por moeda, nas cores do prisma, e a contagem até 40. -->
+          <div v-else-if="stop.id === 'espectro'" class="landing-detail landing-spread" data-detail aria-hidden="true">
+            <span class="landing-spread-count" :data-count="SPECTRUM_TICK_COUNT">{{ SPECTRUM_TICK_COUNT }}</span>
+            <span class="landing-spread-body">
+              <span class="landing-spectrum">
+                <span v-for="(color, index) in spectrumTicks" :key="index" class="landing-spectrum-tick" :style="{ background: color }" data-spectrum-tick />
+              </span>
+              <span class="landing-spread-caption">moedas, as mesmas regras</span>
+            </span>
+          </div>
+
+          <!-- Teste: do histórico para a conta Demo. -->
+          <div v-else-if="stop.id === 'teste'" class="landing-detail" data-detail>
+            <p class="sr-only">Primeiro {{ TEST_STEPS[0]!.title }} {{ TEST_STEPS[0]!.caption }}, depois {{ TEST_STEPS[1]!.title }} {{ TEST_STEPS[1]!.caption }}.</p>
+            <div class="landing-steps" aria-hidden="true">
+              <template v-for="(step, index) in TEST_STEPS" :key="step.title">
+                <span v-if="index" class="landing-steps-link" data-step-link />
+                <span class="landing-step" data-step>
+                  <strong>{{ step.title }}</strong>
+                  <span>{{ step.caption }}</span>
+                </span>
+              </template>
+            </div>
+          </div>
 
           <dl v-if="stop.id === 'autoria'" class="landing-authorship">
             <div v-for="row in authorshipRows" :key="row.label">
@@ -485,21 +709,14 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 6rem var(--page-margin) 4rem;
 }
-.landing-block { width: min(100%, 34rem); transition: opacity .5s cubic-bezier(.16, 1, .3, 1), translate .5s cubic-bezier(.16, 1, .3, 1); }
-/* A parada fora de foco apaga, sem sumir: quem rola rápido ainda lê. A autoria não apaga: ela
-   fica na tela enquanto o login acende por trás. */
-.landing-stop:not(.is-active, #autoria) .landing-block { opacity: .45; }
-/* Texto sobre a cena: um painel de vidro escuro atrás, para ler bem com qualquer coisa passando
-   por trás (feixe, raios, moedas). A abertura e a porta têm composição própria. */
-.landing-stop:not(.landing-hero, .landing-door) .landing-block {
-  padding: clamp(1.25rem, 2.6vw, 2rem);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: rgb(7 8 10 / .86);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
-  box-shadow: var(--floating-shadow);
-}
+.landing-block { width: min(100%, 34rem); }
+/* Paradas do meio sem cartão: o texto fica direto na cena, sobre o véu que ela mesma desenha do
+   lado do texto, com uma sombra escura justa só para garantir a leitura quando um raio passa atrás.
+   Com movimento, a rolagem leva o bloco (GSAP); com "reduzir movimento", a parada fora de foco só
+   apaga, sem sumir. A autoria não apaga: fica na tela enquanto o login acende por trás. */
+.landing-stop:not(.landing-hero, .landing-door) .landing-block { width: min(100%, 38rem); text-shadow: 0 1px 2px rgb(7 8 10 / .9), 0 0 24px rgb(7 8 10 / .75); will-change: transform, opacity, filter; }
+.is-reduced .landing-block { will-change: auto; transition: opacity .5s cubic-bezier(.16, 1, .3, 1); }
+.is-reduced .landing-stop:not(.is-active, #autoria) .landing-block { opacity: .45; }
 
 .landing-wordmark {
   margin-bottom: 1.5rem;
@@ -519,6 +736,54 @@ onBeforeUnmount(() => {
 .landing-title.is-scrambling .landing-title-noise { visibility: visible; }
 [data-scramble-label] { display: inline-block; white-space: nowrap; text-align: left; }
 .landing-text { max-width: 46ch; color: var(--muted-text); font-size: 1.0625rem; line-height: 1.6; text-wrap: pretty; }
+/* Leitura: cada palavra acende quando a rolagem passa por ela (--read 0..1 no parágrafo, --i na
+   palavra); sem JavaScript ou com "reduzir movimento" --read não existe e tudo fica aceso. */
+.landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
+
+/* Linha do título até a cena. */
+.landing-leader { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0; }
+.landing-leader path { fill: none; stroke-width: 1; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--leader-strength, 0)); }
+.landing-leader-dot { fill: #fff; }
+.landing-leader-ring { fill: none; stroke: rgb(255 255 255 / .55); stroke-width: 1; transform-box: fill-box; transform-origin: center; animation: landing-leader-pulse 2.4s cubic-bezier(.16, 1, .3, 1) infinite; }
+@keyframes landing-leader-pulse { from { scale: .3; opacity: 1; } to { scale: 1.6; opacity: 0; } }
+.is-reduced .landing-leader-ring { animation: none; opacity: .4; }
+
+/* Detalhe de cada parada, embaixo do parágrafo. */
+.landing-detail { margin-top: 1.75rem; }
+.landing-ticker { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .9rem; font-family: var(--font-mono); font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.landing-ticker-signal { align-self: center; width: .45rem; height: .45rem; border-radius: 50%; background: var(--dimmed); }
+.landing-ticker.is-live .landing-ticker-signal { background: var(--accent); box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / .5); animation: landing-ticker-live 2s ease-out infinite; }
+@keyframes landing-ticker-live { to { box-shadow: 0 0 0 .5rem rgb(var(--accent-rgb) / 0); } }
+.landing-ticker-pair { letter-spacing: .04em; }
+.landing-ticker-price { color: var(--text); font-size: 1.375rem; font-weight: 500; letter-spacing: -.02em; }
+.landing-ticker-change.is-up { color: var(--green); }
+.landing-ticker-change.is-down { color: var(--red); }
+.landing-ticker-waiting { color: var(--dimmed); }
+
+.landing-rule { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .6rem; font-family: var(--font-mono); font-size: .9375rem; }
+.landing-rule-token { white-space: pre; }
+.landing-rule-token[data-kind="condition"] { padding: .3rem .6rem; border-radius: .4rem; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); color: var(--text); }
+.landing-rule-token[data-kind="operator"] { color: var(--amber); font-weight: 600; }
+.landing-rule-token[data-kind="signal"] { color: var(--accent); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.landing-rule-outcome { display: inline-flex; align-items: center; gap: .6rem; }
+.landing-rule-link { width: 1.75rem; height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / .2), var(--accent)); }
+
+.landing-spread { display: flex; align-items: center; gap: 1.1rem; }
+.landing-spread-count { min-width: 2ch; font-family: var(--font-mono); font-size: clamp(2.5rem, 4.6vw, 3.5rem); font-weight: 500; line-height: 1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+.landing-spread-body { display: grid; gap: .55rem; }
+.landing-spectrum { display: flex; align-items: flex-end; gap: 3px; height: 1.6rem; }
+.landing-spectrum-tick { width: 3px; height: 100%; border-radius: 1px; opacity: .9; }
+.landing-spectrum-tick:nth-child(3n + 2) { height: 70%; }
+.landing-spectrum-tick:nth-child(5n + 4) { height: 45%; }
+.landing-spread-caption { color: var(--muted); font-size: .875rem; }
+
+.landing-steps { display: flex; align-items: center; gap: .9rem; }
+.landing-step { display: grid; gap: .15rem; }
+.landing-step strong { font-weight: 600; color: var(--text); }
+.landing-step span { color: var(--muted); font-size: .875rem; }
+.landing-steps-link { position: relative; flex: 0 1 4.5rem; min-width: 2rem; height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / .15), rgb(255 255 255 / .6)); }
+.landing-steps-link::after { content: ""; position: absolute; right: -1px; top: 50%; width: .4rem; height: .4rem; border-top: 1px solid rgb(255 255 255 / .6); border-right: 1px solid rgb(255 255 255 / .6); translate: 0 -50%; rotate: 45deg; }
+
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 2rem; }
 
 /* A porta é a tela de login inteira: sem padding nem véu próprios, fundo transparente para o
@@ -551,5 +816,8 @@ onBeforeUnmount(() => {
   .landing-rail { display: none; }
   .landing-door { padding: 0; }
   .landing-authorship > div { grid-template-columns: 1fr; gap: .15rem; }
+  .landing-leader { display: none; }
+  .landing-detail { margin-top: 1.25rem; }
+  .landing-spectrum { display: none; }
 }
 </style>

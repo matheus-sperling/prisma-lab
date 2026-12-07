@@ -242,6 +242,37 @@ export function getCameraPose(progress: number, aspect?: number): CameraPose {
  */
 export const INTRO_CAMERA_POSE: CameraPose = { position: [0, PRISM_HEIGHT / 6, 10], target: [0, PRISM_HEIGHT / 6, 0], fov: 40 }
 
+/** Ponto a `distance` unidades do ponto de saída, sobre o raio do meio do leque. */
+const pointOnCenterRay = (distance: number): Vector3 => [RAY_EXIT[0] + Math.cos(RAY_BASE_ANGLE) * distance, RAY_EXIT[1] + Math.sin(RAY_BASE_ANGLE) * distance, 0]
+
+/**
+ * Onde a linha que sai do título de cada parada encosta na cena: no feixe chegando (luz), no
+ * centro do prisma, no começo do leque (espectro) e mais adiante nos raios (teste). A abertura, a
+ * autoria e a porta não têm linha.
+ */
+export const STOP_ANCHORS: readonly (Vector3 | null)[] = [
+  null,
+  [mix(BEAM_START[0], BEAM_ENTRY[0], 0.97), mix(BEAM_START[1], BEAM_ENTRY[1], 0.97), 0],
+  [0, 0, 0],
+  pointOnCenterRay(6.5),
+  pointOnCenterRay(10),
+  null,
+  null,
+]
+
+/**
+ * Âncora da parada mais perto da rolagem `progress` (0..1) e quanto da linha aparece (0..1): cheia
+ * na parada e recolhida a meio caminho da próxima, para a linha nunca apontar para a cena errada.
+ */
+export function getStopAnchor(progress: number): { stop: number; point: Vector3; strength: number } | null {
+  const scaled = clampProgress(progress) * (STOP_COUNT - 1)
+  const stop = Math.round(scaled)
+  const point = STOP_ANCHORS[stop]
+  if (!point) return null
+  const strength = smoothstep(clamp(1 - Math.abs(scaled - stop) * 2.5, 0, 1))
+  return strength > 0 ? { stop, point, strength } : null
+}
+
 /** Mistura duas poses (0 = from, 1 = to): leva a câmera da abertura até a pose da rolagem. */
 export function mixCameraPose(from: CameraPose, to: CameraPose, amount: number): CameraPose {
   if (amount <= 0) return from

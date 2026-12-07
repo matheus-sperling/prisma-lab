@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
   getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
+  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -567,5 +567,36 @@ describe('contato e visibilidade da face de saída do prisma', () => {
     expect(opening.impactAmount).toBeLessThan(1)
     expect(getExitFaceVisibility(0.24)).toEqual({ impactAmount: 1 })
     expect(getExitFaceVisibility(0.89)).toEqual({ impactAmount: 1 })
+  })
+})
+
+describe('âncora da linha que liga o texto à cena', () => {
+  it('só as paradas do meio que falam de algo da cena têm âncora', () => {
+    expect(STOP_ANCHORS).toHaveLength(STOP_COUNT)
+    expect(STOP_ANCHORS.map(anchor => anchor !== null)).toEqual([false, true, true, true, true, false, false])
+    for (const stop of [0, 5, 6]) expect(getStopAnchor(stopProgress(stop))).toBeNull()
+  })
+
+  it('a linha aparece inteira na parada e some antes do meio do caminho', () => {
+    expect(getStopAnchor(stopProgress(2))).toMatchObject({ stop: 2, strength: 1 })
+    expect(getStopAnchor(stopProgress(2.5))).toBeNull()
+    expect(getStopAnchor(stopProgress(2.45))).toBeNull()
+    const nearby = getStopAnchor(stopProgress(2.2))!
+    expect(nearby.stop).toBe(2)
+    expect(nearby.strength).toBeGreaterThan(0)
+    expect(nearby.strength).toBeLessThan(1)
+  })
+
+  it('cada âncora cai dentro da tela, à frente da câmera e do lado da cena (não atrás do texto)', () => {
+    for (const aspect of [ASPECTS.landscape, ASPECTS.wide]) {
+      for (const stop of [1, 2, 3, 4]) {
+        const anchor = getStopAnchor(stopProgress(stop))!
+        const screen = project(anchor.point, getCameraPose(stopProgress(stop), aspect), aspect)
+        expect(screen.depth, `parada ${stop}`).toBeGreaterThan(0)
+        expect(Math.abs(screen.y), `parada ${stop}`).toBeLessThan(0.85)
+        expect(screen.x, `parada ${stop}`).toBeGreaterThan(0)
+        expect(screen.x, `parada ${stop}`).toBeLessThan(0.9)
+      }
+    }
   })
 })
