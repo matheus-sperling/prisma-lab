@@ -394,11 +394,6 @@ uniform float uImpactAmount;
 uniform mat3 uClipToFace;
 uniform vec2 uEntryHalfExtent;
 uniform float uImpactWorldRadius;
-uniform vec2 uInnerFrom;
-uniform vec2 uInnerTo;
-uniform float uInnerAmount;
-uniform float uInnerTailAmount;
-uniform vec2 uInnerTailDirection;
 uniform float uTime;
 uniform float uIntensity;
 varying float vBrightness;
@@ -488,45 +483,8 @@ void main() {
       impact = max(impactGlow * 1.9, impactWave * 1.6) * faceMask * hasPrism * uImpactAmount * uIntensity;
     }
   }
-  // Luz dentro do vidro: liga o contato na face de entrada (uInnerFrom) à saída do leque (uInnerTo),
-  // um fio fino só sobre a máscara do prisma, com o candle que acabou de entrar atravessando até a saída.
-  float innerLight = 0.0;
-  float innerPulse = 0.0;
-  float innerPulseSeed = 0.0;
-  vec2 innerAlong = vec2(1.0, 0.0);
-  if (uInnerAmount > 0.001 && hasPrism > 0.5) {
-    vec2 innerPath = uInnerTo - uInnerFrom;
-    float innerLength = max(length(innerPath), 1.0);
-    innerAlong = innerPath / innerLength;
-    vec2 fromEntry = home - uInnerFrom;
-    float innerProgress = dot(fromEntry, innerAlong) / innerLength;
-    float innerAside = abs(dot(fromEntry, vec2(-innerAlong.y, innerAlong.x)));
-    float innerCore = 1.0 - smoothstep(uCell * 0.45, uCell * 0.95, innerAside);
-    float innerEnds = step(-0.5 * uCell / innerLength, innerProgress) * step(innerProgress, 1.0 + 0.5 * uCell / innerLength);
-    float innerPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
-    float innerBlock = fract(innerPhase);
-    innerPulseSeed = cellHash(vec2(floor(innerPhase) + step(0.32, innerBlock), 17.0));
-    float innerAge = fract(0.32 - innerBlock);
-    // A cabeça do candle cruza o vidro no primeiro terço do bloco e deixa um rastro curto.
-    float head = innerAge * 3.0 - innerProgress;
-    innerPulse = step(0.78, innerPulseSeed) * smoothstep(-0.08, 0.0, head) * (1.0 - smoothstep(0.0, 0.35, head));
-    // Com a face de saída de costas o leque nasce atrás do vidro: o fio segue o raio central até a silhueta.
-    vec2 fromExit = home - uInnerTo;
-    float tailAlong = dot(fromExit, uInnerTailDirection);
-    float tailAside = abs(dot(fromExit, vec2(-uInnerTailDirection.y, uInnerTailDirection.x)));
-    float tailCore = (1.0 - smoothstep(uCell * 0.45, uCell * 0.95, tailAside)) * step(0.0, tailAlong) * uInnerTailAmount;
-    if (tailCore > innerCore * innerEnds) {
-      innerAlong = uInnerTailDirection;
-      innerCore = tailCore;
-      innerEnds = 1.0;
-      innerPulse = 0.0;
-    }
-    float innerFlicker = 0.75 + 0.25 * sin(uTime * (1.5 + 2.0 * seed) + seed * 31.0);
-    innerLight = innerCore * innerEnds * hasPrism * (0.42 * innerFlicker + 0.7 * innerPulse) * uInnerAmount * uIntensity;
-  }
-  bool isImpact = impact > max(beamLight, innerLight);
-  bool isInner = !isImpact && innerLight > beamLight;
-  vLight = max(max(beamLight, impact), innerLight);
+  bool isImpact = impact > beamLight;
+  vLight = max(beamLight, impact);
   if (vLight < 0.04) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
@@ -548,13 +506,6 @@ void main() {
   vec2 straightFlow = isFlat ? vec2(sign(along.x), 0.0) : vec2(0.0, sign(along.y));
   vec2 spineFlow = isStair ? vec2(sign(along.x), sign(along.y)) : straightFlow;
   vFlow = spine > 0.5 ? spineFlow : along;
-  if (isInner) {
-    // Fio contido (ponto e traço no sentido da luz); o candle que passa acende + na cor dele.
-    vInk = mix(vec3(1.0, 0.99, 0.96), getPulseInk(innerPulseSeed), innerPulse);
-    vBrightness = clamp(0.55 + 0.45 * innerPulse, 0.0, 1.0);
-    vEnergy = clamp(mix(0.45, 0.95, innerPulse) + (fract(seed * 7.13) - 0.5) * 0.2, 0.0, 1.0);
-    vFlow = innerAlong;
-  }
   if (isImpact) {
     // Núcleo: + e * aceso; halo: pontos; onda: traço tangente à elipse na tela.
     bool isWave = impactWave > impactGlow;

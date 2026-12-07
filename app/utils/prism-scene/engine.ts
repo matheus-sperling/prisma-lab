@@ -166,8 +166,6 @@ export class PrismScene {
   private projected = new Vector3()
   private beamPoint = new Vector3()
   private entryHitWorld = new Vector3()
-  /** Se o feixe achou a face de entrada neste quadro (sem isso não há fio de luz dentro do vidro). */
-  private hasEntryHit = false
   private entryNormalWorld = new Vector3()
   private entryAxisUWorld = new Vector3()
   private entryAxisVWorld = new Vector3()
@@ -573,11 +571,6 @@ export class PrismScene {
         uClipToFace: { value: new Matrix3() },
         uEntryHalfExtent: { value: ENTRY_FACE_HALF_EXTENT.clone() },
         uImpactWorldRadius: { value: IMPACT_RADIUS },
-        uInnerFrom: { value: new Vector2() },
-        uInnerTo: { value: new Vector2() },
-        uInnerAmount: { value: 0 },
-        uInnerTailAmount: { value: 0 },
-        uInnerTailDirection: { value: new Vector2(1, 0) },
         uTime: { value: 0 },
         uIntensity: { value: 1 },
       },
@@ -612,14 +605,12 @@ export class PrismScene {
       faceOffset: this.entryFaceOffset,
       cameraPosition: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
     })
-    this.hasEntryHit = false
     if (!contact) {
       uniforms.uIntensity!.value = 0
       uniforms.uBeamOverFace!.value = 0
       uniforms.uImpactAmount!.value = 0
       return
     }
-    this.hasEntryHit = true
     this.entryHitWorld.set(...contact.point)
     this.beamDirection.set(...contact.direction)
     // A ponta avança um pouco além do centro da face para a máscara do prisma cortar limpo quando a face está de costas.
@@ -707,7 +698,7 @@ export class PrismScene {
     if (impactAmount > 0.001 && !this.computeClipToFace(this.exitAxisUWorld, this.exitAxisVWorld, this.exitHitWorld, uniforms.uExitClipToFace!.value as Matrix3)) {
       impactAmount = 0
     }
-    // Sentido do raio central do leque na tela: orienta o núcleo de saída e a continuação do fio pelo vidro.
+    // Sentido do raio central do leque na tela: orienta o núcleo de saída.
     const direction = uniforms.uExitDirection!.value as Vector2
     direction.set(1, 0)
     this.exitRayTipWorld.copy(this.exitHitWorld).add(EXIT_CENTER_RAY_DIRECTION)
@@ -720,17 +711,6 @@ export class PrismScene {
     }
     uniforms.uExitImpactAmount!.value = impactAmount
     uniforms.uIntensity!.value = lightAmount
-    // Fio de luz dentro do vidro, da entrada à saída: só com as duas pontas à frente da câmera.
-    const beamUniforms = this.beamGlyphs.uniforms
-    const isInnerVisible = this.hasEntryHit && exitDepth >= MIN_BEAM_DEPTH && getDepth(this.entryHitWorld) >= MIN_BEAM_DEPTH
-    beamUniforms.uInnerAmount!.value = isInnerVisible ? 1 : 0
-    // Face de saída de costas: o leque nasce escondido atrás do vidro, então o fio segue pelo raio central até a silhueta.
-    beamUniforms.uInnerTailAmount!.value = isInnerVisible ? 1 - impactAmount : 0
-    ;(beamUniforms.uInnerTailDirection!.value as Vector2).copy(direction)
-    if (isInnerVisible) {
-      toBuffer(this.entryHitWorld, beamUniforms.uInnerFrom!.value as Vector2)
-      toBuffer(this.exitHitWorld, beamUniforms.uInnerTo!.value as Vector2)
-    }
   }
 
   /**
