@@ -7,7 +7,8 @@
 
 const FONT_SIZE = 400
 const LINE_HEIGHT = 0.96
-const LETTER_SPACING_RATIO = -0.02
+/** Folga entre letras: abre uma coluna vazia entre elas (o A encostava no M e no L). */
+const LETTER_SPACING_RATIO = 0.01
 /** Largura do letreiro em unidades da cena líquida (escala compatível com PRISM_SIDE = 3). */
 const WORLD_WIDTH = 4.2
 /** Lado alvo da célula em px CSS: acompanha PRISM_CELL_PX (7 px) e encolhe em telas estreitas para manter a leitura. */
@@ -216,9 +217,146 @@ export interface WordmarkField {
   height: number
   /** Cobertura de tinta (0..1) em cada pixel da máscara do letreiro. */
   alpha: Float32Array
+  /**
+   * Tabela de áreas acumuladas da máscara em alta resolução, para a cobertura exata de cada célula.
+   * A redução do drawImage desloca as letras em até 0,4 px conforme a posição, o que entortava o M.
+   */
+  inkIntegral: InkIntegral
   /** Gradiente do chanfro para fora das bordas das letras (eixo X e eixo Y para cima). */
   bevelX: Float32Array
   bevelY: Float32Array
+  /** Centro da primeira letra e avanço de uma letra para a outra (a Geist Mono é monoespaçada). */
+  letterCenterX: number
+  letterAdvance: number
+  /** Topo e base das maiúsculas de cada linha ("PRISMA" e "LAB"). */
+  lines: WordmarkLine[]
+}
+
+export interface InkIntegral {
+  table: Float64Array
+  width: number
+  height: number
+  /** Conversão de pixels da máscara reduzida para a alta resolução: alta = (máscara + offset) / scale. */
+  scaleX: number
+  scaleY: number
+  offsetX: number
+  offsetY: number
+}
+
+export interface WordmarkLine {
+  capTop: number
+  baseline: number
+}
+
+/**
+ * O M da Geist Mono tem o V do meio parando acima da base. Prolonga a ponta do V até o chão como uma
+ * terceira perna reta, centrada no vão entre as pernas de fora e com no máximo um quarto dele de
+ * largura, para as três pernas encostarem na base com vãos iguais entre elas (e visíveis na grade).
+ */
+const extendMiddleLegOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number) => {
+  const capHeight = baseline - capTop
+  const halfSpan = Math.round(capHeight * 0.45)
+  const left = Math.round(centerX) - halfSpan
+  const span = halfSpan * 2 + 1
+  const isInk = (pixels: Uint8ClampedArray, index: number) => pixels[index * 4 + 3]! > 127
+  const findInkRun = (pixels: Uint8ClampedArray, from: number, isInsideRun: boolean) => {
+    let start = from
+    let end = from
+    while (start > 0 && isInk(pixels, start - 1) === isInsideRun) start--
+    while (end < span - 1 && isInk(pixels, end + 1) === isInsideRun) end++
+    return { start, end }
+  }
+
+  // Vão entre as pernas de fora, rente à base, onde o V ainda não chega.
+  const floorRow = context.getImageData(left, Math.round(baseline - capHeight * 0.03), span, 1).data
+  if (isInk(floorRow, halfSpan)) return
+  const gap = findInkRun(floorRow, halfSpan, false)
+  if (gap.start === 0 || gap.end === span - 1) return
+  const gapLeft = left + gap.start
+  const gapWidth = gap.end - gap.start + 1
+
+  // Ponta do V: última linha com tinta no meio do vão, acima da base.
+  const gapCenter = gapLeft + gapWidth / 2
+  const top = Math.max(0, Math.floor(capTop))
+  const strip = context.getImageData(Math.round(gapCenter), top, 1, Math.ceil(baseline) - top).data
+  let vertexRow = -1
+  for (let row = strip.length / 4 - 1; row >= 0; row--) {
+    if (strip[row * 4 + 3]! > 127) {
+      vertexRow = top + row
+      break
+    }
+  }
+  if (vertexRow < 0) return
+  // Largura do V um pouco acima da ponta, onde o traço já é cheio.
+  const measureRow = Math.round(vertexRow - capHeight * 0.02)
+  const tipRow = context.getImageData(left, measureRow, span, 1).data
+  const tipCenter = Math.round(gapCenter) - left
+  const tip = isInk(tipRow, tipCenter) ? findInkRun(tipRow, tipCenter, true) : { start: tipCenter, end: tipCenter }
+  const legWidth = Math.min(tip.end - tip.start + 1, gapWidth / 4)
+  context.fillRect(gapCenter - legWidth / 2, measureRow, legWidth, baseline - measureRow)
+}
+
+/**
+ * Acha na máscara o topo e a base reais das maiúsculas de uma linha, perto da estimativa das métricas
+ * do canvas (que erram ~1 px depois da redução da máscara). Usa as linhas com bastante tinta, para
+ * ignorar o leve transbordo das curvas de S e R, e lê a fração da linha de borda para precisão abaixo do pixel.
+ */
+const measureLineEdges = (alpha: Float32Array, width: number, height: number, estimate: WordmarkLine): WordmarkLine => {
+  const searchRadius = 4
+  const firstRow = clamp(Math.floor(estimate.capTop) - searchRadius, 0, height - 1)
+  const lastRow = clamp(Math.ceil(estimate.baseline) + searchRadius, 0, height - 1)
+  const rowInk: number[] = []
+  for (let row = firstRow; row <= lastRow; row++) {
+    let sum = 0
+    for (let column = 0; column < width; column++) sum += alpha[row * width + column]!
+    rowInk.push(sum)
+  }
+  const maxInk = Math.max(...rowInk)
+  if (!(maxInk > 0)) return estimate
+  // Primeira e última linha com tinta firme; a vizinha de dentro serve de referência de linha cheia.
+  const threshold = maxInk * 0.25
+  const topIndex = rowInk.findIndex(ink => ink > threshold)
+  const bottomIndex = rowInk.findLastIndex(ink => ink > threshold)
+  if (topIndex < 0 || bottomIndex <= topIndex) return estimate
+  const topFull = rowInk[Math.min(bottomIndex, topIndex + 1)]!
+  const bottomFull = rowInk[Math.max(topIndex, bottomIndex - 1)]!
+  const topFraction = topFull > 0 ? clamp(rowInk[topIndex]! / topFull, 0, 1) : 1
+  const bottomFraction = bottomFull > 0 ? clamp(rowInk[bottomIndex]! / bottomFull, 0, 1) : 1
+  return {
+    capTop: firstRow + topIndex + 1 - topFraction,
+    baseline: firstRow + bottomIndex + bottomFraction,
+  }
+}
+
+const WORDMARK_LINES = ['PRISMA', 'LAB']
+
+/**
+ * Centro horizontal da tinta de uma letra, medido na letra rasterizada a partir do ponto onde ela é
+ * desenhada. As medidas actualBoundingBox do canvas vêm arredondadas e erram alguns pixels.
+ */
+const measureInkCenter = (font: string, letter: string, advance: number): number => {
+  const canvas = document.createElement('canvas')
+  const margin = Math.ceil(advance * 0.5)
+  canvas.width = Math.ceil(advance) + margin * 2
+  canvas.height = Math.ceil(FONT_SIZE * 1.2)
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  context.font = font
+  context.fillStyle = '#fff'
+  context.fillText(letter, margin, FONT_SIZE)
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+  let left = canvas.width
+  let right = -1
+  for (let column = 0; column < canvas.width; column++) {
+    for (let row = 0; row < canvas.height; row++) {
+      if (pixels[(row * canvas.width + column) * 4 + 3]! > 127) {
+        left = Math.min(left, column)
+        right = Math.max(right, column)
+        break
+      }
+    }
+  }
+  if (right < 0) return advance / 2
+  return (left + right + 1) / 2 - margin
 }
 
 /** Renderiza "PRISMA / LAB" em Geist Mono 800 e calcula a máscara e o relevo de chanfro uma só vez. */
@@ -234,15 +372,29 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
   const paddingX = Math.ceil(FONT_SIZE * 0.04)
   const fullWidth = Math.ceil(metrics.width + paddingX * 2)
   const fullHeight = Math.ceil(lineHeight * 2)
+  const letterSpacing = LETTER_SPACING_RATIO * FONT_SIZE
+  // Medidas sem o espaçamento extra: avanço natural da fonte e altura das maiúsculas pelo I, que tem topo reto.
+  context.letterSpacing = '0px'
+  const naturalAdvance = context.measureText('M').width
+  const capHeight = context.measureText('I').actualBoundingBoxAscent || FONT_SIZE * 0.7
 
   highResolutionCanvas.width = fullWidth
   highResolutionCanvas.height = fullHeight
   context.font = font
-  context.letterSpacing = `${LETTER_SPACING_RATIO * FONT_SIZE}px`
+  context.letterSpacing = '0px'
   context.fillStyle = '#fff'
   const baselineOffset = (lineHeight - ascent) / 2 + ascent
-  context.fillText('PRISMA', paddingX, baselineOffset)
-  context.fillText('LAB', paddingX, baselineOffset + lineHeight)
+  const letterStep = naturalAdvance + letterSpacing
+  // Cada letra com a tinta centrada na sua caixa: a grade se alinha às caixas, e assim I, M e A saem espelhados.
+  const inkCenters = new Map<string, number>()
+  WORDMARK_LINES.forEach((text, lineIndex) => {
+    ;[...text].forEach((letter, letterIndex) => {
+      if (!inkCenters.has(letter)) inkCenters.set(letter, measureInkCenter(font, letter, naturalAdvance))
+      const boxCenter = paddingX + letterIndex * letterStep + naturalAdvance / 2
+      context.fillText(letter, boxCenter - inkCenters.get(letter)!, baselineOffset + lineIndex * lineHeight)
+    })
+  })
+  extendMiddleLegOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
 
   const width = Math.max(1, Math.round(fullWidth * MASK_SCALE))
   const height = Math.max(1, Math.round(fullHeight * MASK_SCALE))
@@ -252,6 +404,9 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
   const scaledContext = scaledCanvas.getContext('2d', { willReadFrequently: true })!
   scaledContext.drawImage(highResolutionCanvas, 0, 0, width, height)
   const pixels = scaledContext.getImageData(0, 0, width, height).data
+  const highResolutionPixels = context.getImageData(0, 0, fullWidth, fullHeight).data
+  const highResolutionAlpha = new Float32Array(fullWidth * fullHeight)
+  for (let index = 0; index < highResolutionAlpha.length; index++) highResolutionAlpha[index] = highResolutionPixels[index * 4 + 3]! / 255
 
   const alpha = new Float32Array(width * height)
   let minColumn = width
@@ -304,8 +459,90 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
     }
   }
 
-  return { width: cropWidth, height: cropHeight, alpha: croppedAlpha, bevelX, bevelY }
+  // Medidas da fonte no espaço da máscara recortada, para a grade se alinhar às letras.
+  const scaleX = width / fullWidth
+  const scaleY = height / fullHeight
+  const letterCenterX = (paddingX + naturalAdvance / 2) * scaleX - cropLeft
+  const letterAdvance = (naturalAdvance + letterSpacing) * scaleX
+  const lines = [0, 1].map(lineIndex => {
+    const estimatedBaseline = (baselineOffset + lineIndex * lineHeight) * scaleY - cropTop
+    return measureLineEdges(croppedAlpha, cropWidth, cropHeight, {
+      capTop: estimatedBaseline - capHeight * scaleY,
+      baseline: estimatedBaseline,
+    })
+  })
+
+  return {
+    width: cropWidth,
+    height: cropHeight,
+    alpha: croppedAlpha,
+    inkIntegral: {
+      table: composeIntegralTable(highResolutionAlpha, fullWidth, fullHeight),
+      width: fullWidth,
+      height: fullHeight,
+      scaleX,
+      scaleY,
+      offsetX: cropLeft,
+      offsetY: cropTop,
+    },
+    bevelX,
+    bevelY,
+    letterCenterX,
+    letterAdvance,
+    lines,
+  }
 }
+
+/** Tabela de áreas acumuladas: cada posição guarda a soma da cobertura acima e à esquerda dela. */
+export const composeIntegralTable = (values: Float32Array, width: number, height: number): Float64Array => {
+  const stride = width + 1
+  const table = new Float64Array(stride * (height + 1))
+  for (let row = 0; row < height; row++) {
+    let rowSum = 0
+    for (let column = 0; column < width; column++) {
+      rowSum += values[row * width + column]!
+      table[(row + 1) * stride + column + 1] = table[row * stride + column + 1]! + rowSum
+    }
+  }
+  return table
+}
+
+/**
+ * Média exata da cobertura num retângulo em pixels da máscara (bordas fracionárias incluídas). Dentro
+ * de cada pixel a área acumulada varia de forma bilinear, então interpolar a tabela é exato. Com a
+ * amostragem 2×2 de antes, uma borda reta podia dar 0,50 de um lado da letra e 0,38 do outro.
+ */
+export const getAreaCoverage = (
+  table: Float64Array, width: number, height: number,
+  left: number, top: number, right: number, bottom: number,
+): number => {
+  const stride = width + 1
+  const getAccumulated = (x: number, y: number) => {
+    const clampedX = clamp(x, 0, width)
+    const clampedY = clamp(y, 0, height)
+    const column = Math.min(width - 1, Math.floor(clampedX))
+    const row = Math.min(height - 1, Math.floor(clampedY))
+    const fractionX = clampedX - column
+    const fractionY = clampedY - row
+    const topLeft = table[row * stride + column]!
+    const topRight = table[row * stride + column + 1]!
+    const bottomLeft = table[(row + 1) * stride + column]!
+    const bottomRight = table[(row + 1) * stride + column + 1]!
+    return mix(mix(topLeft, topRight, fractionX), mix(bottomLeft, bottomRight, fractionX), fractionY)
+  }
+  const area = (right - left) * (bottom - top)
+  if (!(area > 0)) return 0
+  const sum = getAccumulated(right, bottom) - getAccumulated(left, bottom) - getAccumulated(right, top) + getAccumulated(left, top)
+  return clamp(sum / area, 0, 1)
+}
+
+/** Cobertura exata de um retângulo dado em pixels da máscara reduzida, lida na alta resolução. */
+export const getFieldCoverage = (ink: InkIntegral, left: number, top: number, right: number, bottom: number) =>
+  getAreaCoverage(
+    ink.table, ink.width, ink.height,
+    (left + ink.offsetX) / ink.scaleX, (top + ink.offsetY) / ink.scaleY,
+    (right + ink.offsetX) / ink.scaleX, (bottom + ink.offsetY) / ink.scaleY,
+  )
 
 /** Amostragem bilinear na máscara pré-calculada do letreiro. */
 const sampleField = (buffer: Float32Array, width: number, height: number, u: number, v: number) => {
@@ -320,6 +557,102 @@ const sampleField = (buffer: Float32Array, width: number, height: number, u: num
   const upper = mix(buffer[top * width + left]!, buffer[top * width + right]!, weightX)
   const lower = mix(buffer[bottom * width + left]!, buffer[bottom * width + right]!, weightX)
   return mix(upper, lower, weightY)
+}
+
+export interface GridLayout {
+  columns: number
+  rows: number
+  /** Borda esquerda da coluna 0 e lados da célula, em pixels da máscara. */
+  originX: number
+  cellWidth: number
+  cellHeight: number
+  /** Centro vertical de cada linha da grade, em pixels da máscara. */
+  rowCenters: Float64Array
+  /** 1 nas linhas dentro da faixa das maiúsculas; fora dela (vão entre as linhas, margens) fica vazio. */
+  capRowMask: Uint8Array
+}
+
+/**
+ * Alinha a grade às letras para elas saírem espelhadas como na fonte, em qualquer tamanho de tela.
+ * Com a grade numa fase qualquer, a barra de cima do I podia sair com 4 linhas e a de baixo com 3, e
+ * o tronco fora do centro. Aqui cada letra ocupa um número inteiro de colunas, e o topo e a base das
+ * maiúsculas de cada linha caem em divisas de linhas. A divisa entre duas letras cai no meio de uma
+ * coluna, para o vão entre elas virar uma coluna vazia em vez de se dividir entre duas meio cheias.
+ * A célula fica um pouco mais alta ou mais larga que o alvo (no máximo meia célula ao longo de uma letra).
+ */
+export const composeGridLayout = (
+  metrics: Pick<WordmarkField, 'width' | 'height' | 'letterCenterX' | 'letterAdvance' | 'lines'>,
+  targetCell: number,
+): GridLayout => {
+  const columnsPerLetter = Math.max(1, Math.round(metrics.letterAdvance / targetCell))
+  const cellWidth = metrics.letterAdvance / columnsPerLetter
+  // A caixa da primeira letra começa no meio de uma coluna; recua colunas inteiras até cobrir a borda da máscara.
+  const firstColumnLeft = metrics.letterCenterX - metrics.letterAdvance / 2 - cellWidth / 2
+  const originX = firstColumnLeft - Math.ceil(firstColumnLeft / cellWidth) * cellWidth
+  const columns = Math.max(1, Math.ceil((metrics.width - originX) / cellWidth - 1e-6))
+
+  const [firstLine, ...otherLines] = metrics.lines
+  if (!firstLine) {
+    const rows = Math.max(1, Math.round(metrics.height / cellWidth))
+    const rowCenters = Float64Array.from({ length: rows }, (_, row) => (row + 0.5) * cellWidth)
+    return { columns, rows, originX, cellWidth, cellHeight: cellWidth, rowCenters, capRowMask: new Uint8Array(rows).fill(1) }
+  }
+  const capHeight = firstLine.baseline - firstLine.capTop
+  const capRows = Math.max(1, Math.round(capHeight / targetCell))
+  const cellHeight = capHeight / capRows
+
+  // Cada linha de texto tem sua própria âncora; as linhas vazias entre elas se dividem ao meio.
+  const centers: number[] = []
+  const rowsAbove = Math.max(0, Math.round(firstLine.capTop / cellHeight))
+  for (let row = -rowsAbove; row < capRows; row++) centers.push(firstLine.capTop + (row + 0.5) * cellHeight)
+  let previousLine = firstLine
+  for (const line of otherLines) {
+    const gapRows = Math.max(0, Math.round((line.capTop - previousLine.baseline) / cellHeight))
+    const upperGapRows = Math.floor(gapRows / 2)
+    for (let row = 0; row < upperGapRows; row++) centers.push(previousLine.baseline + (row + 0.5) * cellHeight)
+    for (let row = upperGapRows - gapRows; row < capRows; row++) centers.push(line.capTop + (row + 0.5) * cellHeight)
+    previousLine = line
+  }
+  const rowsBelow = Math.max(0, Math.round((metrics.height - previousLine.baseline) / cellHeight))
+  for (let row = 0; row < rowsBelow; row++) centers.push(previousLine.baseline + (row + 0.5) * cellHeight)
+
+  // O leve transbordo das curvas (topo e base do S) cairia sozinho numa linha de fora, como um + solto.
+  const capRowMask = Uint8Array.from(centers, center =>
+    metrics.lines.some(line => center > line.capTop && center < line.baseline) ? 1 : 0)
+  return { columns, rows: centers.length, originX, cellWidth, cellHeight, rowCenters: Float64Array.from(centers), capRowMask }
+}
+
+/**
+ * Quando a borda de uma barra reta cai no meio de uma célula, o canto dela fica com a cobertura
+ * multiplicada das duas bordas (ex.: 0,5 × 0,4 = 0,2) e some, enquanto as bordas vizinhas ficam.
+ * Isso arredondava só um lado das barras: a base do I virava um degrau (7, 9, 9 células). Aqui o
+ * canto de um retângulo recebe a cobertura da borda mais fraca. Só vale onde a cobertura é mesmo o
+ * produto das bordas, com o miolo cheio e o lado de fora vazio, para não engordar diagonais e curvas.
+ */
+export const squareRectangleCorners = (coverage: Float32Array, columns: number, rows: number): Float32Array => {
+  const squared = new Float32Array(coverage)
+  const getCoverage = (column: number, row: number) =>
+    column < 0 || row < 0 || column >= columns || row >= rows ? 0 : coverage[row * columns + column]!
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const cornerCoverage = getCoverage(column, row)
+      if (cornerCoverage >= 0.98) continue
+      for (const stepY of [-1, 1]) {
+        for (const stepX of [-1, 1]) {
+          const verticalEdge = getCoverage(column, row + stepY)
+          const horizontalEdge = getCoverage(column + stepX, row)
+          const isInsideFull = getCoverage(column + stepX, row + stepY) >= 0.9
+          const isOutsideEmpty = getCoverage(column, row - stepY) <= 0.1 && getCoverage(column - stepX, row) <= 0.1
+          const areEdgesPartial = verticalEdge < 0.98 && horizontalEdge < 0.98
+          const isProductOfEdges = Math.abs(cornerCoverage - verticalEdge * horizontalEdge) <= 0.08
+          if (!isInsideFull || !isOutsideEmpty || !areEdgesPartial || !isProductOfEdges) continue
+          const index = row * columns + column
+          squared[index] = Math.max(squared[index]!, Math.min(verticalEdge, horizontalEdge))
+        }
+      }
+    }
+  }
+  return squared
 }
 
 interface GridState {
@@ -380,10 +713,11 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
     // Mantém a proporção real da Geist Mono sem esticar as letras para dentro da caixa do fallback.
     const fitScale = Math.min(nextWidth / Math.max(1, field.width), nextHeight / Math.max(1, field.height))
     const drawWidth = Math.max(1, field.width * fitScale)
-    const drawHeight = Math.max(1, field.height * fitScale)
-    const cellSize = clamp(drawWidth / TARGET_COLUMNS, MIN_CELL_PX, MAX_CELL_PX)
-    const columns = Math.max(1, Math.round(drawWidth / cellSize))
-    const rows = Math.max(1, Math.round(drawHeight / cellSize))
+    const targetCellSize = clamp(drawWidth / TARGET_COLUMNS, MIN_CELL_PX, MAX_CELL_PX)
+    const layout = composeGridLayout(field, targetCellSize / fitScale)
+    const { columns, rows, originX, cellWidth, cellHeight, rowCenters, capRowMask } = layout
+    // Arredondar as colunas por letra pode render uma ou duas colunas a mais: a célula encolhe para caber na caixa.
+    const cellSize = Math.min(targetCellSize, nextWidth / columns, nextHeight / rows)
     const originY = Math.max(0, nextHeight - rows * cellSize)
     const total = columns * rows
 
@@ -396,22 +730,27 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
     const activeList: number[] = []
     const worldScale = WORLD_WIDTH / columns
 
+    const getCellU = (column: number) => (originX + (column + 0.5) * cellWidth) / field.width
+    const getCellV = (row: number) => rowCenters[row]! / field.height
+    // Cobertura exata de cada célula: bordas suaves, sem serrilhado nas diagonais e iguais dos dois lados da letra.
+    const cellCoverage = new Float32Array(total)
     for (let row = 0; row < rows; row++) {
-      const v = (row + 0.5) / rows
+      if (!capRowMask[row]) continue
+      const top = rowCenters[row]! - cellHeight / 2
+      for (let column = 0; column < columns; column++) {
+        const left = originX + column * cellWidth
+        cellCoverage[row * columns + column] = getFieldCoverage(field.inkIntegral, left, top, left + cellWidth, top + cellHeight)
+      }
+    }
+    const coverage = squareRectangleCorners(cellCoverage, columns, rows)
+
+    for (let row = 0; row < rows; row++) {
+      const v = getCellV(row)
       const cellWorldY = (rows * 0.5 - (row + 0.5)) * worldScale
       for (let column = 0; column < columns; column++) {
         const index = row * columns + column
-        const u = (column + 0.5) / columns
-        // Amostragem 2×2 dentro da célula para bordas suaves e sem serrilhado nas diagonais de M, A, R, S.
-        const stepU = 0.25 / columns
-        const stepV = 0.25 / rows
-        const sampledAlpha = 0.25 * (
-          sampleField(field.alpha, field.width, field.height, u - stepU, v - stepV)
-          + sampleField(field.alpha, field.width, field.height, u + stepU, v - stepV)
-          + sampleField(field.alpha, field.width, field.height, u - stepU, v + stepV)
-          + sampleField(field.alpha, field.width, field.height, u + stepU, v + stepV)
-        )
-        const solidAlpha = smoothstep(0.18, 0.62, sampledAlpha)
+        const u = getCellU(column)
+        const solidAlpha = smoothstep(0.18, 0.62, coverage[index]!)
         alpha[index] = solidAlpha
         worldX[index] = (column + 0.5 - columns * 0.5) * worldScale
         worldY[index] = cellWorldY
