@@ -230,16 +230,6 @@ export interface WordmarkField {
   letterAdvance: number
   /** Topo e base das maiúsculas de cada linha ("PRISMA" e "LAB"). */
   lines: WordmarkLine[]
-  /** Perna do meio do M refeita, para a grade encaixá-la em colunas inteiras (ausente se a fonte não foi refeita). */
-  middleLegOfM?: LegBox
-}
-
-/** Retângulo de uma perna reta, em pixels da máscara. */
-export interface LegBox {
-  left: number
-  right: number
-  top: number
-  bottom: number
 }
 
 export interface InkIntegral {
@@ -258,17 +248,76 @@ export interface WordmarkLine {
   baseline: number
 }
 
-/** Vão entre as pernas do M, como fração da largura da letra: ao menos uma coluna vazia na grade em qualquer tela. */
-const M_LEG_GAP_RATIO = 0.18
+/** Retângulo em pixels da máscara em alta resolução. */
+export interface Rectangle {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Ponto em pixels da máscara em alta resolução. */
+export interface Point {
+  x: number
+  y: number
+}
+
+/** Geometria do M maiúsculo clássico: duas hastes verticais retas e um V central de diagonais paralelas. */
+export interface ClassicMShape {
+  leftStem: Rectangle
+  rightStem: Rectangle
+  centerV: Point[]
+}
 
 /**
- * O M da Geist Mono tem o V do meio parando acima da base. Refaz a parte de baixo como três pernas
- * retas da mesma largura, com vãos iguais entre elas, para as três encostarem na base iguais. As
- * pernas da fonte são grossas demais para caber uma terceira igual com vãos visíveis na grade, então
- * as de fora perdem um pouco do lado de dentro. Os vãos seguem a diagonal do V até o topo, sem degrau,
- * e a perna do meio começa onde o V já tem a largura dela, sem um toco fino pendurado na ponta.
+ * Monta um M maiúsculo clássico dentro da mesma caixa horizontal e altura do M da fonte: duas hastes
+ * verticais iguais e um V diagonal simétrico de espessura uniforme que desce até a base, com vãos
+ * triangulares abertos e sem haste vertical pendurada no meio.
  */
-const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number): LegBox | undefined => {
+export const composeClassicMShape = (
+  outerLeft: number,
+  outerRight: number,
+  capTop: number,
+  baseline: number,
+  fontStemWidth: number,
+): ClassicMShape => {
+  const letterWidth = outerRight - outerLeft
+  const capHeight = baseline - capTop
+  const middleCenter = (outerLeft + outerRight) / 2
+  const stemWidth = Math.min(fontStemWidth * 0.9, letterWidth * 0.215)
+  const apexHalfWidth = stemWidth * 0.42
+  const topShoulderWidth = stemWidth * 1.1
+  const innerApexY = capTop + capHeight * 0.65
+  // Inclinação única para borda interna e externa de cada braço do V, mantendo espessura uniforme.
+  const diagonalSlopeX = (middleCenter - (outerLeft + topShoulderWidth)) / (innerApexY - capTop)
+  const diagonalJoinY = clamp(
+    baseline - (middleCenter - apexHalfWidth - (outerLeft + stemWidth)) / diagonalSlopeX,
+    capTop + stemWidth * 0.5,
+    baseline,
+  )
+
+  return {
+    leftStem: { x: outerLeft, y: capTop, width: stemWidth, height: capHeight },
+    rightStem: { x: outerRight - stemWidth, y: capTop, width: stemWidth, height: capHeight },
+    centerV: [
+      { x: outerLeft + topShoulderWidth, y: capTop },
+      { x: middleCenter, y: innerApexY },
+      { x: outerRight - topShoulderWidth, y: capTop },
+      { x: outerRight - stemWidth * 0.25, y: capTop },
+      { x: outerRight - stemWidth, y: diagonalJoinY },
+      { x: middleCenter + apexHalfWidth, y: baseline },
+      { x: middleCenter - apexHalfWidth, y: baseline },
+      { x: outerLeft + stemWidth, y: diagonalJoinY },
+      { x: outerLeft + stemWidth * 0.25, y: capTop },
+    ],
+  }
+}
+
+/**
+ * Substitui o M da Geist Mono na máscara em alta resolução pelo M clássico calculado em
+ * composeClassicMShape, mantendo a mesma caixa horizontal, altura e peso visual das demais letras.
+ */
+const redrawClassicM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number) => {
   const capHeight = baseline - capTop
   const halfSpan = Math.round(capHeight * 0.45)
   const left = Math.round(centerX) - halfSpan
@@ -281,10 +330,7 @@ const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capT
     while (end < span - 1 && isInk(pixels, end + 1) === isInsideRun) end++
     return { start, end }
   }
-  const readRow = (row: number) => context.getImageData(left, Math.round(row), span, 1).data
-
-  // Pernas de fora e o vão entre elas, rente à base, onde o V ainda não chega.
-  const floorRow = readRow(baseline - capHeight * 0.03)
+  const floorRow = context.getImageData(left, Math.round(baseline - capHeight * 0.03), span, 1).data
   if (isInk(floorRow, halfSpan)) return
   const gap = findInkRun(floorRow, halfSpan, false)
   if (gap.start === 0 || gap.end === span - 1) return
@@ -292,50 +338,28 @@ const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capT
   const rightLeg = findInkRun(floorRow, gap.end + 1, true)
   const outerLeft = left + leftLeg.start
   const outerRight = left + rightLeg.end + 1
-  const letterWidth = outerRight - outerLeft
-  const middleCenter = (outerLeft + outerRight) / 2
-  const fontLegWidth = Math.min(leftLeg.end - leftLeg.start + 1, rightLeg.end - rightLeg.start + 1)
-  const legWidth = Math.min(fontLegWidth, (letterWidth * (1 - 2 * M_LEG_GAP_RATIO)) / 3)
+  const fontStemWidth = Math.min(leftLeg.end - leftLeg.start + 1, rightLeg.end - rightLeg.start + 1)
 
-  // Topo do vão da esquerda: a última linha, de baixo para cima, em que ele ainda é vazio rente à perna.
-  const gapColumn = gap.start + 1
-  let apexRow = Math.round(baseline - capHeight * 0.03)
-  while (apexRow > capTop && !isInk(readRow(apexRow - 1), gapColumn)) apexRow--
-  // Diagonal de fora do V (lado esquerdo do vão), medida em duas alturas abaixo do topo do vão.
-  const findDiagonalX = (row: number) => {
-    const pixels = readRow(row)
-    if (isInk(pixels, gapColumn)) return undefined
-    return left + findInkRun(pixels, gapColumn, false).end + 1
-  }
-  const lowerBound = baseline - capHeight * 0.03
-  const upperRow = apexRow + (lowerBound - apexRow) * 0.15
-  const lowerRow = apexRow + (lowerBound - apexRow) * 0.45
-  const upperX = findDiagonalX(upperRow)
-  const lowerX = findDiagonalX(lowerRow)
-  if (upperX === undefined || lowerX === undefined || lowerX <= upperX) return
-  const slope = (lowerRow - upperRow) / (lowerX - upperX)
-  const getDiagonalRow = (x: number) => upperRow + (x - upperX) * slope
+  const horizontalClearPadding = 2
+  const verticalClearPadding = 6
+  context.clearRect(
+    outerLeft - horizontalClearPadding,
+    capTop - verticalClearPadding,
+    outerRight - outerLeft + horizontalClearPadding * 2,
+    capHeight + verticalClearPadding * 2,
+  )
 
-  // Recorta os dois vãos novos (espelhados no meio da letra) e desenha a perna do meio.
-  const innerLeft = outerLeft + legWidth
-  const middleLeft = middleCenter - legWidth / 2
-  const legTop = getDiagonalRow(middleLeft)
-  const floor = Math.ceil(baseline) + 1
-  context.save()
-  context.globalCompositeOperation = 'destination-out'
+  const { leftStem, rightStem, centerV } = composeClassicMShape(outerLeft, outerRight, capTop, baseline, fontStemWidth)
+  context.fillStyle = '#fff'
+  context.fillRect(leftStem.x, leftStem.y, leftStem.width, leftStem.height)
+  context.fillRect(rightStem.x, rightStem.y, rightStem.width, rightStem.height)
+  const [firstPoint, ...otherPoints] = centerV
+  if (!firstPoint) return
   context.beginPath()
-  for (const side of [1, -1]) {
-    const mirrorX = (x: number) => middleCenter + side * (x - middleCenter)
-    context.moveTo(mirrorX(innerLeft), getDiagonalRow(innerLeft))
-    context.lineTo(mirrorX(middleLeft), legTop)
-    context.lineTo(mirrorX(middleLeft), floor)
-    context.lineTo(mirrorX(innerLeft), floor)
-    context.closePath()
-  }
+  context.moveTo(firstPoint.x, firstPoint.y)
+  for (const point of otherPoints) context.lineTo(point.x, point.y)
+  context.closePath()
   context.fill()
-  context.restore()
-  context.fillRect(middleLeft, legTop, legWidth, baseline - legTop)
-  return { left: middleLeft, right: middleLeft + legWidth, top: legTop, bottom: baseline }
 }
 
 /**
@@ -436,7 +460,7 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
       context.fillText(letter, boxCenter - inkCenters.get(letter)!, baselineOffset + lineIndex * lineHeight)
     })
   })
-  const middleLeg = rebuildLegsOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
+  redrawClassicM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
 
   const width = Math.max(1, Math.round(fullWidth * MASK_SCALE))
   const height = Math.max(1, Math.round(fullHeight * MASK_SCALE))
@@ -532,12 +556,6 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
     letterCenterX,
     letterAdvance,
     lines,
-    middleLegOfM: middleLeg && {
-      left: middleLeg.left * scaleX - cropLeft,
-      right: middleLeg.right * scaleX - cropLeft,
-      top: middleLeg.top * scaleY - cropTop,
-      bottom: middleLeg.bottom * scaleY - cropTop,
-    },
   }
 }
 
@@ -671,51 +689,6 @@ export const composeGridLayout = (
 }
 
 /**
- * Encaixa a perna do meio do M em colunas inteiras. Centrada na letra, ela cai no meio de uma coluna
- * (letra com colunas em número par) ou numa divisa (ímpar). No primeiro caso uma perna de duas
- * colunas virava uma coluna cheia com duas meias apagadas: um cabo fino pendurado no V largo, com cara
- * de ponta solta. Aqui a perna ganha o número de colunas da paridade certa mais perto da largura dela
- * (puxando para o lado mais grosso), todas cheias, e as colunas que ela só raspava ficam vazias.
- */
-export const snapLegToColumns = (
-  coverage: Float32Array,
-  layout: Pick<GridLayout, 'columns' | 'rows' | 'originX' | 'cellWidth' | 'cellHeight' | 'rowCenters' | 'capRowMask'>,
-  leg: LegBox,
-): Float32Array => {
-  const { columns, rows, originX, cellWidth, cellHeight, rowCenters, capRowMask } = layout
-  const snapped = new Float32Array(coverage)
-  const legLeft = (leg.left - originX) / cellWidth
-  const legRight = (leg.right - originX) / cellWidth
-  const widthInColumns = legRight - legLeft
-  const centerInColumns = (legLeft + legRight) / 2
-  // Centro no meio de uma coluna pede um número ímpar de colunas; numa divisa, par.
-  const isCenterInsideColumn = Math.abs((centerInColumns % 1) - 0.5) < 0.25
-  const wantedWidth = widthInColumns + 0.4
-  let count = isCenterInsideColumn ? 1 : 2
-  while (Math.abs(count + 2 - wantedWidth) < Math.abs(count - wantedWidth)) count += 2
-  const firstColumn = Math.round(centerInColumns - count / 2)
-  const lastColumn = firstColumn + count - 1
-  const minColumn = Math.min(firstColumn, Math.floor(legLeft))
-  const maxColumn = Math.max(lastColumn, Math.ceil(legRight) - 1)
-  for (let row = 0; row < rows; row++) {
-    if (!capRowMask[row]) continue
-    const rowTop = rowCenters[row]! - cellHeight / 2
-    const rowBottom = rowTop + cellHeight
-    if (rowBottom <= leg.top || rowTop >= leg.bottom) continue
-    // Na linha em que a perna nasce do V, só reforça a parte de baixo; o resto da linha é do V.
-    const isJunctionRow = rowTop < leg.top
-    const legFraction = clamp((Math.min(rowBottom, leg.bottom) - Math.max(rowTop, leg.top)) / cellHeight, 0, 1)
-    for (let column = Math.max(0, minColumn); column <= Math.min(columns - 1, maxColumn); column++) {
-      const index = row * columns + column
-      const isInsideLeg = column >= firstColumn && column <= lastColumn
-      if (isInsideLeg) snapped[index] = Math.max(coverage[index]!, legFraction)
-      else if (!isJunctionRow) snapped[index] = 0
-    }
-  }
-  return snapped
-}
-
-/**
  * Quando a borda de uma barra reta cai no meio de uma célula, o canto dela fica com a cobertura
  * multiplicada das duas bordas (ex.: 0,5 × 0,4 = 0,2) e some, enquanto as bordas vizinhas ficam.
  * Isso arredondava só um lado das barras: a base do I virava um degrau (7, 9, 9 células). Aqui o
@@ -835,8 +808,7 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
         cellCoverage[row * columns + column] = getFieldCoverage(field.inkIntegral, left, top, left + cellWidth, top + cellHeight)
       }
     }
-    const legSnappedCoverage = field.middleLegOfM ? snapLegToColumns(cellCoverage, layout, field.middleLegOfM) : cellCoverage
-    const coverage = squareRectangleCorners(legSnappedCoverage, columns, rows)
+    const coverage = squareRectangleCorners(cellCoverage, columns, rows)
 
     for (let row = 0; row < rows; row++) {
       const v = getCellV(row)

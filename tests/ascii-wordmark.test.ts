@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ASCII_WORDMARK } from '../app/utils/ascii-wordmark'
-import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeGridLayout, composeIntegralTable, getAreaCoverage, snapLegToColumns, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
+import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeGridLayout, composeIntegralTable, getAreaCoverage, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
 
 describe('getPrismGlyphSpec', () => {
   it('desenha ponto quando a energia está abaixo do limiar dos traços', () => {
@@ -154,41 +154,66 @@ describe('composeGridLayout', () => {
   })
 })
 
-describe('snapLegToColumns', () => {
-  // Grade 7×4 de células 1×1; perna de 2 colunas de largura centrada no meio da coluna 3 (x 2.5..4.5), da linha 1 à base.
-  const layout = {
-    columns: 7,
-    rows: 4,
-    originX: 0,
-    cellWidth: 1,
-    cellHeight: 1,
-    rowCenters: Float64Array.from([0.5, 1.5, 2.5, 3.5]),
-    capRowMask: Uint8Array.from([1, 1, 1, 1]),
-  }
-  const composeLegCoverage = (left: number, right: number, top: number) => {
-    const coverage = new Float32Array(layout.columns * layout.rows)
-    for (let row = 0; row < layout.rows; row++) {
-      const fractionY = Math.max(0, Math.min(row + 1, 4) - Math.max(row, top))
-      for (let column = 0; column < layout.columns; column++) {
-        coverage[row * layout.columns + column] = Math.max(0, Math.min(column + 1, right) - Math.max(column, left)) * fractionY
-      }
-    }
-    return coverage
-  }
-  const getRow = (coverage: Float32Array, row: number) => Array.from(coverage.slice(row * layout.columns, (row + 1) * layout.columns))
-
-  it('troca a coluna cheia com duas meias apagadas por três colunas cheias quando o centro cai no meio de uma coluna', () => {
-    const coverage = composeLegCoverage(2.5, 4.5, 1)
-    expect(getRow(coverage, 2)).toEqual([0, 0, 0.5, 1, 0.5, 0, 0])
-    const snapped = snapLegToColumns(coverage, layout, { left: 2.5, right: 4.5, top: 1, bottom: 4 })
-    for (const row of [1, 2, 3]) expect(getRow(snapped, row)).toEqual([0, 0, 1, 1, 1, 0, 0])
-    expect(getRow(snapped, 0)).toEqual(getRow(coverage, 0))
+describe('composeClassicMShape', () => {
+  it('mantém as duas hastes verticais retas, iguais e encaixadas na caixa da fonte', () => {
+    const shape = composeClassicMShape(100, 320, 40, 320, 54)
+    expect(shape.leftStem.x).toBe(100)
+    expect(shape.leftStem.y).toBe(40)
+    expect(shape.leftStem.height).toBe(280)
+    expect(shape.rightStem.x + shape.rightStem.width).toBeCloseTo(320, 6)
+    expect(shape.rightStem.y).toBe(40)
+    expect(shape.rightStem.height).toBe(280)
+    expect(shape.leftStem.width).toBeCloseTo(shape.rightStem.width, 6)
+    expect(shape.leftStem.width).toBeLessThanOrEqual(220 * 0.215 + 1e-6)
   })
 
-  it('mantém duas colunas cheias quando o centro cai numa divisa e apaga as que a perna só raspava', () => {
-    const coverage = composeLegCoverage(1.9, 4.1, 1)
-    const snapped = snapLegToColumns(coverage, layout, { left: 1.9, right: 4.1, top: 1, bottom: 4 })
-    for (const row of [1, 2, 3]) expect(getRow(snapped, row)).toEqual([0, 0, 1, 1, 0, 0, 0])
+  it('desenha o V central espelhado encostando na base, sem haste vertical pendurada', () => {
+    const shape = composeClassicMShape(100, 320, 40, 320, 54)
+    const center = 210
+    expect(shape.centerV).toHaveLength(9)
+    for (const point of shape.centerV) {
+      expect(point.x).toBeGreaterThanOrEqual(100)
+      expect(point.x).toBeLessThanOrEqual(320)
+      expect(point.y).toBeGreaterThanOrEqual(40)
+      expect(point.y).toBeLessThanOrEqual(320)
+    }
+    expect(shape.centerV[1]!.x).toBeCloseTo(center, 6)
+    expect(shape.centerV[1]!.y).toBeCloseTo(40 + 280 * 0.65, 6)
+    expect(shape.centerV[5]!.y).toBeCloseTo(320, 6)
+    expect(shape.centerV[6]!.y).toBeCloseTo(320, 6)
+    expect((shape.centerV[5]!.x + shape.centerV[6]!.x) / 2).toBeCloseTo(center, 6)
+    const apexWidth = shape.centerV[5]!.x - shape.centerV[6]!.x
+    expect(apexWidth).toBeGreaterThan(0)
+    expect(apexWidth).toBeLessThan(shape.leftStem.width)
+
+    for (const [indexA, indexB] of [[0, 2], [3, 8], [4, 7], [5, 6]] as const) {
+      expect((shape.centerV[indexA]!.x + shape.centerV[indexB]!.x) / 2).toBeCloseTo(center, 6)
+      expect(shape.centerV[indexA]!.y).toBeCloseTo(shape.centerV[indexB]!.y, 6)
+    }
+  })
+
+  it('mantém as diagonais do V paralelas e os vãos triangulares abertos até a base', () => {
+    const shape = composeClassicMShape(100, 320, 40, 320, 54)
+    const innerSlope = (shape.centerV[1]!.x - shape.centerV[0]!.x) / (shape.centerV[1]!.y - shape.centerV[0]!.y)
+    const outerSlope = (shape.centerV[6]!.x - shape.centerV[7]!.x) / (shape.centerV[6]!.y - shape.centerV[7]!.y)
+    expect(outerSlope).toBeCloseTo(innerSlope, 5)
+    const lowerGap = shape.centerV[6]!.x - (shape.leftStem.x + shape.leftStem.width)
+    expect(lowerGap).toBeGreaterThan(shape.leftStem.width * 0.6)
+  })
+
+  it('limita a espessura da haste quando a fonte reserva é grossa demais e mantém o encontro dentro da letra', () => {
+    const thickFontShape = composeClassicMShape(100, 320, 40, 320, 120)
+    expect(thickFontShape.leftStem.width).toBeCloseTo(220 * 0.215, 6)
+    expect(thickFontShape.centerV[7]!.y).toBeGreaterThanOrEqual(40 + thickFontShape.leftStem.width * 0.5)
+    expect(thickFontShape.centerV[7]!.y).toBeLessThan(320)
+
+    const narrowBoxShape = composeClassicMShape(100, 220, 40, 320, 40)
+    expect(narrowBoxShape.centerV[7]!.y).toBeGreaterThanOrEqual(40 + narrowBoxShape.leftStem.width * 0.5)
+    expect(narrowBoxShape.centerV[7]!.y).toBeLessThanOrEqual(320)
+
+    const wideBoxShape = composeClassicMShape(100, 420, 40, 130, 40)
+    expect(wideBoxShape.centerV[7]!.y).toBeGreaterThanOrEqual(40 + wideBoxShape.leftStem.width * 0.5)
+    expect(wideBoxShape.centerV[7]!.y).toBeLessThanOrEqual(130)
   })
 })
 
