@@ -489,12 +489,6 @@ onBeforeUnmount(() => {
 .landing-title-noise { position: absolute; inset: 0; visibility: hidden; }
 .landing-title.is-scrambling [data-scramble-text] { visibility: hidden; }
 .landing-title.is-scrambling .landing-title-noise { visibility: visible; }
-.landing-title.is-spectrum .landing-title-noise {
-  background: linear-gradient(90deg, #ff5f6d, #ffb347, #f9f871, #5ef2a0, #4fc3ff, #8b7bff, #d77bff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 [data-scramble-label] { display: inline-block; white-space: nowrap; text-align: left; }
 .landing-text { max-width: 46ch; color: var(--muted-text); font-size: 1.0625rem; line-height: 1.6; text-wrap: pretty; }
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 2rem; }

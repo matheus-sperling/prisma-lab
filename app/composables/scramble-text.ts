@@ -27,8 +27,7 @@ export function scrambleTitle(title: HTMLElement, alphabet: ScrambleAlphabet) {
   const text = title.querySelector<HTMLElement>('[data-scramble-text]')?.textContent?.trim()
   if (!noise || !text || !prepare()) return
   title.classList.add('is-scrambling')
-  title.classList.toggle('is-spectrum', alphabet.isSpectrum)
-  const finish = () => title.classList.remove('is-scrambling', 'is-spectrum')
+  const finish = () => title.classList.remove('is-scrambling')
   gsap.to(noise, {
     duration: getScrambleDuration(text),
     ease: 'none',

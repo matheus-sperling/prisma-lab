@@ -23,12 +23,6 @@ describe('getScrambleAlphabet', () => {
       for (const char of alphabet.chars) expect(isGeistGlyph(char.codePointAt(0)!), `"${char}"`).toBe(true)
     }
   })
-
-  it('só o espectro embaralha com as cores do arco-íris', () => {
-    const spectrumIds = Object.entries(SCRAMBLE_ALPHABETS).filter(([, alphabet]) => alphabet.isSpectrum).map(([id]) => id)
-    expect(spectrumIds).toEqual(['espectro'])
-    expect(PRISM_ALPHABET.isSpectrum).toBe(false)
-  })
 })
 
 describe('getScrambleDuration', () => {

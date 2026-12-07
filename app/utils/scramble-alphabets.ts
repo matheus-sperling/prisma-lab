@@ -6,20 +6,18 @@
 export interface ScrambleAlphabet {
   /** Caracteres sorteados enquanto o texto não se decodificou. */
   chars: string
-  /** Enquanto embaralha, o título ganha as cores do arco-íris. */
-  isSpectrum: boolean
 }
 
 /** Os mesmos traços do prisma em ASCII (ponto, traço, cruz e estrela): reserva e botões. */
-export const PRISM_ALPHABET: ScrambleAlphabet = { chars: '+×*·-', isSpectrum: false }
+export const PRISM_ALPHABET: ScrambleAlphabet = { chars: '+×*·-' }
 
 /** Chaveado pelo `id` das paradas de LANDING_STOPS. */
 export const SCRAMBLE_ALPHABETS: Readonly<Record<string, ScrambleAlphabet>> = {
-  luz: { chars: "·:.'", isSpectrum: false },
+  luz: { chars: "·:.'" },
   prisma: PRISM_ALPHABET,
-  espectro: { chars: '|¦/\\', isSpectrum: true },
-  teste: { chars: '0123456789↑↓%.', isSpectrum: false },
-  autoria: { chars: '01', isSpectrum: false },
+  espectro: { chars: '|¦/\\' },
+  teste: { chars: '0123456789↑↓%.' },
+  autoria: { chars: '01' },
 }
 
 export const getScrambleAlphabet = (stopId: string): ScrambleAlphabet => SCRAMBLE_ALPHABETS[stopId] ?? PRISM_ALPHABET
