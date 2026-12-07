@@ -18,24 +18,52 @@ function prepare(): boolean {
   return true
 }
 
+const titleTimelines = new WeakMap<HTMLElement, gsap.core.Timeline>()
+
 /**
  * Decodifica o título: a camada de ruído parte do alfabeto da parada e trava letra a letra no
- * texto real; no fim ela some e o texto real volta a aparecer.
+ * texto real; no fim ela some e o texto real volta a aparecer. O ruído anda palavra por palavra,
+ * com os espaços de verdade e cada palavra na largura da palavra real: assim as quebras de linha
+ * são as do título e o ruído nunca vira uma tripa sem espaço que estoura a caixa.
  */
 export function scrambleTitle(title: HTMLElement, alphabet: ScrambleAlphabet) {
   const noise = title.querySelector<HTMLElement>('[data-scramble-noise]')
   const text = title.querySelector<HTMLElement>('[data-scramble-text]')?.textContent?.trim()
   if (!noise || !text || !prepare()) return
+  titleTimelines.get(title)?.kill()
+  const words = composeNoiseWords(noise, text)
   title.classList.add('is-scrambling')
   const finish = () => title.classList.remove('is-scrambling')
-  gsap.to(noise, {
-    duration: getScrambleDuration(text),
-    ease: 'none',
-    overwrite: true,
-    scrambleText: { text, chars: alphabet.chars, revealDelay: .15, speed: .5 },
-    onComplete: finish,
-    onInterrupt: finish,
+  const totalSeconds = getScrambleDuration(text)
+  const timeline = gsap.timeline({ onComplete: finish, onInterrupt: finish })
+  let offset = 0
+  for (const word of words) {
+    const wordText = word.textContent ?? ''
+    // As palavras entram da esquerda para a direita, como se o título inteiro se decodificasse.
+    const delay = totalSeconds * .5 * offset / text.length
+    offset += wordText.length + 1
+    timeline.to(word, {
+      duration: totalSeconds - delay,
+      ease: 'none',
+      scrambleText: { text: wordText, chars: alphabet.chars, revealDelay: .15, speed: .5 },
+    }, delay)
+  }
+  titleTimelines.set(title, timeline)
+}
+
+/** Remonta a camada de ruído com uma `<span>` por palavra, travada na largura que a palavra real ocupa. */
+function composeNoiseWords(noise: HTMLElement, text: string): HTMLElement[] {
+  const words = text.split(/\s+/).map((word) => {
+    const span = document.createElement('span')
+    span.className = 'landing-title-noise-word'
+    span.textContent = word
+    return span
   })
+  noise.replaceChildren(...words.flatMap((word, index) => index ? [document.createTextNode(' '), word] : [word]))
+  // A camada de ruído tem a largura e o estilo do título, então cada palavra mede o mesmo que a real.
+  const widths = words.map(word => word.getBoundingClientRect().width)
+  words.forEach((word, index) => { word.style.width = `${widths[index]}px` })
+  return words
 }
 
 /**

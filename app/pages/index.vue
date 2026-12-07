@@ -513,6 +513,8 @@ onBeforeUnmount(() => {
    largura, se decodifica. */
 .landing-title { position: relative; }
 .landing-title-noise { position: absolute; inset: 0; visibility: hidden; }
+/* Largura travada na da palavra real (inline-block mantém a linha de base e as quebras do título). */
+.landing-title-noise-word { display: inline-block; white-space: nowrap; }
 .landing-title.is-scrambling [data-scramble-text] { visibility: hidden; }
 .landing-title.is-scrambling .landing-title-noise { visibility: visible; }
 [data-scramble-label] { display: inline-block; white-space: nowrap; text-align: left; }
