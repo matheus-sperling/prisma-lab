@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Letreiro "PRISMA / LAB" em ASCII. O servidor manda o texto puro (ASCII_WORDMARK); no navegador um
-// canvas assume o desenho e reage ao mouse. Com movimento reduzido o canvas fica parado.
-import { createWordmarkRenderer, composeWordmarkField } from '~/utils/ascii-wordmark-renderer'
+// canvas assume o desenho com o mesmo ASCII procedural, ondas líquidas e sopro do prisma da cena.
+import { WORDMARK_SCATTER_PADDING_PX, composeWordmarkField, createWordmarkRenderer } from '~/utils/ascii-wordmark-renderer'
 
 const props = defineProps<{ isReduced?: boolean }>()
 
@@ -10,6 +10,11 @@ const canvas = ref<HTMLCanvasElement | null>(null)
 const isCanvasReady = ref(false)
 let renderer: ReturnType<typeof createWordmarkRenderer> | undefined
 let resizeObserver: ResizeObserver | undefined
+
+const canvasOffsetStyle = {
+  top: `${-WORDMARK_SCATTER_PADDING_PX}px`,
+  left: `${-WORDMARK_SCATTER_PADDING_PX}px`,
+}
 
 onMounted(async () => {
   const element = host.value!
@@ -20,13 +25,15 @@ onMounted(async () => {
   await Promise.allSettled([...document.fonts].filter(face => face.family.replaceAll('"', '') === primaryFamily).map(face => face.load()))
   if (!host.value || !canvas.value) return
   const field = composeWordmarkField(style.fontFamily)
-  renderer = createWordmarkRenderer({ canvas: canvas.value, field, fontFamily: style.fontFamily, color: style.color, isReduced: !!props.isReduced })
-  const handleResize = () => renderer?.resize(Number.parseFloat(getComputedStyle(element).fontSize))
+  renderer = createWordmarkRenderer({ canvas: canvas.value, host: element, field, isReduced: !!props.isReduced })
+  const handleResize = () => renderer?.resize(element.clientWidth, element.clientHeight)
   handleResize()
   resizeObserver = new ResizeObserver(handleResize)
   resizeObserver.observe(element)
   isCanvasReady.value = true
 })
+
+watch(() => props.isReduced, isReduced => renderer?.setReduced(!!isReduced))
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
@@ -37,13 +44,13 @@ onBeforeUnmount(() => {
 <template>
   <span ref="host" class="ascii-wordmark" :class="{ 'is-canvas-ready': isCanvasReady }" aria-hidden="true">
     <pre>{{ ASCII_WORDMARK }}</pre>
-    <canvas ref="canvas" />
+    <canvas ref="canvas" :style="canvasOffsetStyle" />
   </span>
 </template>
 
 <style scoped>
-/* A grade é quadrada: 6 colunas de 0,6em = 4 linhas de 0,9em. A fonte é minúscula de propósito:
-   de longe lê-se o letreiro; de perto, os caracteres. */
+/* A grade do fallback preserva exatamente a caixa do título; o canvas herda essa caixa e ganha
+   uma margem transparente para os glifos soprados pelo cursor voarem sem corte. */
 .ascii-wordmark {
   position: relative;
   display: block;
@@ -52,7 +59,7 @@ onBeforeUnmount(() => {
   letter-spacing: 0;
 }
 .ascii-wordmark pre { font: inherit; white-space: pre; }
-.ascii-wordmark canvas { position: absolute; inset: 0; display: none; }
+.ascii-wordmark canvas { position: absolute; display: none; pointer-events: none; }
 .ascii-wordmark.is-canvas-ready pre { visibility: hidden; }
 .ascii-wordmark.is-canvas-ready canvas { display: block; }
 </style>
