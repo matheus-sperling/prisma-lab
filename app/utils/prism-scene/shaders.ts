@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS, MAX_RAY_LABELS } from './model'
+import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
@@ -228,9 +228,8 @@ uniform vec2 uExitHalfExtent;
 uniform float uExitFaceVOffset;
 uniform float uExitImpactWorldRadius;
 uniform vec2 uExitDirection;
-// Cápsulas das etiquetas integradas ao leque: centro e eixo do raio (xy, zw) e meias-dimensões, visibilidade e destaque.
-uniform vec4 uLabelRects[${MAX_RAY_LABELS}];
-uniform vec4 uLabelMetrics[${MAX_RAY_LABELS}];
+// Máscara O(1) das etiquetas no feixe: R = recorte da cápsula, G = filamento do raio, BA = eixo codificado.
+uniform sampler2D uLabelMask;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -260,34 +259,11 @@ void main() {
     max(getLuminance(texture2D(uSpectrum, homeUv + vec2(quarterCell.x, quarterCell.y)).rgb), getLuminance(texture2D(uSpectrum, homeUv + vec2(-quarterCell.x, quarterCell.y)).rgb)),
     max(getLuminance(texture2D(uSpectrum, homeUv + vec2(quarterCell.x, -quarterCell.y)).rgb), getLuminance(texture2D(uSpectrum, homeUv - quarterCell).rgb)));
   float spectrumBrightness = sqrt(clamp(max(getLuminance(light), rootLuminance) * uGain, 0.0, 1.0));
-  // Canal óptico das etiquetas das moedas: limpa os glifos atrás do texto e alinha as pontas do raio.
-  float labelClear = 1.0;
-  float labelBridge = 0.0;
-  vec2 labelBridgeAxis = vec2(1.0, 0.0);
-  for (int labelSlot = 0; labelSlot < ${MAX_RAY_LABELS}; labelSlot++) {
-    vec4 labelMetrics = uLabelMetrics[labelSlot];
-    if (labelMetrics.z <= 0.001) continue;
-    vec4 labelRect = uLabelRects[labelSlot];
-    vec2 labelDelta = home - labelRect.xy;
-    vec2 labelAxis = labelRect.zw;
-    float labelAlong = dot(labelDelta, labelAxis);
-    float labelAcross = dot(labelDelta, vec2(-labelAxis.y, labelAxis.x));
-    float straightHalf = max(labelMetrics.x - labelMetrics.y, 0.0);
-    vec2 capsuleOffset = vec2(max(abs(labelAlong) - straightHalf, 0.0), labelAcross);
-    float labelDistance = length(capsuleOffset) - labelMetrics.y;
-    float slotClear = mix(1.0, smoothstep(0.0, uCell * 1.05, labelDistance), labelMetrics.z);
-    // Filamento do raio entrando pela esquerda e saindo pela direita do texto, sem degrau escuro nas pontas.
-    float endDistance = abs(labelAlong) - labelMetrics.x;
-    float bridgeAlong = smoothstep(-uCell * 0.2, uCell * 0.45, endDistance) * (1.0 - smoothstep(uCell * 1.2, uCell * 6.5, endDistance));
-    float bridgeAcross = 1.0 - smoothstep(uCell * 0.15, uCell * 0.72, abs(labelAcross));
-    float slotBridge = bridgeAlong * bridgeAcross * labelMetrics.z * (0.55 + 0.45 * labelMetrics.w);
-    slotClear = max(slotClear, slotBridge);
-    labelClear = min(labelClear, slotClear);
-    if (slotBridge > labelBridge) {
-      labelBridge = slotBridge;
-      labelBridgeAxis = labelAxis;
-    }
-  }
+  // Canal óptico das 40 etiquetas lido em O(1) da textura de máscara (sem iterar cápsulas por partícula).
+  vec4 labelMask = texture2D(uLabelMask, homeUv);
+  float labelClear = 1.0 - clamp(labelMask.r, 0.0, 1.0);
+  float labelBridge = clamp(labelMask.g, 0.0, 1.0);
+  vec2 labelBridgeAxis = labelBridge > 0.004 ? normalize((labelMask.ba - 0.5) / 0.45 + vec2(0.0001, 0.0)) : vec2(1.0, 0.0);
   spectrumBrightness *= labelClear;
   float spectrumLight = spectrumBrightness * step(0.12, spectrumBrightness);
   // Impacto de saída: só acende quando a face direita está visível na câmera, projetado em 3D no
@@ -408,6 +384,67 @@ void main() {
   if (coverage < 0.01) discard;
   float level = vLevel * (1.0 + 0.5 * vScatter);
   gl_FragColor = vec4(vInk * level * coverage, 1.0);
+}
+`
+
+/**
+ * Máscara O(1) das até 40 cápsulas das moedas no leque: cada instância desenha a cápsula de recorte
+ * (R) e o filamento de entrada/saída ao longo do raio (G) com o eixo codificado em BA, combinadas em
+ * MaxEquation num alvo fora da tela que SPECTRUM_PARTICLE_VERTEX consulta uma única vez por célula.
+ */
+export const LABEL_MASK_VERTEX = /* glsl */ `
+uniform vec2 uResolution;
+uniform float uCell;
+attribute vec2 aCenter;
+attribute vec2 aAxis;
+attribute vec4 aMetrics;
+varying vec2 vLocal;
+varying vec4 vMetrics;
+varying vec2 vAxis;
+void main() {
+  if (aMetrics.z <= 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vLocal = vec2(0.0);
+    vMetrics = vec4(0.0);
+    vAxis = vec2(1.0, 0.0);
+    return;
+  }
+  float quadHalfLength = aMetrics.x + uCell * 6.5;
+  float quadHalfHeight = aMetrics.y + uCell * 1.6;
+  vec2 localOffset = vec2(position.x * 2.0 * quadHalfLength, position.y * 2.0 * quadHalfHeight);
+  vec2 upAxis = vec2(-aAxis.y, aAxis.x);
+  vec2 screenPosition = aCenter + aAxis * localOffset.x + upAxis * localOffset.y;
+  gl_Position = vec4(screenPosition / max(uResolution, vec2(1.0)) * 2.0 - 1.0, 0.0, 1.0);
+  vLocal = localOffset;
+  vMetrics = aMetrics;
+  vAxis = aAxis;
+}
+`
+
+export const LABEL_MASK_FRAGMENT = /* glsl */ `
+uniform float uCell;
+varying vec2 vLocal;
+varying vec4 vMetrics;
+varying vec2 vAxis;
+void main() {
+  float opacity = vMetrics.z;
+  if (opacity <= 0.001) discard;
+  float halfLength = vMetrics.x;
+  float halfHeight = vMetrics.y;
+  float bridgeScale = vMetrics.w;
+  float straightHalf = max(halfLength - halfHeight, 0.0);
+  vec2 capsuleOffset = vec2(max(abs(vLocal.x) - straightHalf, 0.0), vLocal.y);
+  float labelDistance = length(capsuleOffset) - halfHeight;
+  float clearAmount = (1.0 - smoothstep(0.0, uCell * 1.05, labelDistance)) * opacity;
+  float endDistance = abs(vLocal.x) - halfLength;
+  float bridgeAlong = smoothstep(-uCell * 0.2, uCell * 0.45, endDistance) * (1.0 - smoothstep(uCell * 1.2, uCell * 6.2, endDistance));
+  float bridgeAcross = 1.0 - smoothstep(uCell * 0.15, uCell * 0.72, abs(vLocal.y));
+  float bridgeAmount = bridgeAlong * bridgeAcross * opacity * bridgeScale;
+  clearAmount = max(0.0, clearAmount - bridgeAmount);
+  if (max(clearAmount, bridgeAmount) < 0.004) discard;
+  float hasBridge = step(0.004, bridgeAmount);
+  vec2 encodedAxis = (vAxis * 0.45 + 0.5) * hasBridge;
+  gl_FragColor = vec4(clearAmount, bridgeAmount, encodedAxis.x, encodedAxis.y);
 }
 `
 

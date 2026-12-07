@@ -438,11 +438,14 @@ export function getScatterGrid(width: number, height: number, cell: number) {
   return { columns, rows, count: columns * rows }
 }
 
-/** Número máximo de etiquetas integradas ao feixe (3 maiores altas + 3 maiores quedas). */
-export const MAX_RAY_LABELS = 6
+/** Número máximo de etiquetas integradas ao feixe (todas as 40 moedas da carteira). */
+export const MAX_RAY_LABELS = 40
 
-const DEFAULT_LABEL_COLUMNS = [0.54, 0.69, 0.82] as const
-const FALLBACK_LABEL_COLUMNS = [0.61, 0.75] as const
+export type RayLabelTier = 'featured' | 'secondary'
+
+const DEFAULT_LABEL_COLUMNS = [0.53, 0.68, 0.82] as const
+const FALLBACK_LABEL_COLUMNS = [0.6, 0.75, 0.48] as const
+const SECONDARY_LABEL_COLUMNS = [0.46, 0.53, 0.6, 0.67, 0.74, 0.81, 0.88, 0.93] as const
 
 export interface RayLabelCandidate {
   index: number
@@ -457,6 +460,10 @@ export interface RayLabelCandidate {
   depth2: number
   /** Largura total da cápsula da etiqueta (texto + folga horizontal), em px CSS. */
   width: number
+  /** Altura da cápsula em px CSS (usa options.capsuleHeight quando omitida). */
+  height?: number
+  /** Hierarquia visual: destaques (maiores altas e quedas) são alocados antes das moedas secundárias. */
+  tier?: RayLabelTier
 }
 
 export interface RayLabelLayoutOptions {
@@ -472,6 +479,7 @@ export interface RayLabelLayoutOptions {
 
 export interface RayLabelPlacement {
   index: number
+  tier: RayLabelTier
   centerX: number
   centerY: number
   angle: number
@@ -524,18 +532,19 @@ function hasOrientedBoxOverlap(first: RayLabelPlacement, second: RayLabelPlaceme
 }
 
 /**
- * Distribui até MAX_RAY_LABELS etiquetas diretamente sobre os raios do espectro em faixas escalonadas
- * na metade direita da tela, garantindo margem segura nas bordas, ângulo sempre legível, distância 3D
- * exata para sincronizar os candles e ausência total de sobreposição entre cápsulas rotacionadas.
+ * Distribui até MAX_RAY_LABELS etiquetas diretamente sobre os raios do espectro na metade direita
+ * da tela: aloca primeiro os destaques (em 3 faixas escalonadas) e depois as demais moedas (em 8
+ * colunas distribuídas com passo coprimo para evitar escadinhas), garantindo margem segura nas bordas,
+ * ângulo legível, distância 3D exata e zero sobreposição entre cápsulas rotacionadas.
  */
 export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], options: RayLabelLayoutOptions): RayLabelPlacement[] {
   const {
     viewportWidth,
     viewportHeight,
     capsuleHeight,
-    minLeftFraction = 0.47,
-    rightMarginPx = 54,
-    edgeMarginPx = 56,
+    minLeftFraction = 0.44,
+    rightMarginPx = 52,
+    edgeMarginPx = 52,
     paddingPx = 10,
     columnFractions = DEFAULT_LABEL_COLUMNS,
   } = options
@@ -544,19 +553,30 @@ export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], 
 
   const minLeft = viewportWidth * minLeftFraction
   const maxRight = viewportWidth - rightMarginPx
-  const halfHeight = capsuleHeight * 0.5
+  const secondaryEdgeMargin = Math.min(edgeMarginPx, 32)
+  const secondaryPadding = Math.min(paddingPx, 6)
   const placements: RayLabelPlacement[] = []
 
-  for (let order = 0; order < candidates.length && placements.length < MAX_RAY_LABELS; order++) {
-    const candidate = candidates[order]!
+  // Destaques entram primeiro para nunca perderem lugar para uma sigla secundária.
+  const ordered = [
+    ...candidates.filter(candidate => (candidate.tier ?? 'featured') === 'featured'),
+    ...candidates.filter(candidate => candidate.tier === 'secondary'),
+  ]
+
+  let featuredOrder = 0
+  for (let index = 0; index < ordered.length && placements.length < MAX_RAY_LABELS; index++) {
+    const candidate = ordered[index]!
+    const tier: RayLabelTier = candidate.tier ?? 'featured'
     if (!Number.isFinite(candidate.x1) || !Number.isFinite(candidate.y1) || !Number.isFinite(candidate.x2) || !Number.isFinite(candidate.y2)) continue
     const spanX = candidate.x2 - candidate.x1
-    if (Math.abs(spanX) < 1e-3 || !Number.isFinite(candidate.width) || candidate.width <= 0) continue
+    const candidateHeight = candidate.height ?? capsuleHeight
+    if (Math.abs(spanX) < 1e-3 || !Number.isFinite(candidate.width) || candidate.width <= 0 || !Number.isFinite(candidateHeight) || candidateHeight <= 0) continue
 
     const angle = getReadableSegmentAngle(candidate.x1, candidate.y1, candidate.x2, candidate.y2)
     const cosAngle = Math.cos(angle)
     const sinAngle = Math.sin(angle)
     const halfLength = candidate.width * 0.5
+    const halfHeight = candidateHeight * 0.5
     const projectedHalfX = Math.abs(cosAngle) * halfLength + Math.abs(sinAngle) * halfHeight
     const projectedHalfY = Math.abs(sinAngle) * halfLength + Math.abs(cosAngle) * halfHeight
 
@@ -566,13 +586,25 @@ export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], 
 
     const segmentMinX = Math.min(candidate.x1, candidate.x2)
     const segmentMaxX = Math.max(candidate.x1, candidate.x2)
-    const primaryStart = order % columnFractions.length
+    const isSecondary = tier === 'secondary'
+    const activeEdgeMargin = isSecondary ? secondaryEdgeMargin : edgeMarginPx
     const triedFractions: number[] = []
-    for (let offset = 0; offset < columnFractions.length; offset++) {
-      triedFractions.push(columnFractions[(primaryStart + offset) % columnFractions.length]!)
+
+    if (isSecondary) {
+      const startColumn = Math.abs(candidate.index * 5) % SECONDARY_LABEL_COLUMNS.length
+      for (let offset = 0; offset < SECONDARY_LABEL_COLUMNS.length; offset++) {
+        triedFractions.push(SECONDARY_LABEL_COLUMNS[(startColumn + offset) % SECONDARY_LABEL_COLUMNS.length]!)
+      }
     }
-    if (columnFractions === DEFAULT_LABEL_COLUMNS) {
-      for (const fallback of FALLBACK_LABEL_COLUMNS) triedFractions.push(fallback)
+    else {
+      const primaryStart = featuredOrder % columnFractions.length
+      featuredOrder++
+      for (let offset = 0; offset < columnFractions.length; offset++) {
+        triedFractions.push(columnFractions[(primaryStart + offset) % columnFractions.length]!)
+      }
+      if (columnFractions === DEFAULT_LABEL_COLUMNS) {
+        for (const fallback of FALLBACK_LABEL_COLUMNS) triedFractions.push(fallback)
+      }
     }
 
     const triedCenters = new Set<number>()
@@ -586,10 +618,11 @@ export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], 
       const progress = (centerX - candidate.x1) / spanX
       const centerY = candidate.y1 + progress * (candidate.y2 - candidate.y1)
       if (!Number.isFinite(centerY)) continue
-      if (centerY - projectedHalfY < edgeMarginPx || centerY + projectedHalfY > viewportHeight - edgeMarginPx) continue
+      if (centerY - projectedHalfY < activeEdgeMargin || centerY + projectedHalfY > viewportHeight - activeEdgeMargin) continue
 
       const placement: RayLabelPlacement = {
         index: candidate.index,
+        tier,
         centerX,
         centerY,
         angle,
@@ -597,7 +630,11 @@ export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], 
         halfLength,
         halfHeight,
       }
-      if (placements.some(existing => hasOrientedBoxOverlap(existing, placement, paddingPx))) continue
+      const hasOverlap = placements.some(existing => {
+        const gap = existing.tier === 'secondary' && tier === 'secondary' ? secondaryPadding : paddingPx
+        return hasOrientedBoxOverlap(existing, placement, gap)
+      })
+      if (hasOverlap) continue
       placements.push(placement)
       break
     }

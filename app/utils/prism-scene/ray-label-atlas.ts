@@ -1,7 +1,7 @@
 // Atlas óptico de 2 canais e composição tipográfica das etiquetas das moedas integradas ao leque
 // de luz em WebGL. As funções de formatação, medição e mapeamento UV são puras (sem DOM nem three)
 // para rodarem nos testes; só renderRayLabelAtlasCanvas toca o canvas 2D no navegador.
-import { MAX_RAY_LABELS, type Color } from './model'
+import type { Color, RayLabelTier } from './model'
 
 export const RAY_LABEL_ATLAS_COLUMNS = 8
 export const RAY_LABEL_ATLAS_ROWS = 8
@@ -10,13 +10,16 @@ export const RAY_LABEL_ATLAS_FONT_PX = 32
 /** Razão entre o lado da célula do atlas e a altura nominal da fonte (deixa margem limpa para o halo). */
 export const RAY_LABEL_QUAD_SCALE = RAY_LABEL_ATLAS_CELL_PX / RAY_LABEL_ATLAS_FONT_PX
 
-/** Altura nominal do texto no feixe, em px CSS, e dimensões enxutas da cápsula que abraça o texto na grade ASCII. */
+/** Dimensões em px CSS das etiquetas em destaque (6 maiores altas/quedas) e das 34 siglas secundárias. */
 export const RAY_LABEL_FONT_SIZE_PX = 13.5
 export const RAY_LABEL_CAPSULE_HEIGHT_PX = 15
 export const RAY_LABEL_HORIZONTAL_PADDING_PX = 7
+export const RAY_LABEL_SECONDARY_FONT_SIZE_PX = 10.5
+export const RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX = 12
+export const RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX = 5
 
 export const MAX_GLYPHS_PER_LABEL = 24
-export const MAX_LABEL_GLYPH_INSTANCES = MAX_RAY_LABELS * MAX_GLYPHS_PER_LABEL
+export const MAX_LABEL_GLYPH_INSTANCES = 400
 
 export type RayLabelGlyphWeight = 'semibold' | 'medium'
 export type RayLabelGlyphTone = 'asset' | 'up' | 'down'
@@ -95,16 +98,18 @@ function getCharacterAdvance(character: string, advancePx: number): number {
 }
 
 /**
- * Monta os glifos de uma etiqueta centrados no ponto zero ao longo do raio, com respiro entre o
- * código da moeda e a variação, pontuação ajustada e ordem de entrada da esquerda para a direita.
+ * Monta os glifos de uma etiqueta centrados no ponto zero ao longo do raio. Destaques exibem sigla +
+ * variação de 24 h; moedas secundárias exibem apenas a sigla mais compacta para manter o feixe leve.
  */
 export function composeRayLabelGlyphs(
   asset: string,
-  changePercent: number,
+  changePercent: number | null,
   advancePx: number,
+  tier: RayLabelTier = 'featured',
 ): { glyphs: RayLabelGlyphPlacement[]; totalWidthPx: number; capsuleWidthPx: number } {
-  const { assetText, changeText, isUp } = composeRayLabelText(asset, changePercent)
-  const changeTone: RayLabelGlyphTone = isUp ? 'up' : 'down'
+  const shouldShowChange = tier === 'featured' && typeof changePercent === 'number'
+  const formatted = shouldShowChange ? composeRayLabelText(asset, changePercent) : null
+  const assetText = formatted ? formatted.assetText : asset.trim().toUpperCase()
   const rawGlyphs: { entry: RayLabelGlyphEntry; center: number; tone: RayLabelGlyphTone }[] = []
 
   let cursor = 0
@@ -117,21 +122,24 @@ export function composeRayLabelGlyphs(
     cursor += width
   }
 
-  if (rawGlyphs.length > 0 && changeText.length > 0) {
-    cursor += advancePx * 1.15
-  }
-
-  for (const character of changeText) {
-    if (rawGlyphs.length >= MAX_GLYPHS_PER_LABEL) break
-    if (character === ' ') {
-      cursor += advancePx * 0.48
-      continue
+  if (formatted) {
+    const changeTone: RayLabelGlyphTone = formatted.isUp ? 'up' : 'down'
+    if (rawGlyphs.length > 0 && formatted.changeText.length > 0) {
+      cursor += advancePx * 1.15
     }
-    const entry = getRayLabelGlyphEntry(character, 'medium')
-    if (!entry) continue
-    const width = getCharacterAdvance(character, advancePx)
-    rawGlyphs.push({ entry, center: cursor + width * 0.5, tone: changeTone })
-    cursor += width
+
+    for (const character of formatted.changeText) {
+      if (rawGlyphs.length >= MAX_GLYPHS_PER_LABEL) break
+      if (character === ' ') {
+        cursor += advancePx * 0.48
+        continue
+      }
+      const entry = getRayLabelGlyphEntry(character, 'medium')
+      if (!entry) continue
+      const width = getCharacterAdvance(character, advancePx)
+      rawGlyphs.push({ entry, center: cursor + width * 0.5, tone: changeTone })
+      cursor += width
+    }
   }
 
   const totalWidthPx = cursor
@@ -143,27 +151,51 @@ export function composeRayLabelGlyphs(
     tone: item.tone,
     revealOrder: rawGlyphs.length > 1 ? index / denominator : 0,
   }))
+  const horizontalPadding = tier === 'secondary' ? RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX : RAY_LABEL_HORIZONTAL_PADDING_PX
 
   return {
     glyphs,
     totalWidthPx,
-    capsuleWidthPx: totalWidthPx + RAY_LABEL_HORIZONTAL_PADDING_PX * 2,
+    capsuleWidthPx: totalWidthPx + horizontalPadding * 2,
   }
 }
 
 /**
  * Cor luminosa de cada caractere dentro do feixe: o código da moeda nasce branco tingido pela cor
- * prismática do próprio raio; a variação acompanha o verde e o vermelho luminosos dos candles.
+ * prismática do próprio raio (mais saturado nas secundárias, para se fundir à luz do espectro); a
+ * variação acompanha o verde e o vermelho luminosos dos candles.
  */
-export function getRayLabelInk(tone: RayLabelGlyphTone, rayColor: Color): Color {
+export function getRayLabelInk(tone: RayLabelGlyphTone, rayColor: Color, tier: RayLabelTier = 'featured'): Color {
   if (tone === 'up') return [0.54, 0.99, 0.76]
   if (tone === 'down') return [1.0, 0.56, 0.64]
-  const tintAmount = 0.28
+  const tintAmount = tier === 'secondary' ? 0.56 : 0.28
   return [
     0.97 + (rayColor[0] - 0.97) * tintAmount,
     0.98 + (rayColor[1] - 0.98) * tintAmount,
     1.0 + (rayColor[2] - 1.0) * tintAmount,
   ]
+}
+
+/**
+ * Ênfase da etiqueta no feixe: passar o cursor em outro raio nunca escurece os textos; só o raio
+ * sob o cursor ganha destaque adicional, respeitando a hierarquia entre destaques e secundárias.
+ */
+export function getRayLabelEmphasis(
+  isHovered: boolean,
+  tier: RayLabelTier = 'featured',
+): { opacityScale: number; highlight: number; bridgeScale: number } {
+  if (tier === 'secondary') {
+    return {
+      opacityScale: isHovered ? 1 : 0.64,
+      highlight: isHovered ? 1 : 0,
+      bridgeScale: isHovered ? 0.9 : 0.28,
+    }
+  }
+  return {
+    opacityScale: 1,
+    highlight: isHovered ? 1 : 0.25,
+    bridgeScale: isHovered ? 1 : 0.72,
+  }
 }
 
 /**

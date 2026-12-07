@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
-  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, SCATTER_SIMULATION_FRAGMENT,
+  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, SCATTER_SIMULATION_FRAGMENT,
   SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from '../app/utils/prism-scene/shaders'
 
@@ -28,7 +28,7 @@ describe('fundo da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT, LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -80,7 +80,7 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([
       'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
-      'uExitImpactWorldRadius', 'uExitDirection', 'uLabelRects', 'uLabelMetrics',
+      'uExitImpactWorldRadius', 'uExitDirection', 'uLabelMask',
     ]))
     expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
@@ -110,11 +110,28 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('varying float vLevel')
   })
 
-  it('abre um canal óptico limpo na grade ASCII ao redor de cada etiqueta e conecta as pontas do raio', () => {
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uLabelRects')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uLabelMetrics')
+  it('lê a máscara O(1) das etiquetas em uma textura única em vez de iterar cápsulas por partícula', () => {
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uLabelMask')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelClear')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelBridge')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelRects')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelMetrics')
+  })
+})
+
+describe('máscara O(1) das 40 cápsulas no feixe', () => {
+  it('declara os uniforms e atributos instanciados sem palavras reservadas nem redeclaração', () => {
+    expect(getUniforms(LABEL_MASK_VERTEX)).toEqual(expect.arrayContaining(['uResolution', 'uCell']))
+    expect(getUniforms(LABEL_MASK_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
+    for (const attributeName of ['aCenter', 'aAxis', 'aMetrics']) {
+      expect(LABEL_MASK_VERTEX).toMatch(new RegExp(`attribute\\s+vec[234]\\s+${attributeName}\\b`))
+    }
+    for (const source of [LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+    expect(LABEL_MASK_VERTEX).not.toMatch(/attribute\s+vec[234]\s+(position|uv)\b/)
+    expect(LABEL_MASK_FRAGMENT).toContain('clearAmount')
+    expect(LABEL_MASK_FRAGMENT).toContain('bridgeAmount')
   })
 })
 

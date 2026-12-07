@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { PORTFOLIO } from '../shared/data/portfolio'
 import {
   MAX_GLYPHS_PER_LABEL,
+  MAX_LABEL_GLYPH_INSTANCES,
   RAY_LABEL_ATLAS_COLUMNS,
   RAY_LABEL_ATLAS_ROWS,
   RAY_LABEL_HORIZONTAL_PADDING_PX,
+  RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX,
   composeRayLabelGlyphs,
   composeRayLabelText,
+  getRayLabelEmphasis,
   getRayLabelGlyphEntry,
   getRayLabelInk,
 } from '../app/utils/prism-scene/ray-label-atlas'
@@ -83,18 +86,48 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     // Texto sintético acima do teto é truncado com segurança em MAX_GLYPHS_PER_LABEL.
     const overflow = composeRayLabelGlyphs('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 999999.99, advancePx)
     expect(overflow.glyphs).toHaveLength(MAX_GLYPHS_PER_LABEL)
+
+    // Moeda secundária mostra apenas a sigla, mais compacta que o destaque; destaque sem variação também cai só na sigla.
+    const secondary = composeRayLabelGlyphs('DOGE', 7.19, 6.2, 'secondary')
+    expect(secondary.glyphs).toHaveLength(4)
+    expect(secondary.glyphs.every(item => item.tone === 'asset')).toBe(true)
+    expect(secondary.capsuleWidthPx).toBeCloseTo(secondary.totalWidthPx + RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX * 2, 5)
+    expect(secondary.capsuleWidthPx).toBeLessThan(result.capsuleWidthPx)
+    expect(composeRayLabelGlyphs('DOGE', null, advancePx, 'featured').glyphs).toHaveLength(4)
+    expect(MAX_LABEL_GLYPH_INSTANCES).toBeGreaterThanOrEqual(400)
   })
 
-  it('tinge o ativo com a cor do raio e pinta variações em verde e vermelho luminosos', () => {
+  it('tinge o ativo com a cor do raio (mais forte nas secundárias) e pinta variações em verde e vermelho luminosos', () => {
     const greenRay = getRayLabelInk('asset', [0.7, 0.93, 0.52])
     const pinkRay = getRayLabelInk('asset', [0.94, 0.63, 0.71])
     expect(greenRay[1]).toBeGreaterThan(pinkRay[1])
     expect(pinkRay[0]).toBeGreaterThan(greenRay[0])
     expect(Math.min(...greenRay)).toBeGreaterThan(0.7)
 
+    // Secundária puxa mais para a cor prismática do raio (mais afastada do branco puro).
+    const secondaryGreen = getRayLabelInk('asset', [0.7, 0.93, 0.52], 'secondary')
+    expect(secondaryGreen[2]).toBeLessThan(greenRay[2])
+
     const upInk = getRayLabelInk('up', [0.5, 0.5, 0.5])
     const downInk = getRayLabelInk('down', [0.5, 0.5, 0.5])
     expect(upInk[1]).toBeGreaterThan(upInk[0])
     expect(downInk[0]).toBeGreaterThan(downInk[1])
+  })
+
+  it('mantém os destaques em brilho cheio e as secundárias mais sutis em repouso, acendendo apenas o raio sob o cursor', () => {
+    const featuredResting = getRayLabelEmphasis(false, 'featured')
+    const featuredHovered = getRayLabelEmphasis(true, 'featured')
+    const secondaryResting = getRayLabelEmphasis(false, 'secondary')
+    const secondaryHovered = getRayLabelEmphasis(true, 'secondary')
+    expect(featuredResting.opacityScale).toBe(1)
+    expect(featuredHovered.opacityScale).toBe(1)
+    expect(featuredResting.highlight).toBeGreaterThan(0)
+    expect(featuredHovered.highlight).toBeGreaterThan(featuredResting.highlight)
+
+    expect(secondaryResting.opacityScale).toBeGreaterThan(0.45)
+    expect(secondaryResting.opacityScale).toBeLessThan(featuredResting.opacityScale)
+    expect(secondaryHovered.opacityScale).toBe(1)
+    expect(secondaryHovered.highlight).toBeGreaterThan(secondaryResting.highlight)
+    expect(secondaryResting.bridgeScale).toBeLessThan(featuredResting.bridgeScale)
   })
 })

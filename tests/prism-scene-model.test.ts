@@ -627,7 +627,7 @@ describe('posicionamento sem colisão das etiquetas ao longo dos raios', () => {
     ]
     const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 22 })
     expect(placements).toHaveLength(3)
-    expect(MAX_RAY_LABELS).toBe(6)
+    expect(MAX_RAY_LABELS).toBe(40)
     // Três colunas distintas nas três primeiras etiquetas.
     expect(Math.abs(placements[0]!.centerX - placements[1]!.centerX)).toBeGreaterThan(100)
     expect(Math.abs(placements[1]!.centerX - placements[2]!.centerX)).toBeGreaterThan(100)
@@ -699,20 +699,76 @@ describe('posicionamento sem colisão das etiquetas ao longo dos raios', () => {
   })
 
   it('respeita o teto MAX_RAY_LABELS e devolve vazio para tela ou largura inválidas', () => {
-    const manyCandidates: RayLabelCandidate[] = Array.from({ length: 10 }, (_, index) => ({
+    const manyCandidates: RayLabelCandidate[] = Array.from({ length: 45 }, (_, index) => ({
       index,
       x1: 200,
-      y1: 120 + index * 65,
+      y1: 50 + index * 24,
       distance1: 4,
       depth1: 5,
       x2: 1400,
-      y2: 170 + index * 65,
+      y2: 70 + index * 24,
       distance2: 45,
       depth2: 36,
-      width: 120,
+      width: 52,
+      height: 12,
+      tier: 'secondary',
     }))
-    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 16 })).toHaveLength(MAX_RAY_LABELS)
+    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 1440, viewportHeight: 1200, capsuleHeight: 16 })).toHaveLength(MAX_RAY_LABELS)
     expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 0, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
     expect(composeRayLabelLayout([{ ...manyCandidates[0]!, width: Number.NaN }], { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
+  })
+
+  it('prioriza os 6 destaques sobre as 34 secundárias e encaixa as 40 moedas na câmera real do espectro sem colisões', () => {
+    const aspect = 1440 / 900
+    const pose = getCameraPose(stopProgress(3), aspect)
+    const rays = getRayLayout(40, 0.5, RAY_BASE_ANGLE)
+    const featuredIndices = new Set([5, 12, 24, 31, 33, 37])
+    const candidates: RayLabelCandidate[] = []
+
+    rays.forEach((ray, index) => {
+      const pointAt = (distance: number): Vector3 => [
+        RAY_EXIT[0] + ray.direction[0] * distance,
+        RAY_EXIT[1] + ray.direction[1] * distance,
+        RAY_EXIT[2] + ray.direction[2] * distance,
+      ]
+      const near = project(pointAt(3), pose, aspect)
+      const far = project(pointAt(45), pose, aspect)
+      const isFeatured = featuredIndices.has(index)
+      candidates.push({
+        index,
+        x1: (near.x * 0.5 + 0.5) * 1440,
+        y1: (0.5 - near.y * 0.5) * 900,
+        distance1: 3,
+        depth1: near.depth,
+        x2: (far.x * 0.5 + 0.5) * 1440,
+        y2: (0.5 - far.y * 0.5) * 900,
+        distance2: 45,
+        depth2: far.depth,
+        width: isFeatured ? 124 : 46,
+        height: isFeatured ? 15 : 12,
+        tier: isFeatured ? 'featured' : 'secondary',
+      })
+    })
+
+    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 15 })
+    const placedFeatured = placements.filter(item => item.tier === 'featured')
+    // Todos os 6 destaques entram com prioridade e as 40 moedas cabem no leque em 1440×900 sem sobreposição.
+    expect(placedFeatured).toHaveLength(6)
+    expect(placements.length).toBeGreaterThanOrEqual(38)
+    for (let first = 0; first < placements.length; first++) {
+      for (let second = first + 1; second < placements.length; second++) {
+        expect(hasCollision(placements[first]!, placements[second]!), `colisão entre ${placements[first]!.index} e ${placements[second]!.index}`).toBe(false)
+      }
+    }
+  })
+
+  it('aloca destaque antes de secundária mesmo quando ambos disputam o mesmo raio', () => {
+    const candidates: RayLabelCandidate[] = [
+      { index: 1, x1: 300, y1: 420, distance1: 4, depth1: 5, x2: 760, y2: 440, distance2: 45, depth2: 36, width: 200, height: 12, tier: 'secondary' },
+      { index: 2, x1: 300, y1: 420, distance1: 4, depth1: 5, x2: 760, y2: 440, distance2: 45, depth2: 36, width: 200, height: 15, tier: 'featured' },
+    ]
+    const placements = composeRayLabelLayout(candidates, { viewportWidth: 760, viewportHeight: 720, capsuleHeight: 15 })
+    expect(placements.map(item => item.index)).toEqual([2])
+    expect(placements[0]!.tier).toBe('featured')
   })
 })

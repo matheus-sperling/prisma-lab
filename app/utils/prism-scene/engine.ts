@@ -2,17 +2,17 @@
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, um raio por moeda. No espectro o mercado move o leque:
 // cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges) e por ele correm os
-// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); as etiquetas das maiores
-// altas e quedas nascem dentro do próprio leque em WebGL (abrindo um canal na grade ASCII e voando
-// com o mesmo sopro do cursor), enquanto a página só mostra o cartão do raio sob o cursor (onMarks).
-// A rolagem move a câmera (setProgress), o prisma gira para o cursor e o cursor em movimento sopra
+// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); todas as 40 moedas ganham
+// etiqueta dentro do próprio leque em WebGL — as 6 maiores altas/quedas completas e as demais 34 em
+// sigla mais sutil (com máscara O(1) na grade ASCII e sopro do cursor) — enquanto a página só mostra
+// o cartão do raio sob o cursor (onMarks). A rolagem move a câmera (setProgress), o prisma gira para
 // os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho enquanto a aba está visível.
 // Este é o único arquivo que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, DataTexture, DoubleSide, DynamicDrawUsage,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, CustomBlending, DataTexture, DoubleSide, DynamicDrawUsage,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
-  LinearFilter, LinearMipmapLinearFilter, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
-  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial,
+  LinearFilter, LinearMipmapLinearFilter, Material, Matrix3, Matrix4, MaxEquation, Mesh, MeshBasicMaterial,
+  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -25,15 +25,16 @@ import {
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
   INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
   CANDLE_SLOTS, composeCandleTexels, composeRayLabelLayout, getRayMarket,
-  type CandleInput, type QualityTier, type RayLabelCandidate, type RayMarket,
+  type CandleInput, type QualityTier, type RayLabelCandidate, type RayLabelTier, type RayMarket,
 } from './model'
 import {
   MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_QUAD_SCALE,
-  composeRayLabelGlyphs, getRayLabelInk, renderRayLabelAtlasCanvas,
+  RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, RAY_LABEL_SECONDARY_FONT_SIZE_PX,
+  composeRayLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, renderRayLabelAtlasCanvas,
 } from './ray-label-atlas'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
-  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LIGHT_VERTEX,
+  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
@@ -41,8 +42,8 @@ import {
 const RAY_SCAN_START = 1.5
 const RAY_SCAN_GROWTH = 1.25
 const RAY_FAR_DISTANCE = 45
-/** Quantidade de moedas destacadas por lado (maiores altas e maiores quedas). */
-const LABELS_PER_SIDE = MAX_RAY_LABELS / 2
+/** Quantidade de moedas em destaque completo por lado (3 maiores altas e 3 maiores quedas). */
+const FEATURED_LABELS_PER_SIDE = 3
 /** Oito números por raio projetado: x1, y1, distância1, profundidade1, x2, y2, distância2, profundidade2. */
 const RAY_LINE_STRIDE = 8
 /** Cursor a até esta distância (px CSS) do raio o escolhe; à esquerda desta fração da largura está o texto. */
@@ -247,8 +248,20 @@ export class PrismScene {
   private labelUvAttribute!: InstancedBufferAttribute
   private labelInkAttribute!: InstancedBufferAttribute
   private labelPulseAttribute!: InstancedBufferAttribute
-  private labelRects = Array.from({ length: MAX_RAY_LABELS }, () => new Vector4())
-  private labelMetrics = Array.from({ length: MAX_RAY_LABELS }, () => new Vector4())
+  /** Máscara O(1) das até 40 cápsulas das moedas no leque (recorte + filamento do raio). */
+  private labelMaskScene = new Scene()
+  private labelMaskTarget = new WebGLRenderTarget(1, 1, {
+    minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, generateMipmaps: false,
+  })
+  private labelMaskGeometry!: InstancedBufferGeometry
+  private labelMaskMaterial!: ShaderMaterial
+  private labelMaskMesh!: Mesh
+  private labelMaskCenterData = new Float32Array(MAX_RAY_LABELS * 2)
+  private labelMaskAxisData = new Float32Array(MAX_RAY_LABELS * 2)
+  private labelMaskMetricsData = new Float32Array(MAX_RAY_LABELS * 4)
+  private labelMaskCenterAttribute!: InstancedBufferAttribute
+  private labelMaskAxisAttribute!: InstancedBufferAttribute
+  private labelMaskMetricsAttribute!: InstancedBufferAttribute
   private marks: SceneMarks = { opacity: 0, hover: null }
   private isDisposed = false
   private progress = 0
@@ -489,8 +502,7 @@ export class PrismScene {
         uExitFaceVOffset: { value: EXIT_FACE_V_OFFSET },
         uExitImpactWorldRadius: { value: IMPACT_RADIUS },
         uExitDirection: { value: new Vector2(1, 0) },
-        uLabelRects: { value: this.labelRects },
-        uLabelMetrics: { value: this.labelMetrics },
+        uLabelMask: { value: this.labelMaskTarget.texture },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -888,6 +900,42 @@ export class PrismScene {
     this.labelMesh.renderOrder = LABEL_RENDER_ORDER
     this.scene.add(this.labelMesh)
 
+    // Máscara fora da tela das até 40 cápsulas (uma leitura O(1) em SPECTRUM_PARTICLE_VERTEX).
+    const maskQuad = new PlaneGeometry(1, 1)
+    const maskGeometry = this.track(new InstancedBufferGeometry())
+    maskGeometry.index = maskQuad.index
+    maskGeometry.setAttribute('position', maskQuad.attributes.position!)
+    maskQuad.dispose()
+
+    this.labelMaskCenterAttribute = createDynamicAttribute(this.labelMaskCenterData, 2)
+    this.labelMaskAxisAttribute = createDynamicAttribute(this.labelMaskAxisData, 2)
+    this.labelMaskMetricsAttribute = createDynamicAttribute(this.labelMaskMetricsData, 4)
+
+    maskGeometry.setAttribute('aCenter', this.labelMaskCenterAttribute)
+    maskGeometry.setAttribute('aAxis', this.labelMaskAxisAttribute)
+    maskGeometry.setAttribute('aMetrics', this.labelMaskMetricsAttribute)
+    maskGeometry.instanceCount = 0
+    this.labelMaskGeometry = maskGeometry
+
+    this.labelMaskMaterial = this.track(new ShaderMaterial({
+      vertexShader: LABEL_MASK_VERTEX,
+      fragmentShader: LABEL_MASK_FRAGMENT,
+      uniforms: {
+        uResolution: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+      },
+      transparent: true,
+      blending: CustomBlending,
+      blendEquation: MaxEquation,
+      blendSrc: OneFactor,
+      blendDst: OneFactor,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    this.labelMaskMesh = new Mesh(this.labelMaskGeometry, this.labelMaskMaterial)
+    this.labelMaskMesh.frustumCulled = false
+    this.labelMaskScene.add(this.labelMaskMesh)
+
     this.watchLabelFonts()
   }
 
@@ -926,11 +974,11 @@ export class PrismScene {
 
   /**
    * Variação de 24 h de cada moeda, na ordem dos raios (`null` = sem cotação ainda). Vira o brilho e
-   * a cor de cada raio no leque e escolhe as maiores altas e quedas para as etiquetas.
+   * a cor de cada raio no leque e escolhe as maiores altas e quedas que entram em destaque completo.
    */
   setRayChanges(changes: readonly (number | null)[]) {
     this.rayChangeValues = [...changes]
-    this.rayMarket = getRayMarket(changes, LABELS_PER_SIDE)
+    this.rayMarket = getRayMarket(changes, FEATURED_LABELS_PER_SIDE)
     this.writeRayData()
     this.needsRender = true
     this.requestFrame()
@@ -1061,27 +1109,31 @@ export class PrismScene {
     this.updateRayLabelInstances(width, height, marks.opacity)
   }
 
-  /** Atualiza as cápsulas de recorte no espectro e os caracteres instanciados de cada moeda destacada. */
+  /** Atualiza a máscara O(1) de recorte no espectro e os caracteres instanciados das até 40 moedas. */
   private updateRayLabelInstances(width: number, height: number, opacity: number) {
-    for (let slot = 0; slot < MAX_RAY_LABELS; slot++) {
-      this.labelMetrics[slot]!.set(0, 0, 0, 0)
-    }
     if (opacity <= 0.001) {
+      this.labelMaskGeometry.instanceCount = 0
       this.labelGeometry.instanceCount = 0
       return
     }
-    const advancePx = RAY_LABEL_FONT_SIZE_PX * this.labelAdvanceRatio
+    const featuredSet = new Set(this.rayMarket.labeled)
     const composedByRay = new Map<number, ReturnType<typeof composeRayLabelGlyphs>>()
     const candidates: RayLabelCandidate[] = []
 
-    for (const index of this.rayMarket.labeled) {
+    for (let index = 0; index < this.rays.length; index++) {
       const coin = PORTFOLIO[index]
-      const change = this.rayChangeValues[index]
-      if (!coin || typeof change !== 'number' || !Number.isFinite(change)) continue
+      if (!coin) continue
       const offset = index * RAY_LINE_STRIDE
       const x1 = this.rayLines[offset]!
       if (!Number.isFinite(x1)) continue
-      const composed = composeRayLabelGlyphs(coin.asset, change, advancePx)
+      const isFeatured = featuredSet.has(index)
+      const tier: RayLabelTier = isFeatured ? 'featured' : 'secondary'
+      const change = this.rayChangeValues[index] ?? null
+      if (isFeatured && (typeof change !== 'number' || !Number.isFinite(change))) continue
+      const fontSize = isFeatured ? RAY_LABEL_FONT_SIZE_PX : RAY_LABEL_SECONDARY_FONT_SIZE_PX
+      const capsuleHeight = isFeatured ? RAY_LABEL_CAPSULE_HEIGHT_PX : RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX
+      const advancePx = fontSize * this.labelAdvanceRatio
+      const composed = composeRayLabelGlyphs(coin.asset, change, advancePx, tier)
       composedByRay.set(index, composed)
       candidates.push({
         index,
@@ -1094,6 +1146,8 @@ export class PrismScene {
         distance2: this.rayLines[offset + 6]!,
         depth2: this.rayLines[offset + 7]!,
         width: composed.capsuleWidthPx,
+        height: capsuleHeight,
+        tier,
       })
     }
 
@@ -1106,27 +1160,34 @@ export class PrismScene {
     const pixelRatio = this.renderer.getPixelRatio()
     const scaleX = this.drawingSize.x / width
     const scaleY = this.drawingSize.y / height
-    const quadSize = RAY_LABEL_FONT_SIZE_PX * RAY_LABEL_QUAD_SCALE * pixelRatio
-    const hasHover = this.hoveredRay >= 0
+    let maskCount = 0
     let glyphCount = 0
 
-    placements.forEach((placement, slot) => {
+    for (const placement of placements) {
       const composed = composedByRay.get(placement.index)
       const ray = this.rays[placement.index]
-      if (!composed || !ray) return
+      if (!composed || !ray || maskCount >= MAX_RAY_LABELS || glyphCount + composed.glyphs.length > MAX_LABEL_GLYPH_INSTANCES) continue
 
       const centerX = placement.centerX * scaleX
       const centerY = this.drawingSize.y - placement.centerY * scaleY
       // O ângulo em CSS cresce no sentido horário (y para baixo); no buffer WebGL (y para cima) inverte o seno.
       const axisX = Math.cos(placement.angle)
       const axisY = -Math.sin(placement.angle)
-      const isHovered = this.hoveredRay === placement.index
-      const highlight = hasHover ? (isHovered ? 1 : 0) : 0.25
-      const focusScale = hasHover ? (isHovered ? 1 : 0.45) : 1
-      const carveStrength = opacity * (0.72 + 0.28 * focusScale)
+      const { opacityScale, highlight, bridgeScale } = getRayLabelEmphasis(this.hoveredRay === placement.index, placement.tier)
+      const fontSize = placement.tier === 'featured' ? RAY_LABEL_FONT_SIZE_PX : RAY_LABEL_SECONDARY_FONT_SIZE_PX
+      const quadSize = fontSize * RAY_LABEL_QUAD_SCALE * pixelRatio
 
-      this.labelRects[slot]!.set(centerX, centerY, axisX, axisY)
-      this.labelMetrics[slot]!.set(placement.halfLength * pixelRatio, placement.halfHeight * pixelRatio, carveStrength, highlight)
+      const maskOffset2 = maskCount * 2
+      const maskOffset4 = maskCount * 4
+      this.labelMaskCenterData[maskOffset2] = centerX
+      this.labelMaskCenterData[maskOffset2 + 1] = centerY
+      this.labelMaskAxisData[maskOffset2] = axisX
+      this.labelMaskAxisData[maskOffset2 + 1] = axisY
+      this.labelMaskMetricsData[maskOffset4] = placement.halfLength * pixelRatio
+      this.labelMaskMetricsData[maskOffset4 + 1] = placement.halfHeight * pixelRatio
+      this.labelMaskMetricsData[maskOffset4 + 2] = opacity
+      this.labelMaskMetricsData[maskOffset4 + 3] = bridgeScale
+      maskCount++
 
       for (const glyph of composed.glyphs) {
         if (glyphCount >= MAX_LABEL_GLYPH_INSTANCES) break
@@ -1135,8 +1196,8 @@ export class PrismScene {
         const homeY = centerY + axisY * offsetAlong
         // Revelação suave saindo do prisma ao longo do raio quando a parada do espectro entra.
         const rawReveal = MathUtils.clamp(opacity * 1.45 - glyph.revealOrder * 0.45, 0, 1)
-        const glyphOpacity = rawReveal * rawReveal * (3 - 2 * rawReveal) * focusScale
-        const ink = getRayLabelInk(glyph.tone, ray.color)
+        const glyphOpacity = rawReveal * rawReveal * (3 - 2 * rawReveal) * opacityScale
+        const ink = getRayLabelInk(glyph.tone, ray.color, placement.tier)
 
         const offset2 = glyphCount * 2
         const offset3 = glyphCount * 3
@@ -1162,7 +1223,14 @@ export class PrismScene {
 
         glyphCount++
       }
-    })
+    }
+
+    this.labelMaskGeometry.instanceCount = maskCount
+    if (maskCount > 0) {
+      this.labelMaskCenterAttribute.needsUpdate = true
+      this.labelMaskAxisAttribute.needsUpdate = true
+      this.labelMaskMetricsAttribute.needsUpdate = true
+    }
 
     this.labelGeometry.instanceCount = glyphCount
     if (glyphCount > 0) {
@@ -1202,6 +1270,7 @@ export class PrismScene {
     const height = Math.max(1, Math.round(this.drawingSize.y * scale))
     this.prismTarget.setSize(width, height)
     this.spectrumTarget.setSize(width, height)
+    this.labelMaskTarget.setSize(width, height)
   }
 
   /** Cursor em coordenadas da janela (px CSS). O prisma gira para ele e os glifos em volta se agitam. */
@@ -1315,6 +1384,8 @@ export class PrismScene {
       material.uniforms.uResolution!.value.copy(this.drawingSize)
       material.uniforms.uCell!.value = cell
     }
+    this.labelMaskMaterial.uniforms.uResolution!.value.copy(this.drawingSize)
+    this.labelMaskMaterial.uniforms.uCell!.value = cell
     const focus = this.placeFocus(lightAmount)
     const getFocus = (stop: number) => focus?.stop === stop ? focus.strength : 0
     this.placeBeamGlyphs(lightAmount)
@@ -1335,6 +1406,10 @@ export class PrismScene {
     this.renderer.setRenderTarget(this.spectrumTarget)
     this.renderer.clear()
     this.renderer.render(this.spectrumScene, this.camera)
+    // Máscara O(1) das até 40 cápsulas das etiquetas (limpa transparente fora do espectro ou no celular).
+    this.renderer.setRenderTarget(this.labelMaskTarget)
+    this.renderer.clear()
+    if (this.labelMaskGeometry.instanceCount > 0) this.renderer.render(this.labelMaskScene, this.scatterCamera)
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
     if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
@@ -1422,6 +1497,8 @@ export class PrismScene {
     this.prismTarget.dispose()
     this.spectrumScene.traverse(dispose)
     this.spectrumTarget.dispose()
+    this.labelMaskScene.traverse(dispose)
+    this.labelMaskTarget.dispose()
     this.disposeScatterTargets()
     this.scatterScene.traverse(dispose)
     for (const resource of this.disposables) resource.dispose()
