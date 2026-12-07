@@ -578,6 +578,12 @@ uniform vec2 uExit;
 uniform float uTopAngle;
 uniform float uSpread;
 uniform float uLength;
+// Mercado no leque: um texel por raio (r = brilho pela variação de 24 h, g = 1 se subiu, b = 1 sob o
+// cursor, a = 1 com cotação), raios ocupando o leque entre as margens, e quanto o dado manda (0..1).
+uniform sampler2D uRayData;
+uniform float uRayCount;
+uniform float uRayMargin;
+uniform float uDataAmount;
 varying vec3 vWorld;
 ${NOISE}
 ${IRIDESCENCE}
@@ -599,6 +605,17 @@ void main() {
   float falloff = 1.0 / (1.0 + distanceFromExit * 0.06);
   float far = smoothstep(1.0, 0.55, along);
   float light = edges * near * falloff * far * sheen * (0.55 + 0.45 * smoke) * uIntensity;
-  gl_FragColor = vec4(color * light, 1.0);
+  // Cada moeda vira uma faixa do leque: o centro da faixa brilha conforme a variação, o vão entre
+  // faixas apaga, e a cor puxa um pouco para verde (alta) ou vermelho (queda). O raio sob o cursor acende.
+  float rayCoordinate = (across - uRayMargin) / (1.0 - 2.0 * uRayMargin) * (uRayCount - 1.0);
+  float rayIndex = clamp(floor(rayCoordinate + 0.5), 0.0, uRayCount - 1.0);
+  vec4 ray = texture2D(uRayData, vec2((rayIndex + 0.5) / uRayCount, 0.5));
+  float lane = 1.0 - smoothstep(0.05, 0.32, abs(rayCoordinate - rayIndex));
+  float strength = ray.r * ray.a;
+  float dataLight = 0.04 + lane * (0.12 + 2.6 * strength) + lane * ray.b * 2.2;
+  vec3 trend = ray.g > 0.5 ? vec3(0.42, 0.93, 0.6) : vec3(1.0, 0.42, 0.45);
+  vec3 dataColor = mix(color, trend, lane * strength * 0.75 * ray.a);
+  dataColor = mix(dataColor, vec3(1.0), lane * ray.b * 0.35);
+  gl_FragColor = vec4(mix(color, dataColor, uDataAmount) * light * mix(1.0, dataLight, uDataAmount), 1.0);
 }
 `

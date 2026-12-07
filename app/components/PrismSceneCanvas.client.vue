@@ -2,10 +2,11 @@
 // Hospeda a cena 3D da landing. O three.js só é baixado aqui, por import dinâmico, depois de
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
-import type { PrismScene, SceneRow } from '~/utils/prism-scene/engine'
+import type { PrismScene, SceneMarks } from '~/utils/prism-scene/engine'
 
-// onRows é função, não evento: chega a cada quadro e a página move as linhas de cotação direto, sem reatividade.
-const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; onRows?: (rows: readonly SceneRow[]) => void }>()
+// rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda).
+// onMarks é função, não evento: chega a cada quadro e a página move as etiquetas direto, sem reatividade.
+const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; onMarks?: (marks: SceneMarks) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
@@ -21,10 +22,11 @@ onMounted(async () => {
   try {
     const { PrismScene } = await import('~/utils/prism-scene/engine')
     if (isUnmounted || !host.value) return
-    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onRows: rows => props.onRows?.(rows) })
+    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onMarks: marks => props.onMarks?.(marks) })
     scene.setProgress(props.progress)
     scene.setIntro(props.intro)
     scene.setPaused(props.isPaused)
+    scene.setRayChanges(props.rayChanges)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
     document.documentElement.addEventListener('pointerleave', handlePointerLeave)
@@ -47,6 +49,7 @@ watch(() => props.progress, progress => scene?.setProgress(progress))
 watch(() => props.intro, intro => scene?.setIntro(intro))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
 watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
+watch(() => props.rayChanges, changes => scene?.setRayChanges(changes))
 
 onBeforeUnmount(() => {
   isUnmounted = true

@@ -1,6 +1,5 @@
 // Textos da landing (página pública em /). Cada parada acompanha uma parada da câmera na cena do
 // prisma. Nada de resultados aqui: experimentos e números ficam dentro do laboratório.
-import type { CoinSignal } from './prism-scene/model'
 
 export interface LandingStop { id: string; title: string; text: string }
 
@@ -55,9 +54,6 @@ export const RULE_EXAMPLE: readonly { text: string; kind: RuleTokenKind }[] = [
   { text: 'compra', kind: 'signal' },
 ]
 export const RULE_EXAMPLE_LABEL = 'Exemplo de regra: RSI de 14 períodos abaixo de 30 e preço acima da média móvel exponencial de 50 períodos, então compra.'
-
-/** Rótulos dos sinais de exemplo que a onda acende sobre as moedas na parada do espectro (ilustração, não resultado). */
-export const SIGNAL_LABELS: Readonly<Record<CoinSignal, string>> = { buy: 'compra', sell: 'venda', hold: 'aguarda' }
 
 /** Os dois passos da parada do teste: primeiro no histórico, depois na conta Demo. */
 export const TEST_STEPS: readonly { title: string; caption: string }[] = [

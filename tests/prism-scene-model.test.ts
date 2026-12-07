@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
   getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, createPushState, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_ROW_OFFSET_PX, isInsidePrism, getVisibleSpan, getSignalSweep, getCoinSignal, getSignalPulse, getLabeledCoins, spreadRowPositions, SIGNAL_SWEEP_SECONDS, type CameraPose, type Vector3,
+  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, spreadRowPositions, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -141,33 +141,6 @@ describe('grade dos glifos que o cursor sopra', () => {
 
   it('nunca fica vazia nem divide por zero', () => {
     expect(getScatterGrid(0, 0, 0)).toEqual({ columns: 1, rows: 1, count: 1 })
-  })
-})
-
-
-describe('linhas de cotação empurradas pelo cursor', () => {
-  const input = { homeX: 500, homeY: 300, pointerX: 470, pointerY: 300, pointerVelocityX: 2000, pointerVelocityY: 0, seed: 0.5 }
-
-  it('o cursor passando empurra a linha no sentido do movimento', () => {
-    const state = createPushState()
-    for (let frame = 0; frame < 6; frame++) stepPush(state, input, 1 / 60)
-    expect(state.x).toBeGreaterThan(5)
-    expect(Math.abs(state.y)).toBeLessThan(1)
-  })
-
-  it('cursor parado ou longe não empurra', () => {
-    expect(stepPush(createPushState(), { ...input, pointerVelocityX: 0 }, 1 / 60)).toEqual(createPushState())
-    expect(stepPush(createPushState(), { ...input, pointerX: 0 }, 1 / 60)).toEqual(createPushState())
-  })
-
-  it('depois do empurrão a linha volta ao lugar, sem passar do limite', () => {
-    const state = createPushState()
-    for (let frame = 0; frame < 30; frame++) {
-      stepPush(state, { ...input, pointerVelocityX: 4000 }, 1 / 60)
-      expect(Math.hypot(state.x, state.y)).toBeLessThanOrEqual(MAX_ROW_OFFSET_PX + 1e-6)
-    }
-    for (let frame = 0; frame < 300; frame++) stepPush(state, { ...input, pointerVelocityX: 0, pointerX: -1000 }, 1 / 60)
-    expect(Math.hypot(state.x, state.y)).toBeLessThan(1)
   })
 })
 
@@ -576,48 +549,27 @@ describe('foco da cena em cada parada', () => {
   })
 })
 
-describe('onda de sinais nas moedas', () => {
-  it('a varredura percorre o leque de cima para baixo e recomeça a cada ciclo', () => {
-    expect(getSignalSweep(0)).toEqual({ cycle: 0, position: 0 })
-    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS / 2).position).toBeCloseTo(0.5)
-    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS * 2.25)).toMatchObject({ cycle: 2 })
-    expect(getSignalSweep(SIGNAL_SWEEP_SECONDS * 2.25).position).toBeCloseTo(0.25)
-    for (let time = 0; time < 30; time += 0.37) {
-      const { position } = getSignalSweep(time)
-      expect(position).toBeGreaterThanOrEqual(0)
-      expect(position).toBeLessThan(1)
-    }
+describe('o mercado no leque', () => {
+  it('a maior variação do momento acende o raio por inteiro, e as menores ficam proporcionais', () => {
+    const { strengths, isUp, hasData } = getRayMarket([8, -2, 0, null])
+    expect(strengths[0]).toBeCloseTo(1)
+    expect(strengths[1]).toBeCloseTo(Math.sqrt(2 / 8))
+    expect(strengths[2]).toBe(0)
+    expect(strengths[3]).toBe(0)
+    expect(isUp).toEqual([true, false, true, false])
+    expect(hasData).toEqual([true, true, true, false])
   })
 
-  it('a moeda acende quando a varredura passa pelo raio dela e apaga logo depois', () => {
-    expect(getSignalPulse(0.5, 0.4)).toBe(0)
-    expect(getSignalPulse(0.5, 0.5)).toBeCloseTo(1)
-    expect(getSignalPulse(0.5, 0.6)).toBeGreaterThan(0)
-    expect(getSignalPulse(0.5, 0.6)).toBeLessThan(1)
-    expect(getSignalPulse(0.5, 0.95)).toBe(0)
+  it('num dia parado nenhum raio acende demais', () => {
+    expect(getRayMarket([0.5, -0.2]).strengths[0]).toBeCloseTo(Math.sqrt(0.5 / 3))
   })
 
-  it('cada moeda tem um sinal fixo por ciclo, e um ciclo mistura os três', () => {
-    expect(getCoinSignal(7, 3)).toBe(getCoinSignal(7, 3))
-    const signals = Array.from({ length: 40 }, (_, index) => getCoinSignal(index, 1))
-    expect(new Set(signals)).toEqual(new Set(['buy', 'sell', 'hold']))
-    const changes = Array.from({ length: 40 }, (_, index) => getCoinSignal(index, 1) !== getCoinSignal(index, 2)).filter(Boolean)
-    expect(changes.length).toBeGreaterThan(0)
-  })
-
-  it('só algumas moedas ganham etiqueta por ciclo, espalhadas pelo leque e trocando a cada ciclo', () => {
-    const first = getLabeledCoins(0, 40, 5)
-    expect(first).toHaveLength(5)
-    for (const index of first) {
-      expect(index).toBeGreaterThanOrEqual(0)
-      expect(index).toBeLessThan(40)
-    }
-    expect(Math.min(...first.slice(1).map((index, position) => index - first[position]!))).toBeGreaterThanOrEqual(6)
-    expect(getLabeledCoins(1, 40, 5)).not.toEqual(first)
+  it('etiqueta as maiores altas e as maiores quedas, na ordem dos raios', () => {
+    expect(getRayMarket([1, 9, -4, 3, -1, 6, null, -7, 0.5], 2).labeled).toEqual([1, 2, 5, 7])
   })
 })
 
-describe('linhas de cotação na ponta dos raios', () => {
+describe('etiquetas na ponta dos raios', () => {
   it('mantém a distância mínima entre linhas vizinhas, sem mexer nas que já estão afastadas', () => {
     const positions = spreadRowPositions([100, 105, 108, 200], 16, 0, 1000)
     expect(positions).toEqual([100, 116, 132, 200])

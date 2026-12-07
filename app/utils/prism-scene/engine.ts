@@ -1,14 +1,15 @@
 // Cena 3D da landing com three.js: fundo preto sólido (#07080a), um feixe de luz branca (com pontos de luz
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
-// leque de luz, também em ASCII e colorido, um raio por moeda; a página desenha a cotação de cada
-// moeda na ponta do raio dela (onRows). A rolagem move a câmera (setProgress), o prisma gira para o
-// cursor e o cursor em movimento sopra os glifos e empurra as linhas (setPointer); tudo volta ao lugar, e o resto anda sozinho
+// leque de luz, também em ASCII e colorido, um raio por moeda. No espectro o mercado move o leque:
+// cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges), e a página põe as
+// etiquetas e o cartão do raio sob o cursor onde a cena manda (onMarks). A rolagem move a câmera
+// (setProgress), o prisma gira para o cursor e o cursor em movimento sopra os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho
 // enquanto a aba está visível. Este é o único arquivo
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, Color, DoubleSide,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, Color, DataTexture, DoubleSide,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
-  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
+  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -18,32 +19,33 @@ import {
   BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
-  SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
+  SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
   INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
-  getCoinSignal, getLabeledCoins, getSignalPulse, getSignalSweep, spreadRowPositions,
-  type CoinSignal, type PushState, type QualityTier,
+  getRayMarket, spreadRowPositions,
+  type QualityTier, type RayMarket,
 } from './model'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
-/** Trecho de cada raio onde a linha de cotação pode pousar, em unidades da cena a partir da saída. */
-const ROW_MIN_DISTANCE = 1.5
-const ROW_MAX_DISTANCE = 60
-/** Coluna das linhas: fração da largura da tela, e o espaço que a linha precisa à direita (px CSS). */
-const ROW_COLUMN_X = 0.6
-const ROW_WIDTH_PX = 300
-/** Distância mínima entre linhas vizinhas e margens de cima e de baixo, em px CSS. */
-const ROW_MIN_GAP_PX = 17
-const ROW_EDGE_PX = 72
-/** Busca do ponto do raio que cai na coluna: passos que crescem 25% até achar o trecho, depois bissecção. */
-const ROW_SCAN_GROWTH = 1.25
-const ROW_SEARCH_STEPS = 14
-/** As linhas acendem ao chegar ao espectro e somem antes do teste (paradas, com rampa de meia parada). */
-const ROW_FADE_IN_STOP = 2.45
-const ROW_FADE_OUT_STOP = 3.6
-const ROW_FADE_STOPS = 0.45
+/** Busca do trecho de cada raio na frente da câmera, em unidades da cena a partir da saída. */
+const RAY_SCAN_START = 1.5
+const RAY_SCAN_GROWTH = 1.25
+const RAY_FAR_DISTANCE = 45
+/** Etiquetas das maiores altas e quedas: coluna (fração da largura), espaço à direita, vão e margens (px CSS). */
+const LABEL_COLUMN_X = 0.74
+const LABEL_WIDTH_PX = 170
+const LABEL_MIN_GAP_PX = 26
+const LABEL_EDGE_PX = 80
+const LABELS_PER_SIDE = 3
+/** Cursor a até esta distância (px CSS) do raio o escolhe; à esquerda desta fração da largura está o texto. */
+const HOVER_RADIUS_PX = 9
+const HOVER_MIN_X = 0.45
+/** O mercado manda no leque ao chegar ao espectro e solta antes do teste (paradas, com rampa de meia parada). */
+const MARKET_FADE_IN_STOP = 2.45
+const MARKET_FADE_OUT_STOP = 3.6
+const MARKET_FADE_STOPS = 0.45
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
 /** Ordem de desenho: a luz (feixe, leque, pontos) depois do prisma. */
@@ -119,18 +121,12 @@ const PRISM_STOP = 2
 const BEAM_HIGHLIGHT = 0.5
 /** Foco mais fraco no celular, onde o texto já fica por cima da cena. */
 const NARROW_FOCUS_SCALE = 0.5
-/** Com "reduzir movimento" não há onda: estas moedas ficam com o sinal de exemplo aceso. */
-const STILL_SIGNAL_COUNT = 5
-/** Brilho da onda acima do qual a linha mostra o sinal de exemplo. */
-const ROW_SIGNAL_PULSE = 0.2
+/** Ponto de um raio na tela, em px CSS do canvas (y para baixo), com o índice da moeda (ordem de PORTFOLIO e dos raios). */
+export interface SceneMark { index: number; x: number; y: number }
+/** O que a página desenha sobre o leque: opacidade geral 0..1, etiquetas das maiores altas e quedas e o raio sob o cursor. */
+export interface SceneMarks { opacity: number; labels: SceneMark[]; hover: SceneMark | null }
 
-/**
- * Linha de cotação da moeda `index` (ordem de PORTFOLIO e dos raios), em px CSS do canvas (y para
- * baixo): opacidade 0..1, brilho da onda 0..1 e o sinal de exemplo aceso, se houver.
- */
-export interface SceneRow { index: number; x: number; y: number; opacity: number; pulse: number; signal: CoinSignal | null }
-
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onRows?: (rows: readonly SceneRow[]) => void; isReduced: boolean }
+export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -214,13 +210,15 @@ export class PrismScene {
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
-  /** Uma linha de cotação por raio, reaproveitada a cada quadro. */
-  private rows: SceneRow[] = this.rays.map((_, index) => ({ index, x: 0, y: 0, opacity: 0, pulse: 0, signal: null }))
-  /** Empurrão do cursor em cada linha, em px CSS na tela (mesma física do sopro dos glifos). */
-  private rowPushes: PushState[] = this.rays.map(() => createPushState())
-  private rowPoint = new Vector3()
-  private rowPositions: number[] = []
-  private rowIndexes: number[] = []
+  /** Mercado no leque: um texel por raio, lido pelo shader do leque (ver FAN_FRAGMENT). */
+  private rayData = new DataTexture(new Uint8Array(this.rays.length * 4), this.rays.length, 1, RGBAFormat)
+  private rayMarket: RayMarket = getRayMarket(this.rays.map(() => null))
+  private hoveredRay = -1
+  /** Cada raio na tela é uma reta: dois pontos dela (px CSS) por raio, ou NaN se não aparece. */
+  private rayLines = new Float32Array(this.rays.length * 4)
+  private rayPoint = new Vector3()
+  private labelPositions: number[] = []
+  private marks: SceneMarks = { opacity: 0, labels: [], hover: null }
   private progress = 0
   private isReduced: boolean
   private isVisible = !document.hidden
@@ -234,15 +232,15 @@ export class PrismScene {
   private disposables: { dispose: () => void }[] = []
   private onFallback: () => void
   private onReady: () => void
-  private onRows?: (rows: readonly SceneRow[]) => void
-  private hasRows = false
+  private onMarks?: (marks: SceneMarks) => void
+  private hasMarks = false
   private focusPoint = new Vector3()
   private cssSize = new Vector2(1, 1)
 
-  constructor({ onFallback, onReady, onRows, isReduced }: PrismSceneOptions) {
+  constructor({ onFallback, onReady, onMarks, isReduced }: PrismSceneOptions) {
     this.onFallback = onFallback
     this.onReady = onReady
-    this.onRows = onRows
+    this.onMarks = onMarks
     this.isReduced = isReduced
     const isMobile = matchMedia('(pointer: coarse)').matches
     this.tier = getInitialTier({ isMobile, cpuCount: navigator.hardwareConcurrency ?? 4 })
@@ -770,7 +768,15 @@ export class PrismScene {
       uTopAngle: { value: topAngle },
       uSpread: { value: fanSpread },
       uLength: { value: RAY_LENGTH },
+      uRayData: { value: this.rayData },
+      uRayCount: { value: this.rays.length },
+      // Os raios ocupam RAY_SPREAD no meio do leque, que abre 12% a mais.
+      uRayMargin: { value: (1 - RAY_SPREAD / fanSpread) / 2 },
+      uDataAmount: { value: 0 },
     })
+    this.track(this.rayData)
+    this.rayData.magFilter = NearestFilter
+    this.rayData.minFilter = NearestFilter
     const fan = new Mesh(geometry, material)
     fan.position.set(...RAY_EXIT)
     fan.frustumCulled = false
@@ -780,84 +786,110 @@ export class PrismScene {
   }
 
   /**
-   * Linhas de cotação: cada raio cruza a coluna das linhas (ROW_COLUMN_X) num ponto, achado por busca
-   * binária ao longo do raio; ali fica a linha da moeda. As vizinhas se afastam o mínimo para não se
-   * sobrepor, e o cursor em movimento as empurra (stepPush), em px CSS. Com "reduzir movimento"
-   * (deltaSeconds 0 e sem onda) ficam paradas, com o sinal de exemplo aceso em poucas moedas.
+   * Variação de 24 h de cada moeda, na ordem dos raios (`null` = sem cotação ainda). Vira o brilho e
+   * a cor de cada raio no leque e escolhe as maiores altas e quedas para as etiquetas.
    */
-  private placeRows(time: number, deltaSeconds: number, isAnimated: boolean) {
-    const width = this.canvas.clientWidth || 1
-    const height = this.canvas.clientHeight || 1
-    const stop = this.progress * (STOP_COUNT - 1)
-    const visibility = this.narrowQuery.matches ? 0 : Math.max(0, Math.min(1, (stop - ROW_FADE_IN_STOP) / ROW_FADE_STOPS + 1, (ROW_FADE_OUT_STOP - stop) / ROW_FADE_STOPS + 1)) * Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
-    for (const row of this.rows) row.opacity = 0
-    if (visibility <= 0) return
-    const columnX = Math.min(width * ROW_COLUMN_X, width - ROW_WIDTH_PX)
-    const isPushing = isAnimated && this.hasPointer
-    const sweep = getSignalSweep(time)
-    const stillSignals = isAnimated ? [] : getLabeledCoins(0, this.rays.length, STILL_SIGNAL_COUNT)
-    const exit = new Vector3(...RAY_EXIT)
-    this.rowPositions.length = 0
-    this.rowIndexes.length = 0
+  setRayChanges(changes: readonly (number | null)[]) {
+    this.rayMarket = getRayMarket(changes, LABELS_PER_SIDE)
+    this.writeRayData()
+    this.needsRender = true
+    this.requestFrame()
+  }
+
+  private writeRayData() {
+    const data = this.rayData.image.data as Uint8Array
+    const { strengths, isUp, hasData } = this.rayMarket
+    for (let index = 0; index < this.rays.length; index++) {
+      data[index * 4] = Math.round((strengths[index] ?? 0) * 255)
+      data[index * 4 + 1] = isUp[index] ? 255 : 0
+      data[index * 4 + 2] = index === this.hoveredRay ? 255 : 0
+      data[index * 4 + 3] = hasData[index] ? 255 : 0
+    }
+    this.rayData.needsUpdate = true
+  }
+
+  /**
+   * Cada raio projetado na tela é uma reta. Guarda dois pontos dela, ambos na frente da câmera (o
+   * começo do raio pode ficar atrás dela): o primeiro achado andando pelo raio e um bem mais longe.
+   */
+  private projectRays(width: number, height: number) {
+    // A raiz do leque acompanha a face de saída do prisma girado (placeExitImpact).
+    const exit = this.fan.position
     this.camera.updateMatrixWorld()
     this.rays.forEach((ray, index) => {
       const direction = new Vector3(...ray.direction)
-      const getScreenX = (distance: number) => {
-        this.rowPoint.copy(exit).addScaledVector(direction, distance).project(this.camera)
-        return this.rowPoint.z < 1 ? (this.rowPoint.x * 0.5 + 0.5) * width : Number.NaN
-      }
-      // O começo do raio pode estar atrás da câmera: anda pelo raio em passos que crescem até achar
-      // um trecho na frente dela que cruze a coluna. Raio que não cruza fica sem linha.
-      let near = Number.NaN
-      let far = Number.NaN
-      let previousX = Number.NaN
-      let previousDistance = ROW_MIN_DISTANCE
-      for (let distance = ROW_MIN_DISTANCE; distance <= ROW_MAX_DISTANCE; distance *= ROW_SCAN_GROWTH) {
-        const x = getScreenX(distance)
-        if (Number.isFinite(x) && Number.isFinite(previousX) && (previousX - columnX) * (x - columnX) <= 0) {
-          near = previousDistance
-          far = distance
+      const project = (distance: number) => this.rayPoint.copy(exit).addScaledVector(direction, distance).project(this.camera).z < 1
+      let start = Number.NaN
+      for (let distance = RAY_SCAN_START; distance < RAY_FAR_DISTANCE; distance *= RAY_SCAN_GROWTH) {
+        if (project(distance)) {
+          start = distance * RAY_SCAN_GROWTH
           break
         }
-        previousX = x
-        previousDistance = distance
       }
-      if (!Number.isFinite(near)) return
-      const isGrowing = getScreenX(far) > getScreenX(near)
-      for (let step = 0; step < ROW_SEARCH_STEPS; step++) {
-        const middle = (near + far) / 2
-        if ((getScreenX(middle) < columnX) === isGrowing) near = middle
-        else far = middle
+      const offset = index * 4
+      if (!Number.isFinite(start) || !project(start)) {
+        this.rayLines.fill(Number.NaN, offset, offset + 4)
+        return
       }
-      this.rowPoint.copy(exit).addScaledVector(direction, (near + far) / 2).project(this.camera)
-      this.rowIndexes.push(index)
-      this.rowPositions.push((0.5 - this.rowPoint.y * 0.5) * height)
+      this.rayLines[offset] = (this.rayPoint.x * 0.5 + 0.5) * width
+      this.rayLines[offset + 1] = (0.5 - this.rayPoint.y * 0.5) * height
+      project(Math.max(RAY_FAR_DISTANCE, start * 2))
+      this.rayLines[offset + 2] = (this.rayPoint.x * 0.5 + 0.5) * width
+      this.rayLines[offset + 3] = (0.5 - this.rayPoint.y * 0.5) * height
     })
-    spreadRowPositions(this.rowPositions, ROW_MIN_GAP_PX, ROW_EDGE_PX, height - ROW_EDGE_PX)
-    this.rowIndexes.forEach((index, order) => {
-      const row = this.rows[index]!
-      const push = this.rowPushes[index]!
-      const homeY = this.rowPositions[order]!
-      const seed = (index * 0.618) % 1
-      stepPush(push, {
-        homeX: columnX,
-        homeY,
-        pointerX: this.pointerClient.x,
-        pointerY: this.pointerClient.y,
-        pointerVelocityX: isPushing ? this.pointerVelocity.x : 0,
-        pointerVelocityY: isPushing ? this.pointerVelocity.y : 0,
-        seed,
-      }, deltaSeconds)
-      // A onda de sinais varre o leque de cima para baixo e acende cada linha ao passar.
-      const rayPosition = this.rays.length > 1 ? index / (this.rays.length - 1) : 0.5
-      const pulse = isAnimated ? getSignalPulse(rayPosition, sweep.position) : 0
-      const hasSignal = isAnimated ? pulse > ROW_SIGNAL_PULSE : stillSignals.includes(index)
-      row.x = columnX + push.x
-      row.y = homeY + push.y
-      row.opacity = visibility
-      row.pulse = pulse
-      row.signal = hasSignal ? getCoinSignal(index, isAnimated ? sweep.cycle : 0) : null
-    })
+  }
+
+  /** Altura do raio `index` na tela na coluna `x` (px CSS), ou NaN se o trecho visível dele não passa por ali. */
+  private getRayY(index: number, x: number) {
+    const offset = index * 4
+    const x1 = this.rayLines[offset]!
+    const y1 = this.rayLines[offset + 1]!
+    const x2 = this.rayLines[offset + 2]!
+    const y2 = this.rayLines[offset + 3]!
+    if (!Number.isFinite(x1) || Math.abs(x2 - x1) < 1e-3 || (x - x1) * (x - x2) > 0) return Number.NaN
+    return y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+  }
+
+  /**
+   * O mercado no leque: quanto o dado manda no shader, as etiquetas das maiores altas e quedas (na
+   * ponta dos raios delas, afastadas o mínimo para não se sobrepor) e o raio sob o cursor, que acende.
+   * No celular não há etiquetas nem cursor: o texto fica por cima da cena.
+   */
+  private placeMarks() {
+    const width = this.canvas.clientWidth || 1
+    const height = this.canvas.clientHeight || 1
+    const stop = this.progress * (STOP_COUNT - 1)
+    const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
+    const visibility = Math.max(0, Math.min(1, (stop - MARKET_FADE_IN_STOP) / MARKET_FADE_STOPS + 1, (MARKET_FADE_OUT_STOP - stop) / MARKET_FADE_STOPS + 1)) * lightAmount
+    const hasData = this.rayMarket.hasData.some(Boolean)
+    this.fanMaterial.uniforms.uDataAmount!.value = hasData ? visibility : 0
+    const marks = this.marks
+    marks.opacity = this.narrowQuery.matches || !hasData ? 0 : visibility
+    marks.labels = []
+    let hovered = -1
+    if (marks.opacity > 0) {
+      this.projectRays(width, height)
+      const labelX = Math.min(width * LABEL_COLUMN_X, width - LABEL_WIDTH_PX)
+      const labeled = this.rayMarket.labeled.filter(index => Number.isFinite(this.getRayY(index, labelX)))
+      this.labelPositions = labeled.map(index => this.getRayY(index, labelX))
+      spreadRowPositions(this.labelPositions, LABEL_MIN_GAP_PX, LABEL_EDGE_PX, height - LABEL_EDGE_PX)
+      marks.labels = labeled.map((index, order) => ({ index, x: labelX, y: this.labelPositions[order]! }))
+      if (this.hasPointer && this.pointerClient.x > width * HOVER_MIN_X) {
+        let nearest = HOVER_RADIUS_PX
+        for (let index = 0; index < this.rays.length; index++) {
+          const distance = Math.abs(this.getRayY(index, this.pointerClient.x) - this.pointerClient.y)
+          if (distance < nearest) {
+            nearest = distance
+            hovered = index
+          }
+        }
+      }
+    }
+    marks.hover = hovered >= 0 ? { index: hovered, x: this.pointerClient.x, y: this.getRayY(hovered, this.pointerClient.x) } : null
+    if (hovered !== this.hoveredRay) {
+      this.hoveredRay = hovered
+      this.writeRayData()
+    }
   }
 
   attach(host: HTMLElement) {
@@ -907,6 +939,11 @@ export class PrismScene {
     this.pointerTarget.set(this.pointerClient.x / rect.width * 2 - 1, 1 - this.pointerClient.y / rect.height * 2)
     this.hasPointer = true
     this.lastPointerMoveTime = now
+    // Com "reduzir movimento" a cena não anda sozinha, mas o raio sob o cursor ainda precisa acender.
+    if (this.isReduced && this.marks.opacity > 0) {
+      this.needsRender = true
+      this.requestFrame()
+    }
   }
 
   /** O cursor saiu da janela: o prisma volta devagar ao repouso. */
@@ -1001,7 +1038,7 @@ export class PrismScene {
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
     for (const material of this.glyphMaterials) material.uniforms.uScatterAmount!.value = isScattering ? 1 : 0
-    this.placeRows(time, isAnimated ? deltaSeconds : 0, isAnimated)
+    this.placeMarks()
     // Primeiro o cromo sozinho, em fundo transparente, na textura que o quad ASCII lê.
     this.renderer.setRenderTarget(this.prismTarget)
     this.renderer.setClearColor(0x000000, 0)
@@ -1019,7 +1056,7 @@ export class PrismScene {
       this.canvas.dataset.ready = ''
       this.onReady()
     }
-    this.reportRows()
+    this.reportMarks()
     this.needsRender = false
     if (isAnimated) this.measure(now)
     if (isAnimated) this.requestFrame()
@@ -1044,13 +1081,13 @@ export class PrismScene {
     return { stop: anchor.stop, strength }
   }
 
-  /** Avisa a página das linhas de cotação do quadro; com todas apagadas, avisa uma vez só. */
-  private reportRows() {
-    if (!this.onRows) return
-    const hasRows = this.rows.some(row => row.opacity > 0)
-    if (!hasRows && !this.hasRows) return
-    this.hasRows = hasRows
-    this.onRows(this.rows)
+  /** Avisa a página das etiquetas e do raio sob o cursor no quadro; apagado, avisa uma vez só. */
+  private reportMarks() {
+    if (!this.onMarks) return
+    const hasMarks = this.marks.opacity > 0
+    if (!hasMarks && !this.hasMarks) return
+    this.hasMarks = hasMarks
+    this.onMarks(this.marks)
   }
 
   /** Mede a média dos quadros e desce de qualidade se a máquina não acompanhar. */

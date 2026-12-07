@@ -273,46 +273,30 @@ export function getStopAnchor(progress: number): { stop: number; point: Vector3;
   return strength > 0 ? { stop, point, strength } : null
 }
 
-/** Uma volta da onda de sinais pelo leque, de cima para baixo, em segundos. */
-export const SIGNAL_SWEEP_SECONDS = 4
-/** Quanto da volta a moeda fica acesa depois que a onda passa (0..1 da volta). */
-const SIGNAL_PULSE_SPAN = 0.4
+/** Variação de 24 h (em %) abaixo da qual a escala do leque não desce: num dia parado, nenhum raio acende demais. */
+export const MIN_RAY_SCALE_PERCENT = 3
 
-/** Sinal de exemplo de uma moeda na onda. É ilustração, como a regra de exemplo, não resultado. */
-export type CoinSignal = 'buy' | 'sell' | 'hold'
-const COIN_SIGNALS: readonly CoinSignal[] = ['buy', 'sell', 'hold']
+/** O mercado lido pelo leque: brilho (0..1) e direção de cada raio, e as moedas que ganham etiqueta. */
+export interface RayMarket { strengths: number[]; isUp: boolean[]; hasData: boolean[]; labeled: number[] }
 
-/** Volta atual da onda e onde ela está no leque (0 = raio de cima, 1 = raio de baixo). */
-export function getSignalSweep(time: number): { cycle: number; position: number } {
-  const turns = Math.max(0, time) / SIGNAL_SWEEP_SECONDS
-  const cycle = Math.floor(turns)
-  return { cycle, position: turns - cycle }
-}
-
-/** Brilho da moeda no raio `rayPosition` (0..1) com a onda em `sweepPosition`: 1 quando a onda passa, caindo até apagar. */
-export function getSignalPulse(rayPosition: number, sweepPosition: number): number {
-  const elapsed = sweepPosition - rayPosition
-  if (elapsed < 0 || elapsed >= SIGNAL_PULSE_SPAN) return 0
-  return (1 - elapsed / SIGNAL_PULSE_SPAN) ** 2
-}
-
-/** Hash inteiro simples (0..1), estável entre navegadores. */
-function getHash(a: number, b: number): number {
-  let value = Math.imul(a + 1, 0x9e3779b1) ^ Math.imul(b + 7, 0x85ebca6b)
-  value = Math.imul(value ^ (value >>> 15), 0xc2b2ae35)
-  return ((value ^ (value >>> 13)) >>> 0) / 0x100000000
-}
-
-/** Sinal de exemplo da moeda `index` na volta `cycle`: fixo na volta, sorteado de novo na seguinte. */
-export function getCoinSignal(index: number, cycle: number): CoinSignal {
-  return COIN_SIGNALS[Math.floor(getHash(index, cycle) * COIN_SIGNALS.length)]!
-}
-
-/** Moedas que ganham etiqueta na volta `cycle`: `labelCount` espalhadas pelo leque, numa posição que muda a cada volta. */
-export function getLabeledCoins(cycle: number, count: number, labelCount: number): number[] {
-  const stride = Math.floor(count / labelCount)
-  const offset = (cycle * 3) % stride
-  return Array.from({ length: labelCount }, (_, slot) => offset + slot * stride)
+/**
+ * Brilho de cada raio pela variação de 24 h da moeda dele (`null` = sem cotação ainda). A maior
+ * variação do momento acende por inteiro (escala nunca abaixo de MIN_RAY_SCALE_PERCENT) e a raiz
+ * deixa as pequenas ainda visíveis. Etiqueta: as `labelCount` maiores altas e as maiores quedas.
+ */
+export function getRayMarket(changes: readonly (number | null)[], labelCount = 3): RayMarket {
+  const valid = changes.map(change => typeof change === 'number' && Number.isFinite(change))
+  const scale = Math.max(MIN_RAY_SCALE_PERCENT, ...changes.map((change, index) => valid[index] ? Math.abs(change!) : 0))
+  const strengths = changes.map((change, index) => valid[index] ? Math.sqrt(Math.min(1, Math.abs(change!) / scale)) : 0)
+  const ranked = changes.map((change, index) => ({ change: valid[index] ? change! : 0, index })).filter(({ index }) => valid[index])
+  const gains = ranked.filter(({ change }) => change > 0).sort((a, b) => b.change - a.change).slice(0, labelCount)
+  const losses = ranked.filter(({ change }) => change < 0).sort((a, b) => a.change - b.change).slice(0, labelCount)
+  return {
+    strengths,
+    isUp: changes.map((change, index) => !!valid[index] && change! >= 0),
+    hasData: valid,
+    labeled: [...gains, ...losses].map(({ index }) => index).sort((a, b) => a - b),
+  }
 }
 
 /** Mistura duas poses (0 = from, 1 = to): leva a câmera da abertura até a pose da rolagem. */
@@ -413,61 +397,6 @@ export const SCATTER_STRENGTH = 13
 export const SCATTER_RETURN_SECONDS = 1.2
 /** Velocidade do cursor, em px CSS por segundo, acima da qual o sopro não cresce mais. */
 export const MAX_POINTER_SPEED = 4000
-/** As linhas de cotação sentem o sopro num raio um pouco maior que os glifos. */
-export const ROW_PUSH_RADIUS_PX = 160
-/** Até onde uma linha empurrada pode ir, em px CSS: sai do caminho sem fugir do raio. */
-export const MAX_ROW_OFFSET_PX = 260
-
-/** Linha empurrada: deslocamento em relação ao lugar dela no raio e velocidade, em px CSS (y para baixo). */
-export interface PushState { x: number; y: number; velocityX: number; velocityY: number }
-
-export interface PushInput {
-  /** Lugar da linha na tela, sem o empurrão (px CSS). */
-  homeX: number
-  homeY: number
-  /** Cursor e sua velocidade (px CSS e px CSS por segundo); velocidade zero não empurra. */
-  pointerX: number
-  pointerY: number
-  pointerVelocityX: number
-  pointerVelocityY: number
-  /** 0..1 por linha: cada uma pega uma fração diferente do sopro e volta no seu ritmo. */
-  seed: number
-}
-
-export const createPushState = (): PushState => ({ x: 0, y: 0, velocityX: 0, velocityY: 0 })
-
-/**
- * Um passo do empurrão de uma linha de cotação, a mesma física do sopro dos glifos (SCATTER_SIMULATION_FRAGMENT):
- * o cursor em movimento empurra no sentido dele e um pouco para fora, e uma mola quase crítica traz
- * a linha de volta. Muda e devolve `state`.
- */
-export function stepPush(state: PushState, input: PushInput, deltaSeconds: number): PushState {
-  const delta = Math.min(1 / 30, Math.max(0, deltaSeconds))
-  if (!delta) return state
-  const fromPointerX = input.homeX + state.x - input.pointerX
-  const fromPointerY = input.homeY + state.y - input.pointerY
-  const reach = Math.hypot(fromPointerX, fromPointerY)
-  const linear = 1 - smoothstep(clamp(reach / ROW_PUSH_RADIUS_PX, 0, 1))
-  const falloff = linear * linear
-  const speed = Math.hypot(input.pointerVelocityX, input.pointerVelocityY)
-  const outwardX = reach > 0.001 ? fromPointerX / reach : 0
-  const outwardY = reach > 0.001 ? fromPointerY / reach : 0
-  const share = 0.55 + 0.9 * input.seed
-  state.velocityX += (input.pointerVelocityX * share + outwardX * speed * 0.45) * falloff * SCATTER_STRENGTH * delta
-  state.velocityY += (input.pointerVelocityY * share + outwardY * speed * 0.45) * falloff * SCATTER_STRENGTH * delta
-  const omega = Math.PI * 2 / SCATTER_RETURN_SECONDS * (0.7 + 0.6 * input.seed)
-  state.velocityX += (-omega * omega * state.x - 1.7 * omega * state.velocityX) * delta
-  state.velocityY += (-omega * omega * state.y - 1.7 * omega * state.velocityY) * delta
-  state.x += state.velocityX * delta
-  state.y += state.velocityY * delta
-  const offset = Math.hypot(state.x, state.y)
-  if (offset > MAX_ROW_OFFSET_PX) {
-    state.x *= MAX_ROW_OFFSET_PX / offset
-    state.y *= MAX_ROW_OFFSET_PX / offset
-  }
-  return state
-}
-
 /** Ganho do brilho da luz do leque antes de virar glifo: a película é contida e precisa ser esticada. */
 export const SPECTRUM_GAIN = 3.2
 
@@ -481,7 +410,7 @@ export function getScatterGrid(width: number, height: number, cell: number) {
 }
 
 /**
- * Linhas de cotação na ponta dos raios, em ordem de raio (de cima para baixo): cada uma desce o
+ * Etiquetas na ponta dos raios, em ordem de raio (de cima para baixo): cada uma desce o
  * mínimo para ficar a `minGap` px da anterior e, se a última passar de `maxY`, todas sobem juntas
  * até caber, sem subir acima de `minY`. Muda e devolve `positions` (y em px CSS).
  */
