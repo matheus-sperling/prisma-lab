@@ -2,7 +2,7 @@
 // gráfico (parada das regras) e a linha do tempo do backtest à conta Demo (parada do teste).
 // Tudo vem de séries sintéticas fixas: é exemplo, não resultado. Os indicadores são os do motor
 // do laboratório (shared/engine/indicators), então o sinal sai da mesma conta que o lab faz.
-import { ema, rsi, sma } from '../../shared/engine/indicators'
+import { ema, rsi, sma } from '#shared/engine/indicators'
 
 export interface IllustrationPoint { x: number; y: number }
 interface Box { left: number; right: number; top: number; bottom: number }
