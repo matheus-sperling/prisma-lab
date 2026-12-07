@@ -2,8 +2,8 @@
 // landing (que não tem sessão nem o estado do laboratório). Par sem cotação fica fora do mapa: nunca
 // aparece valor inventado. As mensagens chegam juntas no mapa no máximo a cada COMMIT_MS, para a
 // página não redesenhar a cada uma.
-
-export interface LiveTicker { price: number; changePercent: number }
+import { composeLiveTicker } from '~/utils/ray-card'
+import type { LiveTicker } from '~/utils/ray-card'
 
 const MAX_RECONNECT_MS = 30000
 const COMMIT_MS = 500
@@ -24,11 +24,6 @@ export function useLiveTickers(symbols: readonly string[]) {
     pending = new Map()
   }
 
-  function toTicker(price: number, open: number): LiveTicker | null {
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(open) || open <= 0) return null
-    return { price, changePercent: (price - open) / open * 100 }
-  }
-
   /**
    * O fluxo só manda um par quando o preço dele muda: os pares quietos demorariam a aparecer. Com o
    * fluxo aberto, uma leitura única da API pública preenche quem ainda não chegou por ele (o fluxo
@@ -41,7 +36,7 @@ export function useLiveTickers(symbols: readonly string[]) {
       const items: unknown = await response.json()
       if (!Array.isArray(items) || connection !== socket) return
       for (const item of items) {
-        const ticker = toTicker(Number(item?.lastPrice), Number(item?.openPrice))
+        const ticker = composeLiveTicker(Number(item?.lastPrice), Number(item?.openPrice), Number(item?.highPrice), Number(item?.lowPrice))
         if (typeof item?.symbol !== 'string' || !ticker || pending.has(item.symbol) || tickers.value.has(item.symbol)) continue
         pending.set(item.symbol, ticker)
       }
@@ -52,7 +47,7 @@ export function useLiveTickers(symbols: readonly string[]) {
 
   function connect() {
     if (!import.meta.client || !isActive) return
-    // Nome do fluxo e campos da mensagem seguem o protocolo da Binance (s = par, c = último preço, o = abertura de 24 h).
+    // Nome do fluxo e campos da mensagem seguem o protocolo da Binance (s = par, c = último preço, o = abertura, h = máxima, l = mínima de 24 h).
     const streams = symbols.map(symbol => `${symbol.toLowerCase()}@miniTicker`).join('/')
     const socket = new WebSocket(`wss://stream.binance.com:443/stream?streams=${streams}`)
     connection = socket
@@ -63,7 +58,7 @@ export function useLiveTickers(symbols: readonly string[]) {
     socket.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data).data
-        const ticker = toTicker(Number(data.c), Number(data.o))
+        const ticker = composeLiveTicker(Number(data.c), Number(data.o), Number(data.h), Number(data.l))
         if (typeof data.s !== 'string' || !ticker) return
         pending.set(data.s, ticker)
         commitTimer ??= setTimeout(commit, COMMIT_MS)

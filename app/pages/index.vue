@@ -12,7 +12,8 @@ import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
-import { composeSparklinePath } from '~/utils/sparkline'
+import { composeSparklineGeometry } from '~/utils/sparkline'
+import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
 
 definePageMeta({ layout: false })
@@ -344,24 +345,48 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
  * posiciona por cima o cartão do raio sob o cursor (elemento fixo no DOM, movido direto por estilo,
  * sem reatividade do Vue por quadro).
  */
-const rayCoins = PORTFOLIO.map(coin => ({ symbol: coin.symbol, asset: coin.asset, pair: `${coin.asset}/USDT` }))
+const rayCoins = PORTFOLIO.map((coin, index) => {
+  const [red, green, blue] = getPrismColor(index / (PORTFOLIO.length - 1)).map(channel => Math.round(channel * 255))
+  return {
+    symbol: coin.symbol,
+    asset: coin.asset,
+    name: coin.name,
+    rank: coin.rank,
+    rayColorRgb: `${red} ${green} ${blue}`,
+  }
+})
 const rayChanges = computed(() => rayCoins.map(({ symbol }) => tickers.value.get(symbol)?.changePercent ?? null))
-const SPARKLINE_WIDTH = 132
-const SPARKLINE_HEIGHT = 32
+const SPARKLINE_WIDTH = 196
+const SPARKLINE_HEIGHT = 38
 let narrowQuery: MediaQueryList | undefined
 const marksLayer = ref<HTMLElement | null>(null)
 const hoverCard = ref<HTMLElement | null>(null)
+let lastMarksOpacity = ''
 /** Moeda do cartão sob o cursor: só muda quando o cursor troca de raio. */
 const hoveredIndex = ref(-1)
+/** Mantém o último raio exibido durante o esmaecer de saída para o cartão não encolher vazio. */
+const lastHoveredIndex = ref(-1)
+watch(hoveredIndex, (index) => { if (index >= 0) lastHoveredIndex.value = index })
+const isHoverCardShown = computed(() => hoveredIndex.value >= 0)
 // Candles das últimas 24 h de cada moeda: correm pelos raios e desenham o gráfico do cartão.
 const { candles, loadCandles } = useHourlyCandles()
 const rayCandles = computed(() => rayCoins.map(({ symbol }) => candles.value.get(symbol) ?? null))
 const hoveredCoin = computed(() => {
-  const coin = rayCoins[hoveredIndex.value]
+  const coin = rayCoins[lastHoveredIndex.value]
   if (!coin) return null
   const ticker = tickers.value.get(coin.symbol)
   const closes = candles.value.get(coin.symbol)?.map(candle => candle.close)
-  return { ...coin, ticker, sparklinePath: closes ? composeSparklinePath(closes, SPARKLINE_WIDTH, SPARKLINE_HEIGHT, 1.5) : '' }
+  const trendTone = getRayTrendTone(ticker)
+  const formattedPrice = ticker ? formatCoinPrice(ticker.price) : null
+  return {
+    ...coin,
+    ticker,
+    trendTone,
+    formattedPrice,
+    isPriceCompact: formattedPrice !== null && formattedPrice.length > 9,
+    sparkline: closes ? composeSparklineGeometry(closes, SPARKLINE_WIDTH, SPARKLINE_HEIGHT, 2, 4) : null,
+    range: getRayRange(ticker, closes),
+  }
 })
 // Os candles vêm ao chegar perto do espectro (e de novo quando envelhecem, ao voltar a ele).
 const isSpectrumNear = computed(() => activeStop.value >= 2 && activeStop.value <= 4)
@@ -370,14 +395,30 @@ watch(isSpectrumNear, (isNear) => { if (isNear) void loadCandles(PORTFOLIO_SYMBO
 function handleSceneMarks(marks: SceneMarks) {
   const layer = marksLayer.value
   if (!layer) return
-  layer.style.setProperty('--marks-opacity', marks.opacity.toFixed(3))
   const hover = marks.opacity > 0 ? marks.hover : null
   if ((hover?.index ?? -1) !== hoveredIndex.value) hoveredIndex.value = hover?.index ?? -1
   const card = hoverCard.value
+  // Lê layout antes de escrever estilos para evitar reflow síncrono a cada quadro do WebGL.
+  let placement: ReturnType<typeof composeRayCardPlacement> | null = null
   if (hover && card) {
-    // O cartão fica à direita do cursor e vira para a esquerda perto da borda.
-    const isFlipped = hover.x + card.offsetWidth + 32 > layer.clientWidth
-    card.style.transform = `translate(${(isFlipped ? hover.x - card.offsetWidth - 18 : hover.x + 18).toFixed(1)}px, ${hover.y.toFixed(1)}px)`
+    const dimensions = getRayCardDimensions(card.offsetWidth, card.offsetHeight, card.childElementCount > 0)
+    placement = composeRayCardPlacement({
+      cursorX: hover.x,
+      cursorY: hover.y,
+      cardWidth: dimensions.width,
+      cardHeight: dimensions.height,
+      layerWidth: layer.clientWidth,
+      layerHeight: layer.clientHeight,
+    })
+  }
+  const formattedOpacity = marks.opacity.toFixed(3)
+  if (formattedOpacity !== lastMarksOpacity) {
+    lastMarksOpacity = formattedOpacity
+    layer.style.setProperty('--marks-opacity', formattedOpacity)
+  }
+  if (placement && card) {
+    card.classList.toggle('is-flipped', placement.isFlipped)
+    card.style.transform = `translate(${placement.x.toFixed(1)}px, ${placement.y.toFixed(1)}px)`
   }
 }
 
@@ -548,20 +589,72 @@ onBeforeUnmount(() => {
       <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
-        <!-- Cartão do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
-        <div ref="hoverCard" class="landing-ray-card" :class="{ 'is-shown': !!hoveredCoin }">
+        <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
+        <article
+          ref="hoverCard"
+          class="landing-ray-card"
+          :class="{ 'is-shown': isHoverCardShown && !!hoveredCoin }"
+          :style="hoveredCoin ? { '--ray-rgb': hoveredCoin.rayColorRgb } : undefined">
           <template v-if="hoveredCoin">
-            <span class="landing-ray-card-pair"><span class="landing-mark-dot" :class="hoveredCoin.ticker && hoveredCoin.ticker.changePercent < 0 ? 'is-down' : 'is-up'" />{{ hoveredCoin.pair }}</span>
-            <template v-if="hoveredCoin.ticker">
-              <span class="landing-ray-card-price">{{ formatCoinPrice(hoveredCoin.ticker.price) }}</span>
-              <span class="landing-ray-card-change" :class="hoveredCoin.ticker.changePercent >= 0 ? 'is-up' : 'is-down'">{{ hoveredCoin.ticker.changePercent >= 0 ? '↑' : '↓' }} {{ percentFormat.format(hoveredCoin.ticker.changePercent) }}% em 24 h</span>
-            </template>
-            <svg class="landing-ray-card-chart" :class="hoveredCoin.ticker && hoveredCoin.ticker.changePercent < 0 ? 'is-down' : 'is-up'" :viewBox="`0 0 ${SPARKLINE_WIDTH} ${SPARKLINE_HEIGHT}`" :width="SPARKLINE_WIDTH" :height="SPARKLINE_HEIGHT">
-              <path v-if="hoveredCoin.sparklinePath" :d="hoveredCoin.sparklinePath" />
-            </svg>
-            <span class="landing-ray-card-source">Binance · últimas 24 h</span>
+            <header class="landing-ray-card-header">
+              <div class="landing-ray-card-identity">
+                <CoinAvatar :key="hoveredCoin.asset" :asset="hoveredCoin.asset" small />
+                <span class="landing-ray-card-pair"><strong>{{ hoveredCoin.asset }}</strong><span>/USDT</span></span>
+              </div>
+              <span class="landing-ray-card-rank">#{{ hoveredCoin.rank }}</span>
+            </header>
+
+            <div class="landing-ray-card-metrics">
+              <div class="landing-ray-card-primary">
+                <span class="landing-ray-card-price" :class="{ 'is-compact': hoveredCoin.isPriceCompact }">{{ hoveredCoin.formattedPrice ?? 'Conectando…' }}</span>
+                <span class="landing-ray-card-name">{{ hoveredCoin.name }}</span>
+              </div>
+              <div v-if="hoveredCoin.ticker" class="landing-ray-card-delta" :class="hoveredCoin.trendTone === 'down' ? 'is-down' : 'is-up'">
+                <span class="landing-ray-card-change">
+                  <svg class="landing-ray-card-arrow" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                    <path :d="hoveredCoin.trendTone === 'down' ? 'M5 2v6M2.5 5.5L5 8l2.5-2.5' : 'M5 8V2M2.5 4.5L5 2l2.5 2.5'" />
+                  </svg>
+                  {{ percentFormat.format(hoveredCoin.ticker.changePercent) }}%
+                </span>
+                <span class="landing-ray-card-window">em 24 h</span>
+              </div>
+            </div>
+
+            <div class="landing-ray-card-well" :class="hoveredCoin.trendTone === 'neutral' ? undefined : (hoveredCoin.trendTone === 'down' ? 'is-down' : 'is-up')">
+              <svg class="landing-ray-card-chart" :viewBox="`0 0 ${SPARKLINE_WIDTH} ${SPARKLINE_HEIGHT}`" :width="SPARKLINE_WIDTH" :height="SPARKLINE_HEIGHT">
+                <defs>
+                  <linearGradient id="landing-ray-sparkline-fill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity=".22" />
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+                <template v-if="hoveredCoin.sparkline">
+                  <line class="landing-ray-card-open" x1="2" :y1="hoveredCoin.sparkline.openY" :x2="SPARKLINE_WIDTH - 2" :y2="hoveredCoin.sparkline.openY" />
+                  <path class="landing-ray-card-area" :d="hoveredCoin.sparkline.areaPath" fill="url(#landing-ray-sparkline-fill)" />
+                  <path class="landing-ray-card-line" :d="hoveredCoin.sparkline.linePath" />
+                  <circle class="landing-ray-card-halo" :cx="hoveredCoin.sparkline.lastPoint.x" :cy="hoveredCoin.sparkline.lastPoint.y" r="4.5" />
+                  <circle class="landing-ray-card-point" :cx="hoveredCoin.sparkline.lastPoint.x" :cy="hoveredCoin.sparkline.lastPoint.y" r="2.2" />
+                </template>
+                <line v-else class="landing-ray-card-open" x1="2" :y1="SPARKLINE_HEIGHT / 2" :x2="SPARKLINE_WIDTH - 2" :y2="SPARKLINE_HEIGHT / 2" />
+              </svg>
+              <div class="landing-ray-card-bounds">
+                <template v-if="hoveredCoin.range">
+                  <span><b>Mín</b> {{ formatCoinPrice(hoveredCoin.range.low) }}</span>
+                  <span><b>Máx</b> {{ formatCoinPrice(hoveredCoin.range.high) }}</span>
+                </template>
+                <span v-else class="landing-ray-card-bounds-empty">Faixa de 24 h indisponível</span>
+              </div>
+            </div>
+
+            <footer class="landing-ray-card-footer">
+              <span class="landing-ray-card-live">
+                <span class="landing-ray-card-dot" :class="{ 'is-live': !!hoveredCoin.ticker }" aria-hidden="true" />
+                {{ hoveredCoin.ticker ? 'Ao vivo' : 'Aguardando' }}
+              </span>
+              <span class="landing-ray-card-source">Binance</span>
+            </footer>
           </template>
-        </div>
+        </article>
       </div>
     </div>
 
@@ -755,18 +848,246 @@ onBeforeUnmount(() => {
    palavra); sem JavaScript ou com "reduzir movimento" --read não existe e tudo fica aceso. */
 .landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
 
-/* Mercado no leque: cartão do raio sob o cursor (a posição vem da cena a cada quadro). */
+/* Mercado no leque: cartão de vidro lapidado do raio sob o cursor (posição e flip vêm da cena a cada quadro). */
 .landing-marks { position: absolute; inset: 0; overflow: hidden; opacity: var(--marks-opacity, 0); }
-.landing-mark-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 .45rem currentColor; }
 .landing-marks .is-up { color: var(--green); }
 .landing-marks .is-down { color: var(--red); }
-.landing-ray-card { position: absolute; top: 0; left: 0; display: grid; gap: .3rem; min-width: 10.5rem; padding: .75rem .85rem .7rem; border: 1px solid rgb(255 255 255 / .12); border-radius: .75rem; background: rgb(12 13 16 / .9); backdrop-filter: blur(10px); box-shadow: 0 .75rem 2rem rgb(0 0 0 / .45); font-family: var(--font-mono); font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; translate: 0 -50%; opacity: 0; transition: opacity .15s ease; pointer-events: none; will-change: transform; }
-.landing-ray-card.is-shown { opacity: 1; }
-.landing-ray-card-pair { display: flex; align-items: center; gap: .45rem; letter-spacing: .04em; }
-.landing-ray-card-price { color: var(--text); font-size: 1.125rem; font-weight: 500; letter-spacing: -.02em; }
-.landing-ray-card-chart { display: block; margin-block: .2rem; overflow: visible; }
-.landing-ray-card-chart path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.landing-ray-card-source { color: var(--dimmed); font-size: .625rem; letter-spacing: .08em; text-transform: uppercase; }
+.landing-ray-card {
+  --ray-rgb: 127 224 187;
+  --ray-edge: 0%;
+  --ray-wash-angle: 90deg;
+  position: absolute;
+  top: 0;
+  left: 0;
+  isolation: isolate;
+  width: 15.25rem;
+  display: grid;
+  gap: .5625rem;
+  padding: .75rem .8125rem .625rem .9375rem;
+  border: 1px solid rgb(255 255 255 / .11);
+  border-radius: .75rem;
+  background:
+    linear-gradient(var(--ray-wash-angle), rgb(var(--ray-rgb) / .11), transparent 38%),
+    color-mix(in oklab, #0a0b0e 78%, transparent);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / .1) inset,
+    0 20px 44px -14px rgb(0 0 0 / .85),
+    0 4px 10px rgb(0 0 0 / .5);
+  font-family: var(--font-sans);
+  color: var(--text);
+  translate: 0 -50%;
+  scale: .985;
+  opacity: 0;
+  transition: opacity .15s ease, scale .18s cubic-bezier(.16, 1, .3, 1);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.landing-ray-card.is-flipped {
+  --ray-edge: 100%;
+  --ray-wash-angle: 270deg;
+  padding-inline: .8125rem .9375rem;
+}
+.landing-ray-card.is-shown {
+  opacity: 1;
+  scale: 1;
+}
+/* Borda óptica de 1 px acesa na lateral voltada para o raio (espelha com .is-flipped), no mesmo
+   princípio de multiplicação da borda viva do laboratório. */
+.landing-ray-card::before {
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+  background:
+    radial-gradient(2rem 4rem at var(--ray-edge) 50%, rgb(255 255 255 / .48), transparent 72%),
+    radial-gradient(6.5rem 8.5rem at var(--ray-edge) 50%, #fff 0%, #8c8c8c 42%, #000 84%),
+    linear-gradient(180deg, rgb(var(--ray-rgb)), rgb(var(--ray-rgb)));
+  background-blend-mode: normal, multiply, normal;
+  mix-blend-mode: screen;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+}
+@supports not ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+  .landing-ray-card::before { display: none; }
+}
+.landing-ray-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding-bottom: .5rem;
+  border-bottom: 1px solid rgb(255 255 255 / .065);
+}
+.landing-ray-card-identity {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}
+.landing-ray-card-identity :deep(.coin-avatar) {
+  width: 1.25rem;
+  height: 1.25rem;
+  font-size: .625rem;
+  border-color: rgb(255 255 255 / .18);
+  box-shadow: none;
+}
+.landing-ray-card-pair {
+  font-size: .78125rem;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+.landing-ray-card-pair strong { font-weight: 600; color: var(--text); }
+.landing-ray-card-pair span { font-weight: 450; color: var(--dimmed); }
+.landing-ray-card-rank {
+  flex: none;
+  padding: .125rem .375rem;
+  border: 1px solid rgb(255 255 255 / .08);
+  border-radius: .3125rem;
+  background: rgb(255 255 255 / .045);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: .625rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+.landing-ray-card-metrics {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: .625rem;
+  min-height: 2.35rem;
+}
+.landing-ray-card-primary {
+  display: grid;
+  gap: .15rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.landing-ray-card-price {
+  color: var(--text);
+  font-size: 1.375rem;
+  font-weight: 580;
+  line-height: 1.05;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.landing-ray-card-price.is-compact { font-size: 1.125rem; }
+.landing-ray-card-name {
+  color: var(--muted);
+  font-size: .6875rem;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.landing-ray-card-delta {
+  display: grid;
+  justify-items: end;
+  gap: .1rem;
+  flex: none;
+  white-space: nowrap;
+}
+.landing-ray-card-change {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  font-family: var(--font-mono);
+  font-size: .78125rem;
+  font-weight: 560;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.landing-ray-card-arrow {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.landing-ray-card-window {
+  color: var(--dimmed);
+  font-size: .625rem;
+  line-height: 1.2;
+}
+.landing-ray-card-well {
+  display: grid;
+  gap: .25rem;
+  padding: .45rem .5rem .4rem;
+  border: 1px solid rgb(255 255 255 / .06);
+  border-radius: .4375rem;
+  background: rgb(0 0 0 / .36);
+  color: var(--muted);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .45) inset;
+}
+.landing-ray-card-chart {
+  display: block;
+  width: 100%;
+  height: 2.375rem;
+  overflow: visible;
+}
+.landing-ray-card-open {
+  stroke: rgb(255 255 255 / .16);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 3;
+}
+.landing-ray-card-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.landing-ray-card-halo { fill: currentColor; opacity: .22; }
+.landing-ray-card-point { fill: currentColor; }
+.landing-ray-card-bounds {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  min-height: .85rem;
+  font-family: var(--font-mono);
+  font-size: .59375rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.landing-ray-card-bounds b { color: var(--dimmed); font-weight: 450; }
+.landing-ray-card-bounds-empty { color: var(--dimmed); font-family: var(--font-sans); }
+.landing-ray-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  font-size: .625rem;
+  color: var(--dimmed);
+}
+.landing-ray-card-live {
+  display: inline-flex;
+  align-items: center;
+  gap: .3125rem;
+  color: var(--muted);
+}
+.landing-ray-card-dot {
+  width: .3125rem;
+  height: .3125rem;
+  border-radius: 50%;
+  background: var(--dimmed);
+}
+.landing-ray-card-dot.is-live { background: var(--green); }
+.landing-ray-card-source { color: var(--dimmed); }
+.is-reduced .landing-ray-card { scale: 1; transition: opacity .1s linear; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-ray-card { scale: 1; transition: opacity .1s linear; }
+}
 
 /* Detalhe de cada parada, embaixo do parágrafo. */
 .landing-detail { margin-top: 1.75rem; }
