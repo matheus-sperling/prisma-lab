@@ -431,19 +431,25 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
     }
   })
 
-  it('só acende a zona de impacto quando a face está realmente visível e deixa o feixe cruzar a face assim que ela vira', () => {
+  it('acende o impacto de forma suave assim que a face de entrada abre o bastante para aparecer, mantendo desligado de costas e na quina rasa', () => {
     expect(getEntryFaceVisibility(-0.29)).toEqual({ beamOverFace: 0, impactAmount: 0 })
     expect(getEntryFaceVisibility(0)).toEqual({ beamOverFace: 0, impactAmount: 0 })
-    // Lasca pequena na abertura (mouse para o lado sem rolar): o feixe entra na face, mas sem impacto.
-    const sliver = getEntryFaceVisibility(0.12)
-    expect(sliver.beamOverFace).toBe(1)
-    expect(sliver.impactAmount).toBe(0)
-    // Face abrindo na rolagem: impacto entra suave e chega a 1 quando está clara na câmera.
-    const opening = getEntryFaceVisibility(0.25)
+    // Quina quase de perfil: o feixe começa a cruzar a aresta, ainda sem impacto até 0,04.
+    const edge = getEntryFaceVisibility(0.03)
+    expect(edge.beamOverFace).toBeGreaterThan(0)
+    expect(edge.impactAmount).toBe(0)
+    expect(getEntryFaceVisibility(0.04).impactAmount).toBe(0)
+    // Face já visível em ângulo raso (mouse para o lado na abertura ou início/fim da transição na rolagem): um pouco de impacto já aparece.
+    const oblique = getEntryFaceVisibility(0.11)
+    expect(oblique.beamOverFace).toBe(1)
+    expect(oblique.impactAmount).toBeGreaterThan(0.15)
+    expect(oblique.impactAmount).toBeLessThan(0.6)
+    // Face abrindo mais: impacto cresce suave e chega a 1 em 0,24.
+    const opening = getEntryFaceVisibility(0.18)
     expect(opening.beamOverFace).toBe(1)
-    expect(opening.impactAmount).toBeGreaterThan(0)
+    expect(opening.impactAmount).toBeGreaterThan(oblique.impactAmount)
     expect(opening.impactAmount).toBeLessThan(1)
-    const frontal = getEntryFaceVisibility(0.89)
-    expect(frontal).toEqual({ beamOverFace: 1, impactAmount: 1 })
+    expect(getEntryFaceVisibility(0.24)).toEqual({ beamOverFace: 1, impactAmount: 1 })
+    expect(getEntryFaceVisibility(0.89)).toEqual({ beamOverFace: 1, impactAmount: 1 })
   })
 })

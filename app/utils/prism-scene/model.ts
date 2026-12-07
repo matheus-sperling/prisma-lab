@@ -97,12 +97,12 @@ export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceCont
 /**
  * Visibilidade da face de entrada a partir do cosseno `facing` (normal girada · direção até a câmera):
  * assim que a face vira para a câmera (> 0) o feixe inteiro à frente dela fica visível até o contato;
- * a zona de impacto só acende quando a face realmente se abre para a câmera (0,15..0,35).
+ * a zona de impacto entra suave assim que a face abre além da quina rasa (0,04..0,24).
  */
 export function getEntryFaceVisibility(facing: number): { beamOverFace: number; impactAmount: number } {
   return {
     beamOverFace: smoothstep(clamp(facing / 0.06, 0, 1)),
-    impactAmount: smoothstep(clamp((facing - 0.15) / 0.2, 0, 1)),
+    impactAmount: smoothstep(clamp((facing - 0.04) / 0.2, 0, 1)),
   }
 }
 /**
