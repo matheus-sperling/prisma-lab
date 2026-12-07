@@ -230,6 +230,16 @@ export interface WordmarkField {
   letterAdvance: number
   /** Topo e base das maiúsculas de cada linha ("PRISMA" e "LAB"). */
   lines: WordmarkLine[]
+  /** Perna do meio do M refeita, para a grade encaixá-la em colunas inteiras (ausente se a fonte não foi refeita). */
+  middleLegOfM?: LegBox
+}
+
+/** Retângulo de uma perna reta, em pixels da máscara. */
+export interface LegBox {
+  left: number
+  right: number
+  top: number
+  bottom: number
 }
 
 export interface InkIntegral {
@@ -258,7 +268,7 @@ const M_LEG_GAP_RATIO = 0.18
  * as de fora perdem um pouco do lado de dentro. Os vãos seguem a diagonal do V até o topo, sem degrau,
  * e a perna do meio começa onde o V já tem a largura dela, sem um toco fino pendurado na ponta.
  */
-const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number) => {
+const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number): LegBox | undefined => {
   const capHeight = baseline - capTop
   const halfSpan = Math.round(capHeight * 0.45)
   const left = Math.round(centerX) - halfSpan
@@ -325,6 +335,7 @@ const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capT
   context.fill()
   context.restore()
   context.fillRect(middleLeft, legTop, legWidth, baseline - legTop)
+  return { left: middleLeft, right: middleLeft + legWidth, top: legTop, bottom: baseline }
 }
 
 /**
@@ -425,7 +436,7 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
       context.fillText(letter, boxCenter - inkCenters.get(letter)!, baselineOffset + lineIndex * lineHeight)
     })
   })
-  rebuildLegsOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
+  const middleLeg = rebuildLegsOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
 
   const width = Math.max(1, Math.round(fullWidth * MASK_SCALE))
   const height = Math.max(1, Math.round(fullHeight * MASK_SCALE))
@@ -521,6 +532,12 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
     letterCenterX,
     letterAdvance,
     lines,
+    middleLegOfM: middleLeg && {
+      left: middleLeg.left * scaleX - cropLeft,
+      right: middleLeg.right * scaleX - cropLeft,
+      top: middleLeg.top * scaleY - cropTop,
+      bottom: middleLeg.bottom * scaleY - cropTop,
+    },
   }
 }
 
@@ -654,6 +671,51 @@ export const composeGridLayout = (
 }
 
 /**
+ * Encaixa a perna do meio do M em colunas inteiras. Centrada na letra, ela cai no meio de uma coluna
+ * (letra com colunas em número par) ou numa divisa (ímpar). No primeiro caso uma perna de duas
+ * colunas virava uma coluna cheia com duas meias apagadas: um cabo fino pendurado no V largo, com cara
+ * de ponta solta. Aqui a perna ganha o número de colunas da paridade certa mais perto da largura dela
+ * (puxando para o lado mais grosso), todas cheias, e as colunas que ela só raspava ficam vazias.
+ */
+export const snapLegToColumns = (
+  coverage: Float32Array,
+  layout: Pick<GridLayout, 'columns' | 'rows' | 'originX' | 'cellWidth' | 'cellHeight' | 'rowCenters' | 'capRowMask'>,
+  leg: LegBox,
+): Float32Array => {
+  const { columns, rows, originX, cellWidth, cellHeight, rowCenters, capRowMask } = layout
+  const snapped = new Float32Array(coverage)
+  const legLeft = (leg.left - originX) / cellWidth
+  const legRight = (leg.right - originX) / cellWidth
+  const widthInColumns = legRight - legLeft
+  const centerInColumns = (legLeft + legRight) / 2
+  // Centro no meio de uma coluna pede um número ímpar de colunas; numa divisa, par.
+  const isCenterInsideColumn = Math.abs((centerInColumns % 1) - 0.5) < 0.25
+  const wantedWidth = widthInColumns + 0.4
+  let count = isCenterInsideColumn ? 1 : 2
+  while (Math.abs(count + 2 - wantedWidth) < Math.abs(count - wantedWidth)) count += 2
+  const firstColumn = Math.round(centerInColumns - count / 2)
+  const lastColumn = firstColumn + count - 1
+  const minColumn = Math.min(firstColumn, Math.floor(legLeft))
+  const maxColumn = Math.max(lastColumn, Math.ceil(legRight) - 1)
+  for (let row = 0; row < rows; row++) {
+    if (!capRowMask[row]) continue
+    const rowTop = rowCenters[row]! - cellHeight / 2
+    const rowBottom = rowTop + cellHeight
+    if (rowBottom <= leg.top || rowTop >= leg.bottom) continue
+    // Na linha em que a perna nasce do V, só reforça a parte de baixo; o resto da linha é do V.
+    const isJunctionRow = rowTop < leg.top
+    const legFraction = clamp((Math.min(rowBottom, leg.bottom) - Math.max(rowTop, leg.top)) / cellHeight, 0, 1)
+    for (let column = Math.max(0, minColumn); column <= Math.min(columns - 1, maxColumn); column++) {
+      const index = row * columns + column
+      const isInsideLeg = column >= firstColumn && column <= lastColumn
+      if (isInsideLeg) snapped[index] = Math.max(coverage[index]!, legFraction)
+      else if (!isJunctionRow) snapped[index] = 0
+    }
+  }
+  return snapped
+}
+
+/**
  * Quando a borda de uma barra reta cai no meio de uma célula, o canto dela fica com a cobertura
  * multiplicada das duas bordas (ex.: 0,5 × 0,4 = 0,2) e some, enquanto as bordas vizinhas ficam.
  * Isso arredondava só um lado das barras: a base do I virava um degrau (7, 9, 9 células). Aqui o
@@ -773,7 +835,8 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
         cellCoverage[row * columns + column] = getFieldCoverage(field.inkIntegral, left, top, left + cellWidth, top + cellHeight)
       }
     }
-    const coverage = squareRectangleCorners(cellCoverage, columns, rows)
+    const legSnappedCoverage = field.middleLegOfM ? snapLegToColumns(cellCoverage, layout, field.middleLegOfM) : cellCoverage
+    const coverage = squareRectangleCorners(legSnappedCoverage, columns, rows)
 
     for (let row = 0; row < rows; row++) {
       const v = getCellV(row)
