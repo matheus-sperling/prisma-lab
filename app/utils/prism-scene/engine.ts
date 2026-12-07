@@ -7,9 +7,9 @@
 // que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Mesh, MeshBasicMaterial,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, Group, HalfFloatType, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
   MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, Scene, ShaderMaterial,
-  Shape, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -19,7 +19,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -53,9 +53,13 @@ const POINTER_VELOCITY_DECAY = 14
 const BEAM_OVERSHOOT = 0.9
 /** Distância mínima à frente da câmera para um ponto do feixe ser projetado. */
 const MIN_BEAM_DEPTH = 0.2
-/** Normal da face esquerda do prisma (a de entrada do feixe), para fora. */
+/** Base ortonormal local da face esquerda do prisma (a de entrada do feixe): normal para fora e dois eixos no plano dela. */
 const ENTRY_FACE_NORMAL = new Vector3(-PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
-/** Raio do impacto do feixe no prisma (ponto quente e ondas), em unidades da cena. */
+const ENTRY_FACE_AXIS_U = new Vector3(0, 0, 1)
+const ENTRY_FACE_AXIS_V = new Vector3(PRISM_SIDE / 2, PRISM_HEIGHT, 0).normalize()
+/** Meias-dimensões da face de entrada (profundidade em U, aresta inclinada em V), mantendo o impacto dentro dela. */
+const ENTRY_FACE_HALF_EXTENT = new Vector2(PRISM_DEPTH / 2 - 0.05, PRISM_SIDE / 2 + 0.05)
+/** Raio do impacto do feixe na face de entrada (ponto quente e ondas), em unidades da cena. */
 const IMPACT_RADIUS = 0.5
 
 /**
@@ -143,10 +147,23 @@ export class PrismScene {
   private beamPoints!: Points
   private beamStart = new Vector3(...BEAM_START)
   private beamEntry = new Vector3(...BEAM_ENTRY)
+  private beamDirection = this.beamEntry.clone().sub(this.beamStart).normalize()
   /** Fim do feixe dentro do prisma: quando o giro recua a face, a luz ainda encosta nela. */
-  private beamEnd = this.beamEntry.clone().add(this.beamEntry.clone().sub(this.beamStart).setLength(BEAM_OVERSHOOT))
+  private beamEnd = this.beamEntry.clone().add(this.beamDirection.clone().multiplyScalar(BEAM_OVERSHOOT))
+  private beamTotalLength = this.beamStart.distanceTo(this.beamEnd)
+  /** Distância real do plano da face esquerda até a origem (medida na malha já com o chanfro). */
+  private entryFaceOffset = PRISM_HEIGHT / 3
   private projected = new Vector3()
   private beamPoint = new Vector3()
+  private entryHitWorld = new Vector3()
+  private entryNormalWorld = new Vector3()
+  private entryAxisUWorld = new Vector3()
+  private entryAxisVWorld = new Vector3()
+  private viewProjection = new Matrix4()
+  private clipAxisU = new Vector4()
+  private clipAxisV = new Vector4()
+  private clipHit = new Vector4()
+  private faceToClip = new Matrix3()
   private cameraSpace = new Vector3()
   /** Feixe e leque com a intensidade de cada um: apagam na abertura e acendem quando a câmera sai dela. */
   private lights: { material: ShaderMaterial; intensity: number }[] = []
@@ -321,6 +338,13 @@ export class PrismScene {
     const geometry = this.track(mergeVertices(tessellated, 1e-4))
     tessellated.dispose()
     geometry.computeVertexNormals()
+    const vertices = geometry.attributes.position!
+    let maxEntryOffset = PRISM_HEIGHT / 3
+    for (let index = 0; index < vertices.count; index++) {
+      const offset = vertices.getX(index) * ENTRY_FACE_NORMAL.x + vertices.getY(index) * ENTRY_FACE_NORMAL.y + vertices.getZ(index) * ENTRY_FACE_NORMAL.z
+      if (offset > maxEntryOffset) maxEntryOffset = offset
+    }
+    this.entryFaceOffset = maxEntryOffset
     this.metal = this.createMetal(this.tier)
     this.prism = new Mesh(geometry, this.metal)
     this.prismScene.add(this.prism)
@@ -507,8 +531,14 @@ export class PrismScene {
         uFrom: { value: new Vector2() },
         uTo: { value: new Vector2() },
         uReach: { value: new Vector2() },
-        uFacing: { value: 0 },
-        uImpactRadius: { value: 1 },
+        uWorldSpan: { value: new Vector4() },
+        uBeamOverFace: { value: 0 },
+        uImpactAmount: { value: 0 },
+        uHitDistance: { value: 0 },
+        uClipToFace: { value: new Matrix3() },
+        uImpactHitLocal: { value: new Vector2() },
+        uEntryHalfExtent: { value: ENTRY_FACE_HALF_EXTENT.clone() },
+        uImpactWorldRadius: { value: IMPACT_RADIUS },
         uTime: { value: 0 },
         uIntensity: { value: 1 },
       },
@@ -524,7 +554,7 @@ export class PrismScene {
     this.addLight(this.beamPoints)
   }
 
-  /** Ponta e começo do trecho em glifos, projetados em px do buffer (y para cima). */
+  /** Ponta e começo do trecho em glifos, projetados em px do buffer (y para cima), mais a homografia da face de entrada. */
   private placeBeamGlyphs(lightAmount: number) {
     const uniforms = this.beamGlyphs.uniforms
     const toBuffer = (point: Vector3, target: Vector2) => {
@@ -532,27 +562,72 @@ export class PrismScene {
       target.set((this.projected.x * 0.5 + 0.5) * this.drawingSize.x, (this.projected.y * 0.5 + 0.5) * this.drawingSize.y)
     }
     this.camera.updateMatrixWorld()
+    this.prism.updateMatrixWorld()
     // Só o trecho na frente da câmera vai para a tela: ponto atrás dela projeta espelhado, e nas
     // paradas das moedas (câmera à frente do prisma, olhando os raios) o feixe surgia solto no alto.
     const getDepth = (point: Vector3) => -this.cameraSpace.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
     const span = getVisibleSpan(getDepth(this.beamStart), getDepth(this.beamEnd), MIN_BEAM_DEPTH)
     if (!span) {
       uniforms.uIntensity!.value = 0
+      uniforms.uImpactAmount!.value = 0
       return
     }
     const pointAt = (amount: number) => this.beamPoint.copy(this.beamStart).lerp(this.beamEnd, amount)
-    toBuffer(pointAt(span.from), uniforms.uFrom!.value)
+    const fromDepth = Math.max(getDepth(pointAt(span.from)), MIN_BEAM_DEPTH)
+    toBuffer(this.beamPoint, uniforms.uFrom!.value)
     // A ponta fica parada no mundo, um pouco além da face: o feixe não acompanha o prisma girando,
     // e a máscara do prisma (isOutside no shader) corta a luz onde a face estiver.
-    toBuffer(pointAt(span.to), uniforms.uTo!.value)
-    // Face de entrada virada para a câmera: a luz desenha por cima dela até o ponto de entrada.
-    const entryAmount = this.beamStart.distanceTo(this.beamEntry) / this.beamStart.distanceTo(this.beamEnd)
-    toBuffer(pointAt(MathUtils.clamp(entryAmount, span.from, span.to)), uniforms.uReach!.value)
-    const facing = this.cameraSpace.copy(this.camera.position).sub(this.beamEntry).normalize().dot(ENTRY_FACE_NORMAL)
-    uniforms.uFacing!.value = MathUtils.smoothstep(facing, 0.05, 0.2)
-    // Raio do impacto em px na distância do prisma: cresce quando a câmera chega perto.
-    const halfViewHeight = Math.tan(MathUtils.degToRad(this.camera.fov / 2)) * Math.max(getDepth(this.beamEntry), MIN_BEAM_DEPTH)
-    uniforms.uImpactRadius!.value = IMPACT_RADIUS / halfViewHeight * this.drawingSize.y / 2
+    const toDepth = Math.max(getDepth(pointAt(span.to)), MIN_BEAM_DEPTH)
+    toBuffer(this.beamPoint, uniforms.uTo!.value)
+    const fromDistance = span.from * this.beamTotalLength
+    const toDistance = span.to * this.beamTotalLength
+    uniforms.uWorldSpan!.value.set(fromDistance / fromDepth, toDistance / toDepth, 1 / fromDepth, 1 / toDepth)
+    // Face de entrada no referencial atual do prisma (incluindo o giro do cursor e o balanço).
+    this.entryNormalWorld.copy(ENTRY_FACE_NORMAL).applyQuaternion(this.prism.quaternion)
+    this.entryAxisUWorld.copy(ENTRY_FACE_AXIS_U).applyQuaternion(this.prism.quaternion)
+    this.entryAxisVWorld.copy(ENTRY_FACE_AXIS_V).applyQuaternion(this.prism.quaternion)
+    const contact = getEntryFaceContact({
+      beamStart: [this.beamStart.x, this.beamStart.y, this.beamStart.z],
+      beamDirection: [this.beamDirection.x, this.beamDirection.y, this.beamDirection.z],
+      faceNormal: [this.entryNormalWorld.x, this.entryNormalWorld.y, this.entryNormalWorld.z],
+      faceAxisU: [this.entryAxisUWorld.x, this.entryAxisUWorld.y, this.entryAxisUWorld.z],
+      faceAxisV: [this.entryAxisVWorld.x, this.entryAxisVWorld.y, this.entryAxisVWorld.z],
+      faceOffset: this.entryFaceOffset,
+      cameraPosition: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+    })
+    if (!contact) {
+      uniforms.uBeamOverFace!.value = 0
+      uniforms.uImpactAmount!.value = 0
+      uniforms.uIntensity!.value = lightAmount
+      return
+    }
+    this.entryHitWorld.set(...contact.point)
+    const hitDepth = getDepth(this.entryHitWorld)
+    const hitAmount = MathUtils.clamp(contact.distance / this.beamTotalLength, span.from, span.to)
+    toBuffer(pointAt(hitAmount), uniforms.uReach!.value)
+    uniforms.uHitDistance!.value = contact.distance
+    const visibility = getEntryFaceVisibility(contact.facing)
+    uniforms.uBeamOverFace!.value = hitDepth >= MIN_BEAM_DEPTH ? visibility.beamOverFace : 0
+    let impactAmount = hitDepth >= MIN_BEAM_DEPTH ? visibility.impactAmount : 0
+    if (impactAmount > 0.001) {
+      this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.clipAxisU.set(this.entryAxisUWorld.x, this.entryAxisUWorld.y, this.entryAxisUWorld.z, 0).applyMatrix4(this.viewProjection)
+      this.clipAxisV.set(this.entryAxisVWorld.x, this.entryAxisVWorld.y, this.entryAxisVWorld.z, 0).applyMatrix4(this.viewProjection)
+      this.clipHit.set(this.entryHitWorld.x, this.entryHitWorld.y, this.entryHitWorld.z, 1).applyMatrix4(this.viewProjection)
+      this.faceToClip.set(
+        this.clipAxisU.x, this.clipAxisV.x, this.clipHit.x,
+        this.clipAxisU.y, this.clipAxisV.y, this.clipHit.y,
+        this.clipAxisU.w, this.clipAxisV.w, this.clipHit.w,
+      )
+      if (Math.abs(this.faceToClip.determinant()) > 1e-8) {
+        ;(uniforms.uClipToFace!.value as Matrix3).copy(this.faceToClip).invert()
+        uniforms.uImpactHitLocal!.value.set(contact.localU, contact.localV)
+      }
+      else {
+        impactAmount = 0
+      }
+    }
+    uniforms.uImpactAmount!.value = impactAmount
     uniforms.uIntensity!.value = lightAmount
   }
 

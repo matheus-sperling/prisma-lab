@@ -33,6 +33,84 @@ export const BEAM_ENTRY: Vector3 = pointOnFace(BOTTOM_LEFT, APEX, 0.5)
 export const BEAM_ANGLE = -0.36
 export const BEAM_LENGTH = 18
 export const BEAM_START: Vector3 = [BEAM_ENTRY[0] - Math.cos(BEAM_ANGLE) * BEAM_LENGTH, BEAM_ENTRY[1] - Math.sin(BEAM_ANGLE) * BEAM_LENGTH, 0]
+/** Comprimento de cada bloco de pulso e velocidade dele em unidades do mundo (constante na rolagem). */
+export const BEAM_PULSE_BLOCK = 0.6
+export const BEAM_PULSE_SPEED = 0.75
+
+/**
+ * Distância 3D ao longo do feixe para uma fração `progress` (0..1) do segmento já projetado na tela.
+ * Como a projeção perspectiva comprime o fundo, interpolar em 1/depth devolve a posição real no mundo
+ * sem acelerar nem deslocar os pulsos quando a câmera anda na rolagem.
+ */
+export function getBeamWorldDistance(progress: number, fromDistance: number, toDistance: number, fromDepth: number, toDepth: number): number {
+  const clamped = clamp(progress, 0, 1)
+  const numerator = mix(fromDistance / fromDepth, toDistance / toDepth, clamped)
+  const denominator = mix(1 / fromDepth, 1 / toDepth, clamped)
+  return numerator / Math.max(denominator, 1e-6)
+}
+
+export interface EntryFaceContactInput {
+  beamStart: Vector3
+  beamDirection: Vector3
+  faceNormal: Vector3
+  faceAxisU: Vector3
+  faceAxisV: Vector3
+  faceOffset: number
+  cameraPosition: Vector3
+}
+
+export interface EntryFaceContact {
+  point: Vector3
+  distance: number
+  localU: number
+  localV: number
+  facing: number
+}
+
+const dotProduct = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+/**
+ * Interseção 3D exata do feixe fixo no mundo com o plano da face de entrada girada do prisma,
+ * mais as coordenadas locais (u, v) na face e o quanto ela está virada para a câmera (-1..1).
+ */
+export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceContact | null {
+  const { beamStart, beamDirection, faceNormal, faceAxisU, faceAxisV, faceOffset, cameraPosition } = input
+  const denominator = dotProduct(beamDirection, faceNormal)
+  if (denominator >= -1e-6) return null
+  const distance = (faceOffset - dotProduct(beamStart, faceNormal)) / denominator
+  if (distance < 0) return null
+  const point: Vector3 = [
+    beamStart[0] + beamDirection[0] * distance,
+    beamStart[1] + beamDirection[1] * distance,
+    beamStart[2] + beamDirection[2] * distance,
+  ]
+  const toCameraX = cameraPosition[0] - point[0]
+  const toCameraY = cameraPosition[1] - point[1]
+  const toCameraZ = cameraPosition[2] - point[2]
+  const cameraDistance = Math.hypot(toCameraX, toCameraY, toCameraZ)
+  const facing = cameraDistance > 1e-6
+    ? (toCameraX * faceNormal[0] + toCameraY * faceNormal[1] + toCameraZ * faceNormal[2]) / cameraDistance
+    : 0
+  return {
+    point,
+    distance,
+    localU: dotProduct(point, faceAxisU),
+    localV: dotProduct(point, faceAxisV),
+    facing,
+  }
+}
+
+/**
+ * Visibilidade da face de entrada a partir do cosseno `facing` (normal girada · direção até a câmera):
+ * assim que a face vira para a câmera (> 0) o feixe inteiro à frente dela fica visível até o contato;
+ * a zona de impacto só acende quando a face realmente se abre para a câmera (0,15..0,35).
+ */
+export function getEntryFaceVisibility(facing: number): { beamOverFace: number; impactAmount: number } {
+  return {
+    beamOverFace: smoothstep(clamp(facing / 0.06, 0, 1)),
+    impactAmount: smoothstep(clamp((facing - 0.15) / 0.2, 0, 1)),
+  }
+}
 /**
  * Parte de um segmento que fica na frente da câmera, como frações de 0 (começo) a 1 (fim).
  * As profundidades são a distância de cada ponta à frente da câmera (negativa atrás dela), e

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BEAM_ENTRY, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
-  getAtlasLayout, getFittedFov, getCameraPose, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
+  getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
@@ -250,5 +250,174 @@ describe('feixe: só o trecho na frente da câmera vai para a tela', () => {
       const pose = getCameraPose(progress, 1235 / 931)
       expect(getVisibleSpan(depth(BEAM_START, pose), depth(end, pose), 0.2)).toBeNull()
     }
+  })
+})
+
+describe('feixe: distância no mundo sem aceleração na rolagem', () => {
+  const beamDirection: Vector3 = [Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0]
+  const totalLength = BEAM_LENGTH + 0.9
+  const pointAt = (distance: number): Vector3 => [
+    BEAM_START[0] + beamDirection[0] * distance,
+    BEAM_START[1] + beamDirection[1] * distance,
+    0,
+  ]
+
+  it('devolve as pontas exatas em progresso 0 e 1 e segura valores fora do intervalo', () => {
+    expect(getBeamWorldDistance(0, 4, 18, 2, 10)).toBeCloseTo(4, 6)
+    expect(getBeamWorldDistance(1, 4, 18, 2, 10)).toBeCloseTo(18, 6)
+    expect(getBeamWorldDistance(-0.5, 4, 18, 2, 10)).toBeCloseTo(4, 6)
+    expect(getBeamWorldDistance(1.5, 4, 18, 2, 10)).toBeCloseTo(18, 6)
+  })
+
+  it('recupera a distância 3D exata do pulso ao longo do feixe em qualquer parada da rolagem', () => {
+    const aspect = 16 / 10
+    const sampleDistances = [12, 15, 17, BEAM_LENGTH]
+    for (const stop of [0, 0.4, 0.6, 1.0, 1.4, 1.6, 2.0]) {
+      const pose = getCameraPose(stop / (STOP_COUNT - 1), aspect)
+      const startDepth = project(BEAM_START, pose, aspect).depth
+      const endDepth = project(pointAt(totalLength), pose, aspect).depth
+      const span = getVisibleSpan(startDepth, endDepth, 0.2)!
+      expect(span).not.toBeNull()
+      const fromDistance = span.from * totalLength
+      const toDistance = span.to * totalLength
+      const fromProjected = project(pointAt(fromDistance), pose, aspect)
+      const toProjected = project(pointAt(toDistance), pose, aspect)
+      const pathX = toProjected.x - fromProjected.x
+      const pathY = toProjected.y - fromProjected.y
+      const pathLengthSquared = pathX * pathX + pathY * pathY
+      for (const distance of sampleDistances) {
+        if (distance < fromDistance || distance > toDistance) continue
+        const projected = project(pointAt(distance), pose, aspect)
+        const progress = ((projected.x - fromProjected.x) * pathX + (projected.y - fromProjected.y) * pathY) / pathLengthSquared
+        const recovered = getBeamWorldDistance(progress, fromDistance, toDistance, fromProjected.depth, toProjected.depth)
+        expect(recovered, `parada ${stop}, distância ${distance}`).toBeCloseTo(distance, 4)
+      }
+    }
+  })
+})
+
+describe('contato e visibilidade da face de entrada do prisma', () => {
+  const beamDirection: Vector3 = [Math.cos(BEAM_ANGLE), Math.sin(BEAM_ANGLE), 0]
+  const normalLength = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
+  const faceNormal: Vector3 = [-PRISM_HEIGHT / normalLength, PRISM_SIDE / 2 / normalLength, 0]
+  const faceAxisU: Vector3 = [0, 0, 1]
+  const faceAxisV: Vector3 = [PRISM_SIDE / 2 / normalLength, PRISM_HEIGHT / normalLength, 0]
+  const rotateY = ([x, y, z]: Vector3, angle: number): Vector3 => [
+    x * Math.cos(angle) + z * Math.sin(angle),
+    y,
+    -x * Math.sin(angle) + z * Math.cos(angle),
+  ]
+
+  it('acerta BEAM_ENTRY no centro da face quando o prisma está sem giro e sem chanfro', () => {
+    const contact = getEntryFaceContact({
+      beamStart: BEAM_START,
+      beamDirection,
+      faceNormal,
+      faceAxisU,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })!
+    expect(contact).not.toBeNull()
+    expect(contact.point[0]).toBeCloseTo(BEAM_ENTRY[0], 5)
+    expect(contact.point[1]).toBeCloseTo(BEAM_ENTRY[1], 5)
+    expect(contact.point[2]).toBeCloseTo(BEAM_ENTRY[2], 5)
+    expect(contact.distance).toBeCloseTo(BEAM_LENGTH, 5)
+    expect(contact.localU).toBeCloseTo(0, 5)
+    expect(contact.localV).toBeCloseTo(0, 5)
+    expect(contact.facing).toBeGreaterThan(0.8)
+  })
+
+  it('acompanha a face girada pelo cursor e atualiza a visibilidade real dela na câmera', () => {
+    const angle = 0.5
+    const rotatedNormal = rotateY(faceNormal, angle)
+    const rotatedAxisU = rotateY(faceAxisU, angle)
+    const rotatedAxisV = rotateY(faceAxisV, angle)
+    const cameraAtOblique = getCameraPose(1.75 / (STOP_COUNT - 1), 16 / 10).position
+    const unrotated = getEntryFaceContact({
+      beamStart: BEAM_START,
+      beamDirection,
+      faceNormal,
+      faceAxisU,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
+      cameraPosition: cameraAtOblique,
+    })!
+    const rotated = getEntryFaceContact({
+      beamStart: BEAM_START,
+      beamDirection,
+      faceNormal: rotatedNormal,
+      faceAxisU: rotatedAxisU,
+      faceAxisV: rotatedAxisV,
+      faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
+      cameraPosition: cameraAtOblique,
+    })!
+    // Sem giro a face já virou de costas; girada para a câmera ela está aberta e o impacto continua dentro dela.
+    expect(unrotated.facing).toBeLessThan(0.05)
+    expect(rotated.facing).toBeGreaterThan(0.35)
+    expect(Math.abs(rotated.localU)).toBeLessThan(PRISM_DEPTH / 2)
+    expect(Math.abs(rotated.localV)).toBeLessThan(PRISM_SIDE / 2)
+    expect(rotated.distance).toBeLessThan(BEAM_LENGTH)
+  })
+
+  it('devolve null quando o feixe não cruza a face pela frente ou nasce atrás dela', () => {
+    expect(getEntryFaceContact({
+      beamStart: BEAM_START,
+      beamDirection: [0, 0, 1],
+      faceNormal,
+      faceAxisU,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })).toBeNull()
+    expect(getEntryFaceContact({
+      beamStart: BEAM_START,
+      beamDirection: [-beamDirection[0], -beamDirection[1], 0],
+      faceNormal,
+      faceAxisU,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })).toBeNull()
+    expect(getEntryFaceContact({
+      beamStart: [0, 0, 0],
+      beamDirection,
+      faceNormal,
+      faceAxisU,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      cameraPosition: CAMERA_KEYFRAMES[1]!.position,
+    })).toBeNull()
+  })
+
+  it('mantém o impacto desligado na abertura e na parada do prisma, quando a face está de costas', () => {
+    for (const stop of [0, 2]) {
+      const contact = getEntryFaceContact({
+        beamStart: BEAM_START,
+        beamDirection,
+        faceNormal,
+        faceAxisU,
+        faceAxisV,
+        faceOffset: PRISM_HEIGHT / 3 + 0.1 / Math.SQRT2,
+        cameraPosition: CAMERA_KEYFRAMES[stop]!.position,
+      })!
+      expect(getEntryFaceVisibility(contact.facing)).toEqual({ beamOverFace: 0, impactAmount: 0 })
+    }
+  })
+
+  it('só acende a zona de impacto quando a face está realmente visível e deixa o feixe cruzar a face assim que ela vira', () => {
+    expect(getEntryFaceVisibility(-0.29)).toEqual({ beamOverFace: 0, impactAmount: 0 })
+    expect(getEntryFaceVisibility(0)).toEqual({ beamOverFace: 0, impactAmount: 0 })
+    // Lasca pequena na abertura (mouse para o lado sem rolar): o feixe entra na face, mas sem impacto.
+    const sliver = getEntryFaceVisibility(0.12)
+    expect(sliver.beamOverFace).toBe(1)
+    expect(sliver.impactAmount).toBe(0)
+    // Face abrindo na rolagem: impacto entra suave e chega a 1 quando está clara na câmera.
+    const opening = getEntryFaceVisibility(0.25)
+    expect(opening.beamOverFace).toBe(1)
+    expect(opening.impactAmount).toBeGreaterThan(0)
+    expect(opening.impactAmount).toBeLessThan(1)
+    const frontal = getEntryFaceVisibility(0.89)
+    expect(frontal).toEqual({ beamOverFace: 1, impactAmount: 1 })
   })
 })
