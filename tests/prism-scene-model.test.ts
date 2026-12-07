@@ -68,6 +68,16 @@ describe('modelo da cena do prisma', () => {
     }
   })
 
+  it('passa ao lado do prisma com folga entre as regras e o espectro, sem rasante no vidro', () => {
+    for (const aspect of Object.values(ASPECTS)) {
+      for (let p = stopProgress(2); p <= stopProgress(3); p += .001) {
+        const [x, y, z] = getCameraPose(p, aspect).position
+        // Prisma 2× maior: de perto, os glifos do metal enchem a tela e parece que a câmera o atravessa.
+        expect(isInsidePrism([x / 2, (y - PRISM_HEIGHT / 6) / 2 + PRISM_HEIGHT / 6, z / 2]), `p=${p.toFixed(3)}, proporção ${aspect.toFixed(2)}`).toBe(false)
+      }
+    }
+  })
+
   it('mantém o prisma inteiro no quadro na abertura e na autoria, em qualquer tela', () => {
     for (const stop of [0, 5]) {
       for (const aspect of Object.values(ASPECTS)) {

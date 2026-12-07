@@ -172,9 +172,9 @@ export const RAY_LENGTH = 110
 
 /**
  * Um quadro-chave por parada, compostos para tela em paisagem (o enquadramento por proporção vem
- * depois, em getCameraPose). A câmera abre de frente, sobe pelo feixe, contorna o prisma bem de
- * perto pela frente (sem entrar no vidro), segue os raios, recua para a autoria e termina olhando
- * só a fumaça, enquanto a tela de login assume.
+ * depois, em getCameraPose). A câmera abre de frente, sobe pelo feixe, chega bem perto do prisma
+ * pela frente (sem entrar no vidro), contorna-o em arco aberto até os raios, recua para a autoria e
+ * termina olhando só a fumaça, enquanto a tela de login assume.
  */
 export const CAMERA_KEYFRAMES: readonly CameraPose[] = [
   { position: [3.4, 1.6, 9.4], target: [0.2, 0.3, 0], fov: 40 },
@@ -185,6 +185,13 @@ export const CAMERA_KEYFRAMES: readonly CameraPose[] = [
   { position: [4, 1.6, 15], target: [3, -0.4, 0], fov: 44 },
   { position: [2, -0.4, -7], target: [2, -0.6, -20], fov: 52 },
 ]
+
+/**
+ * Ponto de controle (Bézier quadrática) de cada trecho entre paradas; null anda em linha reta.
+ * Do prisma ao espectro a reta passava rente à face direita e os glifos do metal enchiam a tela:
+ * o arco abre para a direita e mostra o prisma inteiro de lado antes de virar para os raios.
+ */
+const CAMERA_PATH_CONTROLS: readonly (Vector3 | null)[] = [null, null, [6.5, 0.6, 1.4], null, null, null]
 
 /**
  * Quanto cada parada abre espaço para o texto: 1 desloca a cena por inteiro (para a direita em
@@ -215,6 +222,10 @@ export function getCameraPose(progress: number, aspect?: number): CameraPose {
   const from = CAMERA_KEYFRAMES[index]!
   const to = CAMERA_KEYFRAMES[index + 1]!
   const mixVector = (a: Vector3, b: Vector3): Vector3 => [mix(a[0], b[0], amount), mix(a[1], b[1], amount), mix(a[2], b[2], amount)]
+  const control = CAMERA_PATH_CONTROLS[index]
+  const position: Vector3 = control
+    ? [0, 1, 2].map(axis => (1 - amount) ** 2 * from.position[axis]! + 2 * (1 - amount) * amount * control[axis]! + amount ** 2 * to.position[axis]!) as Vector3
+    : mixVector(from.position, to.position)
   const weight = mix(FRAMING_WEIGHTS[index]!, FRAMING_WEIGHTS[index + 1]!, amount)
   // Sem proporção, a pose é a dos quadros-chave puros.
   const landscape = aspect === undefined ? 0 : getLandscapeAmount(aspect)
@@ -222,7 +233,7 @@ export function getCameraPose(progress: number, aspect?: number): CameraPose {
   const shift: Vector3 = [LANDSCAPE_SHIFT_X * landscape * framed, PORTRAIT_SHIFT_Y * (1 - landscape) * framed, 0]
   const add = (a: Vector3): Vector3 => [a[0] + shift[0], a[1] + shift[1], a[2]]
   // Só o alvo se move: a câmera gira um pouco em vez de andar, então o caminho nunca chega mais perto do vidro.
-  return { position: mixVector(from.position, to.position), target: add(mixVector(from.target, to.target)), fov: mix(from.fov, to.fov, amount) }
+  return { position, target: add(mixVector(from.target, to.target)), fov: mix(from.fov, to.fov, amount) }
 }
 
 /**
