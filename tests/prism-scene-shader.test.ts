@@ -157,6 +157,12 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
     expect(BEAM_CELL_VERTEX).not.toMatch(/smoothstep\(\s*0\.65\s*,\s*0\.35/)
   })
 
+  it('liga a entrada à saída com a luz atravessando o vidro, só sobre a máscara do prisma', () => {
+    expect(getUniforms(BEAM_CELL_VERTEX)).toEqual(expect.arrayContaining(['uInnerFrom', 'uInnerTo', 'uInnerAmount']))
+    expect(BEAM_CELL_VERTEX).toMatch(/innerLight\s*=.*hasPrism/)
+    expect(BEAM_CELL_VERTEX).toMatch(/vLight\s*=\s*max\(max\(beamLight,\s*impact\),\s*innerLight\)/)
+  })
+
   it('os dados de mercado correm pelo feixe só como candles verdes e vermelhos, sem candle branco', () => {
     expect(BEAM_CELL_VERTEX).toContain('varying vec3 vInk')
     expect(BEAM_CELL_FRAGMENT).toContain('vInk')
@@ -180,7 +186,7 @@ describe('leque iridescente do espectro', () => {
 
   it('pinta uma folha contínua: a posição no leque vem do ângulo, não de filetes, e nasce perto do ponto quente', () => {
     expect(FAN_FRAGMENT).toContain('atan(')
-    expect(FAN_FRAGMENT).toContain('smoothstep(0.0, 0.24, distanceFromExit)')
+    expect(FAN_FRAGMENT).toContain('smoothstep(0.0, 0.05, distanceFromExit)')
     expect(FAN_FRAGMENT).not.toMatch(/#version|bout\s+vec4/)
   })
 })
