@@ -7,7 +7,7 @@ import type { CandleInput } from '~/utils/prism-scene/model'
 
 // rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
 // rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
-// onMarks é função, não evento: chega a cada quadro e a página move as etiquetas direto, sem reatividade.
+// onMarks é função, não evento: chega a cada quadro e a página move o cartão do raio sob o cursor sem reatividade.
 const props = defineProps<{ progress: number; intro: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)

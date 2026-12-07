@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+import { PORTFOLIO } from '../shared/data/portfolio'
+import {
+  MAX_GLYPHS_PER_LABEL,
+  RAY_LABEL_ATLAS_COLUMNS,
+  RAY_LABEL_ATLAS_ROWS,
+  RAY_LABEL_HORIZONTAL_PADDING_PX,
+  composeRayLabelGlyphs,
+  composeRayLabelText,
+  getRayLabelGlyphEntry,
+  getRayLabelInk,
+} from '../app/utils/prism-scene/ray-label-atlas'
+
+describe('formatação e atlas óptico das etiquetas dos raios', () => {
+  it('formata o ativo em maiúsculas e a variação em pt-BR com seta de alta ou queda', () => {
+    expect(composeRayLabelText('doge', 7.19)).toEqual({ assetText: 'DOGE', changeText: '↑ 7,19%', isUp: true })
+    expect(composeRayLabelText('ARB', -5.3)).toEqual({ assetText: 'ARB', changeText: '↓ 5,30%', isUp: false })
+    expect(composeRayLabelText('USDC', 0)).toEqual({ assetText: 'USDC', changeText: '↑ 0,00%', isUp: true })
+    expect(composeRayLabelText('BTC', Number.NaN)).toEqual({ assetText: 'BTC', changeText: '↑ 0,00%', isUp: true })
+    expect(composeRayLabelText('ETH', Number.POSITIVE_INFINITY)).toEqual({ assetText: 'ETH', changeText: '↑ 0,00%', isUp: true })
+    expect(composeRayLabelText('SOL', -0)).toEqual({ assetText: 'SOL', changeText: '↑ 0,00%', isUp: true })
+  })
+
+  it('cobre todos os caracteres das 40 moedas e dos números em células únicas da grade 8×8 com UV compatível com flipY', () => {
+    const usedCells = new Set<string>()
+    for (const coin of PORTFOLIO) {
+      for (const character of coin.asset.toUpperCase()) {
+        const entry = getRayLabelGlyphEntry(character, 'semibold')
+        expect(entry, `glifo ausente para ${coin.asset}: ${character}`).not.toBeNull()
+        expect(entry!.column).toBeGreaterThanOrEqual(0)
+        expect(entry!.column).toBeLessThan(RAY_LABEL_ATLAS_COLUMNS)
+        expect(entry!.row).toBeGreaterThanOrEqual(0)
+        expect(entry!.row).toBeLessThan(RAY_LABEL_ATLAS_ROWS)
+        expect(entry!.u0).toBeCloseTo(entry!.column / RAY_LABEL_ATLAS_COLUMNS, 6)
+        expect(entry!.uWidth).toBeCloseTo(1 / RAY_LABEL_ATLAS_COLUMNS, 6)
+        // CanvasTexture usa flipY = true: a linha 0 (topo do canvas) fica em v = 1 - 1/rows..1.
+        expect(entry!.v0).toBeCloseTo(1 - (entry!.row + 1) / RAY_LABEL_ATLAS_ROWS, 6)
+        expect(entry!.vHeight).toBeCloseTo(1 / RAY_LABEL_ATLAS_ROWS, 6)
+        usedCells.add(`semibold:${character}:${entry!.column},${entry!.row}`)
+      }
+    }
+    const metricCharacters = '0123456789↑↓,%+-·.'
+    const allCells = new Set<string>()
+    for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+      const entry = getRayLabelGlyphEntry(character, 'semibold')!
+      const cellKey = `${entry.column},${entry.row}`
+      expect(allCells.has(cellKey), `célula duplicada para semibold ${character}`).toBe(false)
+      allCells.add(cellKey)
+    }
+    for (const character of metricCharacters) {
+      const entry = getRayLabelGlyphEntry(character, 'medium')
+      expect(entry, `glifo ausente para métrica: ${character}`).not.toBeNull()
+      const cellKey = `${entry!.column},${entry!.row}`
+      expect(allCells.has(cellKey), `célula duplicada para medium ${character}`).toBe(false)
+      allCells.add(cellKey)
+    }
+    expect(usedCells.size).toBeGreaterThan(0)
+  })
+
+  it('centraliza a faixa de caracteres no ponto zero, cresce revealOrder da esquerda para a direita e cabe no limite de instâncias', () => {
+    const advancePx = 8
+    const result = composeRayLabelGlyphs('DOGE', 7.19, advancePx)
+    // D O G E ↑ 7 , 1 9 % = 10 glifos visíveis (sem desperdiçar quad em espaço).
+    expect(result.glyphs).toHaveLength(10)
+    expect(result.glyphs.slice(0, 4).every(item => item.tone === 'asset')).toBe(true)
+    expect(result.glyphs.slice(4).every(item => item.tone === 'up')).toBe(true)
+    // Centro geométrico do texto próximo a zero.
+    const firstCenter = result.glyphs[0]!.offsetAlong
+    const lastCenter = result.glyphs[result.glyphs.length - 1]!.offsetAlong
+    expect(firstCenter + lastCenter).toBeCloseTo(0, 4)
+    expect(result.glyphs[0]!.revealOrder).toBe(0)
+    expect(result.glyphs[result.glyphs.length - 1]!.revealOrder).toBe(1)
+    for (let index = 1; index < result.glyphs.length; index++) {
+      expect(result.glyphs[index]!.offsetAlong).toBeGreaterThan(result.glyphs[index - 1]!.offsetAlong)
+      expect(result.glyphs[index]!.revealOrder).toBeGreaterThan(result.glyphs[index - 1]!.revealOrder)
+    }
+    expect(result.capsuleWidthPx).toBeCloseTo(result.totalWidthPx + RAY_LABEL_HORIZONTAL_PADDING_PX * 2, 5)
+
+    // Maior nome da carteira com variação extrema ainda cabe em MAX_GLYPHS_PER_LABEL.
+    const longest = composeRayLabelGlyphs('MARSCOIN', -1234.56, advancePx)
+    expect(longest.glyphs.length).toBeLessThanOrEqual(MAX_GLYPHS_PER_LABEL)
+    expect(longest.glyphs.slice(8).every(item => item.tone === 'down')).toBe(true)
+    // Texto sintético acima do teto é truncado com segurança em MAX_GLYPHS_PER_LABEL.
+    const overflow = composeRayLabelGlyphs('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 999999.99, advancePx)
+    expect(overflow.glyphs).toHaveLength(MAX_GLYPHS_PER_LABEL)
+  })
+
+  it('tinge o ativo com a cor do raio e pinta variações em verde e vermelho luminosos', () => {
+    const greenRay = getRayLabelInk('asset', [0.7, 0.93, 0.52])
+    const pinkRay = getRayLabelInk('asset', [0.94, 0.63, 0.71])
+    expect(greenRay[1]).toBeGreaterThan(pinkRay[1])
+    expect(pinkRay[0]).toBeGreaterThan(greenRay[0])
+    expect(Math.min(...greenRay)).toBeGreaterThan(0.7)
+
+    const upInk = getRayLabelInk('up', [0.5, 0.5, 0.5])
+    const downInk = getRayLabelInk('down', [0.5, 0.5, 0.5])
+    expect(upInk[1]).toBeGreaterThan(upInk[0])
+    expect(downInk[0]).toBeGreaterThan(downInk[1])
+  })
+})

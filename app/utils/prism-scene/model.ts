@@ -438,3 +438,171 @@ export function getScatterGrid(width: number, height: number, cell: number) {
   return { columns, rows, count: columns * rows }
 }
 
+/** Número máximo de etiquetas integradas ao feixe (3 maiores altas + 3 maiores quedas). */
+export const MAX_RAY_LABELS = 6
+
+const DEFAULT_LABEL_COLUMNS = [0.54, 0.69, 0.82] as const
+const FALLBACK_LABEL_COLUMNS = [0.61, 0.75] as const
+
+export interface RayLabelCandidate {
+  index: number
+  /** Dois pontos do trecho visível do raio em px CSS (y para baixo) e as distâncias/profundidades 3D correspondentes. */
+  x1: number
+  y1: number
+  distance1: number
+  depth1: number
+  x2: number
+  y2: number
+  distance2: number
+  depth2: number
+  /** Largura total da cápsula da etiqueta (texto + folga horizontal), em px CSS. */
+  width: number
+}
+
+export interface RayLabelLayoutOptions {
+  viewportWidth: number
+  viewportHeight: number
+  capsuleHeight: number
+  minLeftFraction?: number
+  rightMarginPx?: number
+  edgeMarginPx?: number
+  paddingPx?: number
+  columnFractions?: readonly number[]
+}
+
+export interface RayLabelPlacement {
+  index: number
+  centerX: number
+  centerY: number
+  angle: number
+  worldDistance: number
+  halfLength: number
+  halfHeight: number
+}
+
+/** Ângulo do segmento na tela (px CSS, y para baixo), virado para o texto ler sempre da esquerda para a direita. */
+function getReadableSegmentAngle(x1: number, y1: number, x2: number, y2: number): number {
+  const angle = Math.atan2(y2 - y1, x2 - x1)
+  if (angle > Math.PI / 2) return angle - Math.PI
+  return angle < -Math.PI / 2 ? angle + Math.PI : angle
+}
+
+/** Teste de separação (SAT 2D) entre duas cápsulas orientadas com folga mínima `paddingPx`. */
+function hasOrientedBoxOverlap(first: RayLabelPlacement, second: RayLabelPlacement, paddingPx: number): boolean {
+  const margin = paddingPx * 0.5
+  const firstHalfLength = first.halfLength + margin
+  const firstHalfHeight = first.halfHeight + margin
+  const secondHalfLength = second.halfLength + margin
+  const secondHalfHeight = second.halfHeight + margin
+
+  const firstCos = Math.cos(first.angle)
+  const firstSin = Math.sin(first.angle)
+  const secondCos = Math.cos(second.angle)
+  const secondSin = Math.sin(second.angle)
+
+  const deltaX = second.centerX - first.centerX
+  const deltaY = second.centerY - first.centerY
+
+  const axes: readonly [number, number][] = [
+    [firstCos, firstSin],
+    [-firstSin, firstCos],
+    [secondCos, secondSin],
+    [-secondSin, secondCos],
+  ]
+
+  for (const [axisX, axisY] of axes) {
+    const centerDistance = Math.abs(deltaX * axisX + deltaY * axisY)
+    const firstProjection =
+      Math.abs(firstCos * axisX + firstSin * axisY) * firstHalfLength
+      + Math.abs(-firstSin * axisX + firstCos * axisY) * firstHalfHeight
+    const secondProjection =
+      Math.abs(secondCos * axisX + secondSin * axisY) * secondHalfLength
+      + Math.abs(-secondSin * axisX + secondCos * axisY) * secondHalfHeight
+    if (centerDistance > firstProjection + secondProjection) return false
+  }
+  return true
+}
+
+/**
+ * Distribui até MAX_RAY_LABELS etiquetas diretamente sobre os raios do espectro em faixas escalonadas
+ * na metade direita da tela, garantindo margem segura nas bordas, ângulo sempre legível, distância 3D
+ * exata para sincronizar os candles e ausência total de sobreposição entre cápsulas rotacionadas.
+ */
+export function composeRayLabelLayout(candidates: readonly RayLabelCandidate[], options: RayLabelLayoutOptions): RayLabelPlacement[] {
+  const {
+    viewportWidth,
+    viewportHeight,
+    capsuleHeight,
+    minLeftFraction = 0.47,
+    rightMarginPx = 54,
+    edgeMarginPx = 56,
+    paddingPx = 10,
+    columnFractions = DEFAULT_LABEL_COLUMNS,
+  } = options
+
+  if (viewportWidth <= 0 || viewportHeight <= 0 || capsuleHeight <= 0 || columnFractions.length === 0) return []
+
+  const minLeft = viewportWidth * minLeftFraction
+  const maxRight = viewportWidth - rightMarginPx
+  const halfHeight = capsuleHeight * 0.5
+  const placements: RayLabelPlacement[] = []
+
+  for (let order = 0; order < candidates.length && placements.length < MAX_RAY_LABELS; order++) {
+    const candidate = candidates[order]!
+    if (!Number.isFinite(candidate.x1) || !Number.isFinite(candidate.y1) || !Number.isFinite(candidate.x2) || !Number.isFinite(candidate.y2)) continue
+    const spanX = candidate.x2 - candidate.x1
+    if (Math.abs(spanX) < 1e-3 || !Number.isFinite(candidate.width) || candidate.width <= 0) continue
+
+    const angle = getReadableSegmentAngle(candidate.x1, candidate.y1, candidate.x2, candidate.y2)
+    const cosAngle = Math.cos(angle)
+    const sinAngle = Math.sin(angle)
+    const halfLength = candidate.width * 0.5
+    const projectedHalfX = Math.abs(cosAngle) * halfLength + Math.abs(sinAngle) * halfHeight
+    const projectedHalfY = Math.abs(sinAngle) * halfLength + Math.abs(cosAngle) * halfHeight
+
+    const minCenterX = minLeft + projectedHalfX
+    const maxCenterX = maxRight - projectedHalfX
+    if (minCenterX > maxCenterX) continue
+
+    const segmentMinX = Math.min(candidate.x1, candidate.x2)
+    const segmentMaxX = Math.max(candidate.x1, candidate.x2)
+    const primaryStart = order % columnFractions.length
+    const triedFractions: number[] = []
+    for (let offset = 0; offset < columnFractions.length; offset++) {
+      triedFractions.push(columnFractions[(primaryStart + offset) % columnFractions.length]!)
+    }
+    if (columnFractions === DEFAULT_LABEL_COLUMNS) {
+      for (const fallback of FALLBACK_LABEL_COLUMNS) triedFractions.push(fallback)
+    }
+
+    const triedCenters = new Set<number>()
+    for (const fraction of triedFractions) {
+      const centerX = clamp(viewportWidth * fraction, minCenterX, maxCenterX)
+      const quantized = Math.round(centerX * 10)
+      if (triedCenters.has(quantized)) continue
+      triedCenters.add(quantized)
+
+      if (centerX < segmentMinX || centerX > segmentMaxX) continue
+      const progress = (centerX - candidate.x1) / spanX
+      const centerY = candidate.y1 + progress * (candidate.y2 - candidate.y1)
+      if (!Number.isFinite(centerY)) continue
+      if (centerY - projectedHalfY < edgeMarginPx || centerY + projectedHalfY > viewportHeight - edgeMarginPx) continue
+
+      const placement: RayLabelPlacement = {
+        index: candidate.index,
+        centerX,
+        centerY,
+        angle,
+        worldDistance: getBeamWorldDistance(progress, candidate.distance1, candidate.distance2, candidate.depth1, candidate.depth2),
+        halfLength,
+        halfHeight,
+      }
+      if (placements.some(existing => hasOrientedBoxOverlap(existing, placement, paddingPx))) continue
+      placements.push(placement)
+      break
+    }
+  }
+
+  return placements
+}
+

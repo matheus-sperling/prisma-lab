@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, SCATTER_SIMULATION_FRAGMENT,
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
+  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, SCATTER_SIMULATION_FRAGMENT,
   SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from '../app/utils/prism-scene/shaders'
 
@@ -27,7 +28,7 @@ describe('fundo da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -79,7 +80,7 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([
       'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
-      'uExitImpactWorldRadius', 'uExitDirection',
+      'uExitImpactWorldRadius', 'uExitDirection', 'uLabelRects', 'uLabelMetrics',
     ]))
     expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
@@ -107,6 +108,38 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('exitImpact > spectrumLight')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('varying float vLevel')
     expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('varying float vLevel')
+  })
+
+  it('abre um canal óptico limpo na grade ASCII ao redor de cada etiqueta e conecta as pontas do raio', () => {
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uLabelRects')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uLabelMetrics')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelClear')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelBridge')
+  })
+})
+
+describe('etiquetas das moedas integradas ao feixe em WebGL', () => {
+  it('declara os uniforms e atributos instanciados sem palavras reservadas nem redeclaração', () => {
+    expect(getUniforms(LABEL_GLYPH_VERTEX)).toEqual(expect.arrayContaining([
+      'uState', 'uCandleData', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uTime', 'uRayCount',
+    ]))
+    expect(getUniforms(LABEL_GLYPH_FRAGMENT)).toEqual(expect.arrayContaining(['uAtlas']))
+    for (const attributeName of ['aHome', 'aAxis', 'aSize', 'aUvRect', 'aInk', 'aPulse']) {
+      expect(LABEL_GLYPH_VERTEX).toMatch(new RegExp(`attribute\\s+vec[234]\\s+${attributeName}\\b`))
+    }
+    for (const source of [LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+    expect(LABEL_GLYPH_VERTEX).not.toMatch(/attribute\s+vec[234]\s+(position|uv)\b/)
+  })
+
+  it('compartilha o sopro do cursor, sincroniza o brilho com os candles e combina núcleo e halo do atlas', () => {
+    expect(LABEL_GLYPH_VERTEX).toContain('texture2D(uState')
+    expect(LABEL_GLYPH_VERTEX).toContain('uGrid * uCell')
+    expect(LABEL_GLYPH_VERTEX).toContain('texture2D(uCandleData')
+    expect(LABEL_GLYPH_VERTEX).toContain('CANDLE_SLOTS')
+    expect(LABEL_GLYPH_FRAGMENT).toContain('texture2D(uAtlas')
+    expect(LABEL_GLYPH_FRAGMENT).toContain('.rg')
   })
 })
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
   getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS, type CameraPose, type Vector3,
+  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS,
+  MAX_RAY_LABELS, composeRayLabelLayout, type CameraPose, type RayLabelCandidate, type RayLabelPlacement, type Vector3,
 } from '../app/utils/prism-scene/model'
 
 const stopProgress = (stop: number) => stop / (STOP_COUNT - 1)
@@ -584,5 +585,134 @@ describe('candles correndo pelos raios', () => {
   it('a vela quase parada ainda aparece', () => {
     const texels = composeCandleTexels([[{ open: 100, close: 110 }, { open: 110, close: 110 }]])
     expect(texels[0]).toBe(Math.round(0.22 * 255))
+  })
+})
+
+describe('posicionamento sem colisão das etiquetas ao longo dos raios', () => {
+  function getCorners(placement: RayLabelPlacement) {
+    const cosAngle = Math.cos(placement.angle)
+    const sinAngle = Math.sin(placement.angle)
+    return [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([signX, signY]) => ({
+      x: placement.centerX + cosAngle * signX! * placement.halfLength - sinAngle * signY! * placement.halfHeight,
+      y: placement.centerY + sinAngle * signX! * placement.halfLength + cosAngle * signY! * placement.halfHeight,
+    }))
+  }
+
+  function hasCollision(first: RayLabelPlacement, second: RayLabelPlacement) {
+    const axes = [first.angle, first.angle + Math.PI / 2, second.angle, second.angle + Math.PI / 2]
+      .map(angle => ({ x: Math.cos(angle), y: Math.sin(angle) }))
+    const firstCorners = getCorners(first)
+    const secondCorners = getCorners(second)
+    for (const axis of axes) {
+      const firstProjections = firstCorners.map(point => point.x * axis.x + point.y * axis.y)
+      const secondProjections = secondCorners.map(point => point.x * axis.x + point.y * axis.y)
+      if (Math.max(...firstProjections) < Math.min(...secondProjections) || Math.max(...secondProjections) < Math.min(...firstProjections)) {
+        return false
+      }
+    }
+    return true
+  }
+
+  it('distribui as etiquetas em faixas escalonadas no raio, mantendo ângulo legível e distância 3D exata', () => {
+    const candidates: RayLabelCandidate[] = [
+      { index: 4, x1: 200, y1: 180, distance1: 4, depth1: 5, x2: 1400, y2: 360, distance2: 45, depth2: 36, width: 130 },
+      // Segmento invertido (x2 < x1): o ângulo devolvido ainda precisa ficar entre -pi/2 e pi/2.
+      { index: 18, x1: 1400, y1: 620, distance1: 45, depth1: 36, x2: 200, y2: 410, distance2: 4, depth2: 5, width: 140 },
+      { index: 31, x1: 200, y1: 640, distance1: 4, depth1: 5, x2: 1400, y2: 860, distance2: 45, depth2: 36, width: 120 },
+    ]
+    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 22 })
+    expect(placements).toHaveLength(3)
+    expect(MAX_RAY_LABELS).toBe(6)
+    // Três colunas distintas nas três primeiras etiquetas.
+    expect(Math.abs(placements[0]!.centerX - placements[1]!.centerX)).toBeGreaterThan(100)
+    expect(Math.abs(placements[1]!.centerX - placements[2]!.centerX)).toBeGreaterThan(100)
+    // A etiqueta 18 cai exatamente sobre a reta do raio e recupera a distância 3D pela projeção perspectiva.
+    const second = placements[1]!
+    const expectedProgress = (second.centerX - 1400) / (200 - 1400)
+    expect(second.centerY).toBeCloseTo(620 + expectedProgress * (410 - 620), 4)
+    expect(second.angle).toBeGreaterThan(-Math.PI / 2)
+    expect(second.angle).toBeLessThan(Math.PI / 2)
+    expect(second.worldDistance).toBeCloseTo(getBeamWorldDistance(expectedProgress, 45, 4, 36, 5), 4)
+  })
+
+  it('evita colisão quando quatro raios vizinhos disputam espaço na mesma faixa vertical', () => {
+    const candidates: RayLabelCandidate[] = [0, 1, 2, 3].map(offset => ({
+      index: 10 + offset,
+      x1: 200,
+      y1: 360 + offset * 14,
+      distance1: 4,
+      depth1: 5,
+      x2: 1400,
+      y2: 500 + offset * 16,
+      distance2: 45,
+      depth2: 36,
+      width: 144,
+    }))
+    const placements = composeRayLabelLayout(candidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 24, paddingPx: 8 })
+    expect(placements.length).toBeGreaterThanOrEqual(3)
+    for (let first = 0; first < placements.length; first++) {
+      for (let second = first + 1; second < placements.length; second++) {
+        expect(hasCollision(placements[first]!, placements[second]!), `colisão entre ${first} e ${second}`).toBe(false)
+      }
+    }
+  })
+
+  it('mantém os quatro cantos da cápsula rotacionada dentro da área segura à direita do texto', () => {
+    const candidates: RayLabelCandidate[] = [
+      { index: 2, x1: 100, y1: 60, distance1: 4, depth1: 5, x2: 1300, y2: 140, distance2: 45, depth2: 36, width: 160 },
+      { index: 20, x1: 100, y1: 420, distance1: 4, depth1: 5, x2: 1300, y2: 540, distance2: 45, depth2: 36, width: 160 },
+    ]
+    const placements = composeRayLabelLayout(candidates, {
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      capsuleHeight: 24,
+      minLeftFraction: 0.47,
+      rightMarginPx: 54,
+      edgeMarginPx: 56,
+    })
+    expect(placements.length).toBeGreaterThan(0)
+    for (const placement of placements) {
+      for (const corner of getCorners(placement)) {
+        expect(corner.x).toBeGreaterThanOrEqual(1280 * 0.47 - 1e-4)
+        expect(corner.x).toBeLessThanOrEqual(1280 - 54 + 1e-4)
+        expect(corner.y).toBeGreaterThanOrEqual(56 - 1e-4)
+        expect(corner.y).toBeLessThanOrEqual(800 - 56 + 1e-4)
+      }
+    }
+  })
+
+  it('omite etiquetas que não cabem sem sobreposição ou ficam fora da tela', () => {
+    const candidates: RayLabelCandidate[] = [
+      // Raio fora da altura segura.
+      { index: 0, x1: 200, y1: 12, distance1: 4, depth1: 5, x2: 1400, y2: 20, distance2: 45, depth2: 36, width: 130 },
+      // Dois raios exatamente idênticos numa janela muito estreita onde só cabe uma etiqueta.
+      { index: 1, x1: 300, y1: 400, distance1: 4, depth1: 5, x2: 760, y2: 420, distance2: 45, depth2: 36, width: 220 },
+      { index: 2, x1: 300, y1: 400, distance1: 4, depth1: 5, x2: 760, y2: 420, distance2: 45, depth2: 36, width: 220 },
+    ]
+    const placements = composeRayLabelLayout(candidates, { viewportWidth: 760, viewportHeight: 720, capsuleHeight: 24 })
+    expect(placements.map(item => item.index)).toEqual([1])
+  })
+
+  it('respeita o teto MAX_RAY_LABELS e devolve vazio para tela ou largura inválidas', () => {
+    const manyCandidates: RayLabelCandidate[] = Array.from({ length: 10 }, (_, index) => ({
+      index,
+      x1: 200,
+      y1: 120 + index * 65,
+      distance1: 4,
+      depth1: 5,
+      x2: 1400,
+      y2: 170 + index * 65,
+      distance2: 45,
+      depth2: 36,
+      width: 120,
+    }))
+    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 16 })).toHaveLength(MAX_RAY_LABELS)
+    expect(composeRayLabelLayout(manyCandidates, { viewportWidth: 0, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
+    expect(composeRayLabelLayout([{ ...manyCandidates[0]!, width: Number.NaN }], { viewportWidth: 1440, viewportHeight: 900, capsuleHeight: 16 })).toEqual([])
   })
 })

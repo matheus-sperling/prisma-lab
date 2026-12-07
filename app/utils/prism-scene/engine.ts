@@ -2,14 +2,16 @@
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, um raio por moeda. No espectro o mercado move o leque:
 // cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges) e por ele correm os
-// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); a página põe as etiquetas
-// ao longo dos raios e o cartão do raio sob o cursor onde a cena manda (onMarks). A rolagem move a câmera
-// (setProgress), o prisma gira para o cursor e o cursor em movimento sopra os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho
-// enquanto a aba está visível. Este é o único arquivo
-// que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
+// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); as etiquetas das maiores
+// altas e quedas nascem dentro do próprio leque em WebGL (abrindo um canal na grade ASCII e voando
+// com o mesmo sopro do cursor), enquanto a página só mostra o cartão do raio sob o cursor (onMarks).
+// A rolagem move a câmera (setProgress), o prisma gira para o cursor e o cursor em movimento sopra
+// os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho enquanto a aba está visível.
+// Este é o único arquivo que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, Color, DataTexture, DoubleSide,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
+  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, DataTexture, DoubleSide, DynamicDrawUsage,
+  ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
+  LinearFilter, LinearMipmapLinearFilter, Material, Matrix3, Matrix4, Mesh, MeshBasicMaterial,
   MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
@@ -19,14 +21,19 @@ import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
-  LIQUID_AMPLITUDE, MAX_POINTER_SPEED, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
+  LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
   INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
-  CANDLE_SLOTS, composeCandleTexels, getRayMarket,
-  type CandleInput, type QualityTier, type RayMarket,
+  CANDLE_SLOTS, composeCandleTexels, composeRayLabelLayout, getRayMarket,
+  type CandleInput, type QualityTier, type RayLabelCandidate, type RayMarket,
 } from './model'
 import {
-  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT, LIGHT_VERTEX,
+  MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_QUAD_SCALE,
+  composeRayLabelGlyphs, getRayLabelInk, renderRayLabelAtlasCanvas,
+} from './ray-label-atlas'
+import {
+  ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
+  LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
 
@@ -34,14 +41,10 @@ import {
 const RAY_SCAN_START = 1.5
 const RAY_SCAN_GROWTH = 1.25
 const RAY_FAR_DISTANCE = 45
-/**
- * Etiquetas das maiores altas e quedas, escritas ao longo do raio: duas colunas alternadas (fração da
- * largura) para vizinhas não se encostarem, espaço que a etiqueta precisa à direita e margem de cima e de baixo (px CSS).
- */
-const LABEL_COLUMNS_X = [0.6, 0.76]
-const LABEL_WIDTH_PX = 190
-const LABEL_EDGE_PX = 56
-const LABELS_PER_SIDE = 3
+/** Quantidade de moedas destacadas por lado (maiores altas e maiores quedas). */
+const LABELS_PER_SIDE = MAX_RAY_LABELS / 2
+/** Oito números por raio projetado: x1, y1, distância1, profundidade1, x2, y2, distância2, profundidade2. */
+const RAY_LINE_STRIDE = 8
 /** Cursor a até esta distância (px CSS) do raio o escolhe; à esquerda desta fração da largura está o texto. */
 const HOVER_RADIUS_PX = 9
 const HOVER_MIN_X = 0.45
@@ -51,10 +54,10 @@ const MARKET_FADE_OUT_STOP = 3.6
 const MARKET_FADE_STOPS = 0.45
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
-/** Ordem de desenho: a luz (feixe, leque, pontos) depois do prisma. */
-const LIGHT_RENDER_ORDER = 1
-/** O prisma em ASCII entra depois do fundo e antes da luz. */
+/** Ordem de desenho: prisma -> luz do feixe e do leque -> etiquetas luminosas no leque -> véu do texto. */
 const PRISM_RENDER_ORDER = 0
+const LIGHT_RENDER_ORDER = 1
+const LABEL_RENDER_ORDER = 2
 // O véu do lado do texto vem depois de tudo.
 const VEIL_RENDER_ORDER = 10
 /** Fração da resolução da tela em que o cromo é renderizado antes de virar ASCII (uma amostra por célula basta). */
@@ -129,8 +132,8 @@ const NARROW_FOCUS_SCALE = 0.5
  * PORTFOLIO e dos raios) e o ângulo do raio ali (radianos, no sentido da tela).
  */
 export interface SceneMark { index: number; x: number; y: number; angle: number }
-/** O que a página desenha sobre o leque: opacidade geral 0..1, etiquetas das maiores altas e quedas e o raio sob o cursor. */
-export interface SceneMarks { opacity: number; labels: SceneMark[]; hover: SceneMark | null }
+/** O que a página desenha sobre o leque: opacidade geral 0..1 e o raio sob o cursor (as etiquetas vivem no WebGL). */
+export interface SceneMarks { opacity: number; hover: SceneMark | null }
 
 export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
 
@@ -154,7 +157,7 @@ export class PrismScene {
   private spectrumDepth!: Mesh
   private spectrumParticles!: ShaderMaterial
   private spectrumPoints!: Points
-  /** As duas camadas de glifos (prisma e leque): mesma grade, mesmo sopro. */
+  /** Camadas que compartilham a grade de glifos e o sopro do cursor (prisma, leque, feixe e etiquetas). */
   private glyphMaterials: ShaderMaterial[] = []
   /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
   private scatterTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
@@ -219,13 +222,35 @@ export class PrismScene {
   /** Mercado no leque: um texel por raio, lido pelo shader do leque (ver FAN_FRAGMENT). */
   private rayData = new DataTexture(new Uint8Array(this.rays.length * 4), this.rays.length, 1, RGBAFormat)
   private rayMarket: RayMarket = getRayMarket(this.rays.map(() => null))
+  private rayChangeValues: (number | null)[] = this.rays.map(() => null)
   private hoveredRay = -1
-  /** Cada raio na tela é uma reta: dois pontos dela (px CSS) por raio, ou NaN se não aparece. */
-  private rayLines = new Float32Array(this.rays.length * 4)
+  /** Cada raio projetado na tela guarda dois pontos (px CSS) + distância e profundidade 3D. */
+  private rayLines = new Float32Array(this.rays.length * RAY_LINE_STRIDE)
   private rayPoint = new Vector3()
   /** Candles das últimas 24 h de cada moeda, uma linha por raio (ver composeCandleTexels). */
   private candleData = new DataTexture(new Uint8Array(this.rays.length * CANDLE_SLOTS * 4), CANDLE_SLOTS, this.rays.length, RGBAFormat)
-  private marks: SceneMarks = { opacity: 0, labels: [], hover: null }
+  /** Etiquetas integradas ao leque em WebGL: atlas de 2 canais e quads instanciados por caractere. */
+  private labelAtlas?: CanvasTexture
+  private labelAdvanceRatio = 0.62
+  private labelGeometry!: InstancedBufferGeometry
+  private labelMaterial!: ShaderMaterial
+  private labelMesh!: Mesh
+  private labelHomeData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 2)
+  private labelAxisData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 2)
+  private labelSizeData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 2)
+  private labelUvData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 4)
+  private labelInkData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 3)
+  private labelPulseData = new Float32Array(MAX_LABEL_GLYPH_INSTANCES * 4)
+  private labelHomeAttribute!: InstancedBufferAttribute
+  private labelAxisAttribute!: InstancedBufferAttribute
+  private labelSizeAttribute!: InstancedBufferAttribute
+  private labelUvAttribute!: InstancedBufferAttribute
+  private labelInkAttribute!: InstancedBufferAttribute
+  private labelPulseAttribute!: InstancedBufferAttribute
+  private labelRects = Array.from({ length: MAX_RAY_LABELS }, () => new Vector4())
+  private labelMetrics = Array.from({ length: MAX_RAY_LABELS }, () => new Vector4())
+  private marks: SceneMarks = { opacity: 0, hover: null }
+  private isDisposed = false
   private progress = 0
   private isReduced: boolean
   private isVisible = !document.hidden
@@ -295,6 +320,7 @@ export class PrismScene {
     this.buildPrism()
     this.buildBeam()
     this.buildRays()
+    this.buildRayLabels()
     this.buildVeil()
   }
 
@@ -463,6 +489,8 @@ export class PrismScene {
         uExitFaceVOffset: { value: EXIT_FACE_V_OFFSET },
         uExitImpactWorldRadius: { value: IMPACT_RADIUS },
         uExitDirection: { value: new Vector2(1, 0) },
+        uLabelRects: { value: this.labelRects },
+        uLabelMetrics: { value: this.labelMetrics },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -797,10 +825,111 @@ export class PrismScene {
   }
 
   /**
+   * Etiquetas das moedas integradas ao leque em WebGL: uma malha instanciada de quads rotacionados
+   * no ângulo de cada raio, usando um atlas de dois canais em Geist Mono (núcleo + halo óptico) e a
+   * mesma simulação de sopro do cursor dos glifos ASCII.
+   */
+  private buildRayLabels() {
+    const baseQuad = new PlaneGeometry(1, 1)
+    const geometry = this.track(new InstancedBufferGeometry())
+    geometry.index = baseQuad.index
+    geometry.setAttribute('position', baseQuad.attributes.position!)
+    geometry.setAttribute('uv', baseQuad.attributes.uv!)
+    baseQuad.dispose()
+
+    const createDynamicAttribute = (buffer: Float32Array, itemSize: number) => {
+      const attribute = new InstancedBufferAttribute(buffer, itemSize)
+      attribute.setUsage(DynamicDrawUsage)
+      return attribute
+    }
+
+    this.labelHomeAttribute = createDynamicAttribute(this.labelHomeData, 2)
+    this.labelAxisAttribute = createDynamicAttribute(this.labelAxisData, 2)
+    this.labelSizeAttribute = createDynamicAttribute(this.labelSizeData, 2)
+    this.labelUvAttribute = createDynamicAttribute(this.labelUvData, 4)
+    this.labelInkAttribute = createDynamicAttribute(this.labelInkData, 3)
+    this.labelPulseAttribute = createDynamicAttribute(this.labelPulseData, 4)
+
+    geometry.setAttribute('aHome', this.labelHomeAttribute)
+    geometry.setAttribute('aAxis', this.labelAxisAttribute)
+    geometry.setAttribute('aSize', this.labelSizeAttribute)
+    geometry.setAttribute('aUvRect', this.labelUvAttribute)
+    geometry.setAttribute('aInk', this.labelInkAttribute)
+    geometry.setAttribute('aPulse', this.labelPulseAttribute)
+    geometry.instanceCount = 0
+
+    this.labelGeometry = geometry
+    this.rebuildLabelAtlas()
+
+    this.labelMaterial = this.track(new ShaderMaterial({
+      vertexShader: LABEL_GLYPH_VERTEX,
+      fragmentShader: LABEL_GLYPH_FRAGMENT,
+      uniforms: {
+        uState: { value: null },
+        uCandleData: { value: this.candleData },
+        uAtlas: { value: this.labelAtlas },
+        uGrid: { value: new Vector2(1, 1) },
+        uResolution: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uScatterAmount: { value: 0 },
+        uTime: { value: 0 },
+        uRayCount: { value: this.rays.length },
+      },
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    this.animated.push(this.labelMaterial)
+    this.glyphMaterials.push(this.labelMaterial)
+
+    this.labelMesh = new Mesh(this.labelGeometry, this.labelMaterial)
+    this.labelMesh.frustumCulled = false
+    this.labelMesh.renderOrder = LABEL_RENDER_ORDER
+    this.scene.add(this.labelMesh)
+
+    this.watchLabelFonts()
+  }
+
+  private getLabelFontFamily() {
+    const computed = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
+    return computed || "'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace"
+  }
+
+  private rebuildLabelAtlas() {
+    const { canvas, advanceRatio } = renderRayLabelAtlasCanvas(this.getLabelFontFamily())
+    const texture = new CanvasTexture(canvas)
+    texture.minFilter = LinearMipmapLinearFilter
+    texture.magFilter = LinearFilter
+    texture.generateMipmaps = true
+    texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
+    texture.needsUpdate = true
+    this.labelAtlas?.dispose()
+    this.labelAtlas = texture
+    this.labelAdvanceRatio = advanceRatio
+    if (this.labelMaterial) this.labelMaterial.uniforms.uAtlas!.value = texture
+  }
+
+  /** Reconstrói o atlas assim que a Geist Mono terminar de carregar no navegador. */
+  private watchLabelFonts() {
+    if (!document.fonts) return
+    const primaryFamily = this.getLabelFontFamily().split(',')[0]!.replaceAll(/["']/g, '').trim()
+    const faces = [...document.fonts].filter(face => face.family.replaceAll(/["']/g, '') === primaryFamily && face.status !== 'loaded')
+    if (faces.length === 0) return
+    void Promise.allSettled(faces.map(face => face.load())).then(() => {
+      if (this.isDisposed) return
+      this.rebuildLabelAtlas()
+      this.needsRender = true
+      this.requestFrame()
+    })
+  }
+
+  /**
    * Variação de 24 h de cada moeda, na ordem dos raios (`null` = sem cotação ainda). Vira o brilho e
    * a cor de cada raio no leque e escolhe as maiores altas e quedas para as etiquetas.
    */
   setRayChanges(changes: readonly (number | null)[]) {
+    this.rayChangeValues = [...changes]
     this.rayMarket = getRayMarket(changes, LABELS_PER_SIDE)
     this.writeRayData()
     this.needsRender = true
@@ -829,62 +958,80 @@ export class PrismScene {
 
   /**
    * Cada raio projetado na tela é uma reta. Guarda dois pontos dela, ambos na frente da câmera (o
-   * começo do raio pode ficar atrás dela): o primeiro achado andando pelo raio e um bem mais longe.
+   * começo do raio pode ficar atrás dela), junto com a distância 3D a partir da saída e a profundidade
+   * na câmera para sincronizar os candles com as etiquetas.
    */
   private projectRays(width: number, height: number) {
     // A raiz do leque acompanha a face de saída do prisma girado (placeExitImpact).
     const exit = this.fan.position
     this.camera.updateMatrixWorld()
+    const getDepth = (point: Vector3) => -this.cameraSpace.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
     this.rays.forEach((ray, index) => {
       const direction = new Vector3(...ray.direction)
-      const project = (distance: number) => this.rayPoint.copy(exit).addScaledVector(direction, distance).project(this.camera).z < 1
+      const sampleAt = (distance: number) => {
+        this.rayPoint.copy(exit).addScaledVector(direction, distance)
+        const depth = getDepth(this.rayPoint)
+        if (depth <= MIN_BEAM_DEPTH) return null
+        this.rayPoint.project(this.camera)
+        return {
+          x: (this.rayPoint.x * 0.5 + 0.5) * width,
+          y: (0.5 - this.rayPoint.y * 0.5) * height,
+          depth,
+        }
+      }
       let start = Number.NaN
       for (let distance = RAY_SCAN_START; distance < RAY_FAR_DISTANCE; distance *= RAY_SCAN_GROWTH) {
-        if (project(distance)) {
+        if (sampleAt(distance)) {
           start = distance * RAY_SCAN_GROWTH
           break
         }
       }
-      const offset = index * 4
-      if (!Number.isFinite(start) || !project(start)) {
-        this.rayLines.fill(Number.NaN, offset, offset + 4)
+      const offset = index * RAY_LINE_STRIDE
+      const first = Number.isFinite(start) ? sampleAt(start) : null
+      const farDistance = Math.max(RAY_FAR_DISTANCE, start * 2)
+      const second = first ? sampleAt(farDistance) : null
+      if (!first || !second) {
+        this.rayLines.fill(Number.NaN, offset, offset + RAY_LINE_STRIDE)
         return
       }
-      this.rayLines[offset] = (this.rayPoint.x * 0.5 + 0.5) * width
-      this.rayLines[offset + 1] = (0.5 - this.rayPoint.y * 0.5) * height
-      project(Math.max(RAY_FAR_DISTANCE, start * 2))
-      this.rayLines[offset + 2] = (this.rayPoint.x * 0.5 + 0.5) * width
-      this.rayLines[offset + 3] = (0.5 - this.rayPoint.y * 0.5) * height
+      this.rayLines[offset] = first.x
+      this.rayLines[offset + 1] = first.y
+      this.rayLines[offset + 2] = start
+      this.rayLines[offset + 3] = first.depth
+      this.rayLines[offset + 4] = second.x
+      this.rayLines[offset + 5] = second.y
+      this.rayLines[offset + 6] = farDistance
+      this.rayLines[offset + 7] = second.depth
     })
   }
 
   /** Ângulo do raio `index` na tela (radianos, y para baixo), virado para o texto nunca ficar de cabeça para baixo. */
   private getRayAngle(index: number) {
-    const offset = index * 4
-    const angle = Math.atan2(this.rayLines[offset + 3]! - this.rayLines[offset + 1]!, this.rayLines[offset + 2]! - this.rayLines[offset]!)
+    const offset = index * RAY_LINE_STRIDE
+    const angle = Math.atan2(this.rayLines[offset + 5]! - this.rayLines[offset + 1]!, this.rayLines[offset + 4]! - this.rayLines[offset]!)
     if (angle > Math.PI / 2) return angle - Math.PI
     return angle < -Math.PI / 2 ? angle + Math.PI : angle
   }
 
   /** Altura do raio `index` na tela na coluna `x` (px CSS), ou NaN se o trecho visível dele não passa por ali. */
   private getRayY(index: number, x: number) {
-    const offset = index * 4
+    const offset = index * RAY_LINE_STRIDE
     const x1 = this.rayLines[offset]!
     const y1 = this.rayLines[offset + 1]!
-    const x2 = this.rayLines[offset + 2]!
-    const y2 = this.rayLines[offset + 3]!
+    const x2 = this.rayLines[offset + 4]!
+    const y2 = this.rayLines[offset + 5]!
     if (!Number.isFinite(x1) || Math.abs(x2 - x1) < 1e-3 || (x - x1) * (x - x2) > 0) return Number.NaN
     return y1 + (x - x1) * (y2 - y1) / (x2 - x1)
   }
 
   /**
-   * O mercado no leque: quanto o dado manda no shader, as etiquetas das maiores altas e quedas (na
-   * ponta dos raios delas, afastadas o mínimo para não se sobrepor) e o raio sob o cursor, que acende.
+   * O mercado no leque: quanto o dado manda no shader, as cápsulas das etiquetas integradas ao
+   * próprio leque em WebGL (abrindo canal limpo na grade ASCII) e o raio sob o cursor, que acende.
    * No celular não há etiquetas nem cursor: o texto fica por cima da cena.
    */
   private placeMarks() {
-    const width = this.canvas.clientWidth || 1
-    const height = this.canvas.clientHeight || 1
+    const width = Math.max(1, this.cssSize.x)
+    const height = Math.max(1, this.cssSize.y)
     const stop = this.progress * (STOP_COUNT - 1)
     const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
     const visibility = Math.max(0, Math.min(1, (stop - MARKET_FADE_IN_STOP) / MARKET_FADE_STOPS + 1, (MARKET_FADE_OUT_STOP - stop) / MARKET_FADE_STOPS + 1)) * lightAmount
@@ -892,17 +1039,9 @@ export class PrismScene {
     this.fanMaterial.uniforms.uDataAmount!.value = hasData ? visibility : 0
     const marks = this.marks
     marks.opacity = this.narrowQuery.matches || !hasData ? 0 : visibility
-    marks.labels = []
     let hovered = -1
     if (marks.opacity > 0) {
       this.projectRays(width, height)
-      // Cada etiqueta fica em cima do próprio raio, no ângulo dele; vizinhas alternam de coluna.
-      this.rayMarket.labeled.forEach((index, order) => {
-        const x = Math.min(width * LABEL_COLUMNS_X[order % LABEL_COLUMNS_X.length]!, width - LABEL_WIDTH_PX)
-        const y = this.getRayY(index, x)
-        if (!Number.isFinite(y) || y < LABEL_EDGE_PX || y > height - LABEL_EDGE_PX) return
-        marks.labels.push({ index, x, y, angle: this.getRayAngle(index) })
-      })
       if (this.hasPointer && this.pointerClient.x > width * HOVER_MIN_X) {
         let nearest = HOVER_RADIUS_PX
         for (let index = 0; index < this.rays.length; index++) {
@@ -918,6 +1057,121 @@ export class PrismScene {
     if (hovered !== this.hoveredRay) {
       this.hoveredRay = hovered
       this.writeRayData()
+    }
+    this.updateRayLabelInstances(width, height, marks.opacity)
+  }
+
+  /** Atualiza as cápsulas de recorte no espectro e os caracteres instanciados de cada moeda destacada. */
+  private updateRayLabelInstances(width: number, height: number, opacity: number) {
+    for (let slot = 0; slot < MAX_RAY_LABELS; slot++) {
+      this.labelMetrics[slot]!.set(0, 0, 0, 0)
+    }
+    if (opacity <= 0.001) {
+      this.labelGeometry.instanceCount = 0
+      return
+    }
+    const advancePx = RAY_LABEL_FONT_SIZE_PX * this.labelAdvanceRatio
+    const composedByRay = new Map<number, ReturnType<typeof composeRayLabelGlyphs>>()
+    const candidates: RayLabelCandidate[] = []
+
+    for (const index of this.rayMarket.labeled) {
+      const coin = PORTFOLIO[index]
+      const change = this.rayChangeValues[index]
+      if (!coin || typeof change !== 'number' || !Number.isFinite(change)) continue
+      const offset = index * RAY_LINE_STRIDE
+      const x1 = this.rayLines[offset]!
+      if (!Number.isFinite(x1)) continue
+      const composed = composeRayLabelGlyphs(coin.asset, change, advancePx)
+      composedByRay.set(index, composed)
+      candidates.push({
+        index,
+        x1,
+        y1: this.rayLines[offset + 1]!,
+        distance1: this.rayLines[offset + 2]!,
+        depth1: this.rayLines[offset + 3]!,
+        x2: this.rayLines[offset + 4]!,
+        y2: this.rayLines[offset + 5]!,
+        distance2: this.rayLines[offset + 6]!,
+        depth2: this.rayLines[offset + 7]!,
+        width: composed.capsuleWidthPx,
+      })
+    }
+
+    const placements = composeRayLabelLayout(candidates, {
+      viewportWidth: width,
+      viewportHeight: height,
+      capsuleHeight: RAY_LABEL_CAPSULE_HEIGHT_PX,
+    })
+
+    const pixelRatio = this.renderer.getPixelRatio()
+    const scaleX = this.drawingSize.x / width
+    const scaleY = this.drawingSize.y / height
+    const quadSize = RAY_LABEL_FONT_SIZE_PX * RAY_LABEL_QUAD_SCALE * pixelRatio
+    const hasHover = this.hoveredRay >= 0
+    let glyphCount = 0
+
+    placements.forEach((placement, slot) => {
+      const composed = composedByRay.get(placement.index)
+      const ray = this.rays[placement.index]
+      if (!composed || !ray) return
+
+      const centerX = placement.centerX * scaleX
+      const centerY = this.drawingSize.y - placement.centerY * scaleY
+      // O ângulo em CSS cresce no sentido horário (y para baixo); no buffer WebGL (y para cima) inverte o seno.
+      const axisX = Math.cos(placement.angle)
+      const axisY = -Math.sin(placement.angle)
+      const isHovered = this.hoveredRay === placement.index
+      const highlight = hasHover ? (isHovered ? 1 : 0) : 0.25
+      const focusScale = hasHover ? (isHovered ? 1 : 0.45) : 1
+      const carveStrength = opacity * (0.72 + 0.28 * focusScale)
+
+      this.labelRects[slot]!.set(centerX, centerY, axisX, axisY)
+      this.labelMetrics[slot]!.set(placement.halfLength * pixelRatio, placement.halfHeight * pixelRatio, carveStrength, highlight)
+
+      for (const glyph of composed.glyphs) {
+        if (glyphCount >= MAX_LABEL_GLYPH_INSTANCES) break
+        const offsetAlong = glyph.offsetAlong * pixelRatio
+        const homeX = centerX + axisX * offsetAlong
+        const homeY = centerY + axisY * offsetAlong
+        // Revelação suave saindo do prisma ao longo do raio quando a parada do espectro entra.
+        const rawReveal = MathUtils.clamp(opacity * 1.45 - glyph.revealOrder * 0.45, 0, 1)
+        const glyphOpacity = rawReveal * rawReveal * (3 - 2 * rawReveal) * focusScale
+        const ink = getRayLabelInk(glyph.tone, ray.color)
+
+        const offset2 = glyphCount * 2
+        const offset3 = glyphCount * 3
+        const offset4 = glyphCount * 4
+
+        this.labelHomeData[offset2] = homeX
+        this.labelHomeData[offset2 + 1] = homeY
+        this.labelAxisData[offset2] = axisX
+        this.labelAxisData[offset2 + 1] = axisY
+        this.labelSizeData[offset2] = quadSize
+        this.labelSizeData[offset2 + 1] = quadSize
+        this.labelUvData[offset4] = glyph.entry.u0
+        this.labelUvData[offset4 + 1] = glyph.entry.v0
+        this.labelUvData[offset4 + 2] = glyph.entry.uWidth
+        this.labelUvData[offset4 + 3] = glyph.entry.vHeight
+        this.labelInkData[offset3] = ink[0]
+        this.labelInkData[offset3 + 1] = ink[1]
+        this.labelInkData[offset3 + 2] = ink[2]
+        this.labelPulseData[offset4] = placement.index
+        this.labelPulseData[offset4 + 1] = placement.worldDistance
+        this.labelPulseData[offset4 + 2] = glyphOpacity
+        this.labelPulseData[offset4 + 3] = highlight
+
+        glyphCount++
+      }
+    })
+
+    this.labelGeometry.instanceCount = glyphCount
+    if (glyphCount > 0) {
+      this.labelHomeAttribute.needsUpdate = true
+      this.labelAxisAttribute.needsUpdate = true
+      this.labelSizeAttribute.needsUpdate = true
+      this.labelUvAttribute.needsUpdate = true
+      this.labelInkAttribute.needsUpdate = true
+      this.labelPulseAttribute.needsUpdate = true
     }
   }
 
@@ -975,10 +1229,14 @@ export class PrismScene {
     }
   }
 
-  /** O cursor saiu da janela: o prisma volta devagar ao repouso. */
+  /** O cursor saiu da janela: o prisma volta devagar ao repouso e o destaque de hover apaga. */
   clearPointer() {
     this.hasPointer = false
     this.pointerVelocity.set(0, 0)
+    if (this.isReduced && this.marks.opacity > 0) {
+      this.needsRender = true
+      this.requestFrame()
+    }
   }
 
   setProgress(progress: number) {
@@ -1110,7 +1368,7 @@ export class PrismScene {
     return { stop: anchor.stop, strength }
   }
 
-  /** Avisa a página das etiquetas e do raio sob o cursor no quadro; apagado, avisa uma vez só. */
+  /** Avisa a página da visibilidade e do raio sob o cursor no quadro; apagado, avisa uma vez só. */
   private reportMarks() {
     if (!this.onMarks) return
     const hasMarks = this.marks.opacity > 0
@@ -1140,11 +1398,14 @@ export class PrismScene {
   }
 
   discard() {
+    this.isDisposed = true
     cancelAnimationFrame(this.frame)
     this.frame = 0
     this.observer?.disconnect()
     document.removeEventListener('visibilitychange', this.handleVisibility)
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
+    this.labelAtlas?.dispose()
+    this.labelAtlas = undefined
     const dispose = (object: unknown) => {
       if (object instanceof Mesh || object instanceof Points) {
         object.geometry?.dispose()

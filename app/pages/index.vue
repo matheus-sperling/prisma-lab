@@ -340,24 +340,18 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
 
 /**
  * Mercado no leque (parada do espectro): cada raio é uma moeda e brilha conforme a variação de 24 h
- * dela. A página só põe por cima as etiquetas das maiores altas e quedas e o cartão do raio sob o
- * cursor. A cena manda onde a cada quadro; os elementos são poucos e fixos no DOM e só mudam por
- * estilo, sem reatividade do Vue por quadro. O conteúdo (par, preço, variação) é do Vue e só muda
- * quando muda a moeda ou chega cotação nova.
+ * dela, com as etiquetas das maiores altas e quedas integradas à luz dentro do WebGL. A página só
+ * posiciona por cima o cartão do raio sob o cursor (elemento fixo no DOM, movido direto por estilo,
+ * sem reatividade do Vue por quadro).
  */
 const rayCoins = PORTFOLIO.map(coin => ({ symbol: coin.symbol, asset: coin.asset, pair: `${coin.asset}/USDT` }))
 const rayChanges = computed(() => rayCoins.map(({ symbol }) => tickers.value.get(symbol)?.changePercent ?? null))
-const LABEL_SLOT_COUNT = 6
 const SPARKLINE_WIDTH = 132
 const SPARKLINE_HEIGHT = 32
 let narrowQuery: MediaQueryList | undefined
 const marksLayer = ref<HTMLElement | null>(null)
 const hoverCard = ref<HTMLElement | null>(null)
-const labelElements: (HTMLElement | null)[] = []
-// Função de ref com o índice: refs de v-for em lista não garantem a ordem.
-function setLabelElement(element: unknown, slot: number) { labelElements[slot] = element instanceof HTMLElement ? element : null }
-/** Moeda de cada etiqueta e do cartão: só mudam quando muda quem está no topo ou sob o cursor. */
-const labelIndexes = ref<number[]>([])
+/** Moeda do cartão sob o cursor: só muda quando o cursor troca de raio. */
 const hoveredIndex = ref(-1)
 // Candles das últimas 24 h de cada moeda: correm pelos raios e desenham o gráfico do cartão.
 const { candles, loadCandles } = useHourlyCandles()
@@ -377,13 +371,6 @@ function handleSceneMarks(marks: SceneMarks) {
   const layer = marksLayer.value
   if (!layer) return
   layer.style.setProperty('--marks-opacity', marks.opacity.toFixed(3))
-  const indexes = marks.labels.map(label => label.index)
-  if (indexes.join() !== labelIndexes.value.join()) labelIndexes.value = indexes
-  marks.labels.forEach((label, slot) => {
-    const element = labelElements[slot]
-    // A etiqueta é escrita em cima do raio, no ângulo dele, como texto correndo na luz.
-    if (element) element.style.transform = `translate(${label.x.toFixed(1)}px, ${label.y.toFixed(1)}px) rotate(${label.angle.toFixed(4)}rad)`
-  })
   const hover = marks.opacity > 0 ? marks.hover : null
   if ((hover?.index ?? -1) !== hoveredIndex.value) hoveredIndex.value = hover?.index ?? -1
   const card = hoverCard.value
@@ -561,14 +548,7 @@ onBeforeUnmount(() => {
       <PrismSceneCanvas v-else :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
-        <!-- As maiores altas e quedas de agora, na ponta dos raios delas. -->
-        <span v-for="slot in LABEL_SLOT_COUNT" :key="slot" :ref="element => setLabelElement(element, slot - 1)" class="landing-mark" :class="{ 'is-shown': labelIndexes[slot - 1] !== undefined }">
-          <template v-if="rayCoins[labelIndexes[slot - 1] ?? -1] && tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)">
-            <span class="landing-mark-asset">{{ rayCoins[labelIndexes[slot - 1]!]!.asset }}</span>
-            <span :class="tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent >= 0 ? 'is-up' : 'is-down'">{{ tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent >= 0 ? '↑' : '↓' }} {{ percentFormat.format(tickers.get(rayCoins[labelIndexes[slot - 1]!]!.symbol)!.changePercent) }}%</span>
-          </template>
-        </span>
-        <!-- Cartão do raio sob o cursor. -->
+        <!-- Cartão do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <div ref="hoverCard" class="landing-ray-card" :class="{ 'is-shown': !!hoveredCoin }">
           <template v-if="hoveredCoin">
             <span class="landing-ray-card-pair"><span class="landing-mark-dot" :class="hoveredCoin.ticker && hoveredCoin.ticker.changePercent < 0 ? 'is-down' : 'is-up'" />{{ hoveredCoin.pair }}</span>
@@ -775,15 +755,8 @@ onBeforeUnmount(() => {
    palavra); sem JavaScript ou com "reduzir movimento" --read não existe e tudo fica aceso. */
 .landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
 
-/* Linha do título até a cena. */
-/* Mercado no leque: etiquetas das maiores altas e quedas e o cartão do raio sob o cursor (a posição
-   vem da cena a cada quadro). */
+/* Mercado no leque: cartão do raio sob o cursor (a posição vem da cena a cada quadro). */
 .landing-marks { position: absolute; inset: 0; overflow: hidden; opacity: var(--marks-opacity, 0); }
-.landing-mark { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: .5rem; padding-bottom: .3rem; font-family: var(--font-mono); font-size: .6875rem; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; text-shadow: 0 0 .35rem #07080a, 0 0 .12rem #07080a; transform-origin: 0 0; translate: 0 -100%; opacity: 0; transition: opacity .4s ease; will-change: transform; }
-/* Traço curto que liga a etiqueta à luz do raio, embaixo dela. */
-.landing-mark::after { content: ''; position: absolute; left: 0; bottom: 0; width: 2.5rem; height: 1px; background: linear-gradient(90deg, currentColor, transparent); opacity: .7; }
-.landing-mark.is-shown { opacity: 1; }
-.landing-mark-asset { font-weight: 600; }
 .landing-mark-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 .45rem currentColor; }
 .landing-marks .is-up { color: var(--green); }
 .landing-marks .is-down { color: var(--red); }

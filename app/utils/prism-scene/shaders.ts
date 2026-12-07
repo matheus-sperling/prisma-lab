@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
+import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS, MAX_RAY_LABELS } from './model'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
@@ -228,6 +228,9 @@ uniform vec2 uExitHalfExtent;
 uniform float uExitFaceVOffset;
 uniform float uExitImpactWorldRadius;
 uniform vec2 uExitDirection;
+// Cápsulas das etiquetas integradas ao leque: centro e eixo do raio (xy, zw) e meias-dimensões, visibilidade e destaque.
+uniform vec4 uLabelRects[${MAX_RAY_LABELS}];
+uniform vec4 uLabelMetrics[${MAX_RAY_LABELS}];
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -257,6 +260,35 @@ void main() {
     max(getLuminance(texture2D(uSpectrum, homeUv + vec2(quarterCell.x, quarterCell.y)).rgb), getLuminance(texture2D(uSpectrum, homeUv + vec2(-quarterCell.x, quarterCell.y)).rgb)),
     max(getLuminance(texture2D(uSpectrum, homeUv + vec2(quarterCell.x, -quarterCell.y)).rgb), getLuminance(texture2D(uSpectrum, homeUv - quarterCell).rgb)));
   float spectrumBrightness = sqrt(clamp(max(getLuminance(light), rootLuminance) * uGain, 0.0, 1.0));
+  // Canal óptico das etiquetas das moedas: limpa os glifos atrás do texto e alinha as pontas do raio.
+  float labelClear = 1.0;
+  float labelBridge = 0.0;
+  vec2 labelBridgeAxis = vec2(1.0, 0.0);
+  for (int labelSlot = 0; labelSlot < ${MAX_RAY_LABELS}; labelSlot++) {
+    vec4 labelMetrics = uLabelMetrics[labelSlot];
+    if (labelMetrics.z <= 0.001) continue;
+    vec4 labelRect = uLabelRects[labelSlot];
+    vec2 labelDelta = home - labelRect.xy;
+    vec2 labelAxis = labelRect.zw;
+    float labelAlong = dot(labelDelta, labelAxis);
+    float labelAcross = dot(labelDelta, vec2(-labelAxis.y, labelAxis.x));
+    float straightHalf = max(labelMetrics.x - labelMetrics.y, 0.0);
+    vec2 capsuleOffset = vec2(max(abs(labelAlong) - straightHalf, 0.0), labelAcross);
+    float labelDistance = length(capsuleOffset) - labelMetrics.y;
+    float slotClear = mix(1.0, smoothstep(0.0, uCell * 1.05, labelDistance), labelMetrics.z);
+    // Filamento do raio entrando pela esquerda e saindo pela direita do texto, sem degrau escuro nas pontas.
+    float endDistance = abs(labelAlong) - labelMetrics.x;
+    float bridgeAlong = smoothstep(-uCell * 0.2, uCell * 0.45, endDistance) * (1.0 - smoothstep(uCell * 1.2, uCell * 6.5, endDistance));
+    float bridgeAcross = 1.0 - smoothstep(uCell * 0.15, uCell * 0.72, abs(labelAcross));
+    float slotBridge = bridgeAlong * bridgeAcross * labelMetrics.z * (0.55 + 0.45 * labelMetrics.w);
+    slotClear = max(slotClear, slotBridge);
+    labelClear = min(labelClear, slotClear);
+    if (slotBridge > labelBridge) {
+      labelBridge = slotBridge;
+      labelBridgeAxis = labelAxis;
+    }
+  }
+  spectrumBrightness *= labelClear;
   float spectrumLight = spectrumBrightness * step(0.12, spectrumBrightness);
   // Impacto de saída: só acende quando a face direita está visível na câmera, projetado em 3D no
   // plano real da face (uExitClipToFace) e recortado aos limites dela e à máscara do vidro.
@@ -333,9 +365,11 @@ void main() {
     float dx = getLuminance(texture2D(uSpectrum, homeUv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(texel.x, 0.0)).rgb);
     float dy = getLuminance(texture2D(uSpectrum, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(0.0, texel.y)).rgb);
     vFlow = length(vec2(dx, dy)) > 0.0001 ? normalize(vec2(-dy, dx)) : vec2(1.0, 0.0);
+    vFlow = normalize(mix(vFlow, labelBridgeAxis, labelBridge * 0.85) + vec2(0.0001, 0.0));
     vBrightness = spectrumBrightness;
     // Um pouco de sorteio por célula: a luz vira uma mistura de caracteres, não um bloco igual.
-    vEnergy = clamp(smoothstep(0.2, 0.85, spectrumBrightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
+    float baseEnergy = clamp(smoothstep(0.2, 0.85, spectrumBrightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
+    vEnergy = clamp(mix(baseEnergy * labelClear, 0.62, labelBridge * labelClear), 0.0, 1.0);
     // Tinta: o matiz da vizinhança (várias células em volta, num ponto sorteado por casa), e não só o
     // da casa, para uma cor passar à outra num degradê pontilhado, sem divisa marcada entre as faixas.
     float turn = seed * 6.28318;
@@ -348,7 +382,8 @@ void main() {
     vec3 hue = blurred / max(max(blurred.r, max(blurred.g, blurred.b)), 0.0001);
     // Saturação um pouco contida: com o branco no meio, as cores vizinhas se fundem mais fácil ao olho.
     vInk = mix(vec3(1.0), hue, 0.82);
-    vLevel = spectrumLevel;
+    vInk = mix(vInk, vec3(1.0), labelBridge * 0.32);
+    vLevel = spectrumLevel + labelBridge * labelClear * 0.45;
   }
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
@@ -373,6 +408,86 @@ void main() {
   if (coverage < 0.01) discard;
   float level = vLevel * (1.0 + 0.5 * vScatter);
   gl_FragColor = vec4(vInk * level * coverage, 1.0);
+}
+`
+
+/**
+ * Etiquetas das moedas renderizadas como luz dentro do leque: cada caractere é um quad instanciado
+ * orientado no ângulo exato do raio, deslocado pelo mesmo sopro do cursor (uState) e iluminado pelo
+ * pulso dos candles que passam por aquele ponto do raio (uCandleData), usando um atlas de dois canais
+ * (núcleo nítido em R + halo óptico suave em G).
+ */
+export const LABEL_GLYPH_VERTEX = /* glsl */ `
+uniform sampler2D uState;
+uniform sampler2D uCandleData;
+uniform vec2 uGrid;
+uniform vec2 uResolution;
+uniform float uCell;
+uniform float uScatterAmount;
+uniform float uTime;
+uniform float uRayCount;
+attribute vec2 aHome;
+attribute vec2 aAxis;
+attribute vec2 aSize;
+attribute vec4 aUvRect;
+attribute vec3 aInk;
+attribute vec4 aPulse;
+varying vec2 vUv;
+varying vec3 vInk;
+varying float vCoreLevel;
+varying float vHaloLevel;
+const float CANDLE_SLOTS = ${glslFloat(CANDLE_SLOTS)};
+const float CANDLE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
+const float CANDLE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
+void main() {
+  float opacity = aPulse.z;
+  if (opacity <= 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vUv = vec2(0.0);
+    vInk = vec3(0.0);
+    vCoreLevel = 0.0;
+    vHaloLevel = 0.0;
+    return;
+  }
+  vec2 halfTexel = vec2(0.5) / max(uGrid, vec2(1.0));
+  vec2 cellUv = clamp(aHome / max(uGrid * uCell, vec2(1.0)), halfTexel, vec2(1.0) - halfTexel);
+  vec4 state = texture2D(uState, cellUv) * uScatterAmount;
+  float scatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
+  // Mesmo compasso de FAN_FRAGMENT: o texto recebe um leve pulso luminoso quando um candle passa por ele.
+  float rayIndex = aPulse.x;
+  float worldDistance = aPulse.y;
+  float safeRayCount = max(uRayCount, 1.0);
+  float rayOffset = fract(sin(rayIndex * 12.9898) * 43758.5453) * CANDLE_SLOTS;
+  float candlePhase = (worldDistance - uTime * CANDLE_SPEED_WORLD) / CANDLE_BLOCK_WORLD + rayOffset;
+  float candleSlot = mod(floor(candlePhase), CANDLE_SLOTS);
+  vec4 candle = texture2D(uCandleData, vec2((candleSlot + 0.5) / CANDLE_SLOTS, (rayIndex + 0.5) / safeRayCount));
+  float inBlock = fract(candlePhase);
+  float pulseBlock = smoothstep(0.0, 0.2, inBlock) * (1.0 - smoothstep(0.3, 0.5, inBlock)) * candle.a;
+  float candleSurge = pulseBlock * (0.3 + 0.7 * candle.r);
+  vec2 upAxis = vec2(-aAxis.y, aAxis.x);
+  vec2 corner = aHome + state.xy + aAxis * (position.x * aSize.x) + upAxis * (position.y * aSize.y);
+  gl_Position = vec4(corner / max(uResolution, vec2(1.0)) * 2.0 - 1.0, 0.0, 1.0);
+  vUv = aUvRect.xy + uv * aUvRect.zw;
+  float highlight = aPulse.w;
+  vInk = mix(aInk, vec3(1.0), clamp(scatter * 0.35 + candleSurge * 0.14, 0.0, 0.42));
+  vCoreLevel = opacity * (1.1 + 0.22 * highlight + 0.18 * candleSurge + 0.32 * scatter);
+  vHaloLevel = opacity * (0.44 + 0.28 * highlight + 0.34 * candleSurge + 0.3 * scatter);
+}
+`
+
+export const LABEL_GLYPH_FRAGMENT = /* glsl */ `
+uniform sampler2D uAtlas;
+varying vec2 vUv;
+varying vec3 vInk;
+varying float vCoreLevel;
+varying float vHaloLevel;
+void main() {
+  vec2 glyphChannels = texture2D(uAtlas, vUv).rg;
+  // O halo fica ligeiramente mais saturado que o miolo nítido, como luz dispersa no feixe.
+  vec3 haloInk = mix(vInk, vInk * vInk * 1.35, 0.55);
+  vec3 lit = vInk * (glyphChannels.r * vCoreLevel) + haloInk * (glyphChannels.g * vHaloLevel);
+  if (max(lit.r, max(lit.g, lit.b)) < 0.008) discard;
+  gl_FragColor = vec4(lit, 1.0);
 }
 `
 
