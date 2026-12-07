@@ -248,12 +248,17 @@ export interface WordmarkLine {
   baseline: number
 }
 
+/** Vão entre as pernas do M, como fração da largura da letra: ao menos uma coluna vazia na grade em qualquer tela. */
+const M_LEG_GAP_RATIO = 0.18
+
 /**
- * O M da Geist Mono tem o V do meio parando acima da base. Prolonga a ponta do V até o chão como uma
- * terceira perna reta, centrada no vão entre as pernas de fora e com no máximo um quarto dele de
- * largura, para as três pernas encostarem na base com vãos iguais entre elas (e visíveis na grade).
+ * O M da Geist Mono tem o V do meio parando acima da base. Refaz a parte de baixo como três pernas
+ * retas da mesma largura, com vãos iguais entre elas, para as três encostarem na base iguais. As
+ * pernas da fonte são grossas demais para caber uma terceira igual com vãos visíveis na grade, então
+ * as de fora perdem um pouco do lado de dentro. Os vãos seguem a diagonal do V até o topo, sem degrau,
+ * e a perna do meio começa onde o V já tem a largura dela, sem um toco fino pendurado na ponta.
  */
-const extendMiddleLegOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number) => {
+const rebuildLegsOfM = (context: CanvasRenderingContext2D, centerX: number, capTop: number, baseline: number) => {
   const capHeight = baseline - capTop
   const halfSpan = Math.round(capHeight * 0.45)
   const left = Math.round(centerX) - halfSpan
@@ -266,34 +271,60 @@ const extendMiddleLegOfM = (context: CanvasRenderingContext2D, centerX: number, 
     while (end < span - 1 && isInk(pixels, end + 1) === isInsideRun) end++
     return { start, end }
   }
+  const readRow = (row: number) => context.getImageData(left, Math.round(row), span, 1).data
 
-  // Vão entre as pernas de fora, rente à base, onde o V ainda não chega.
-  const floorRow = context.getImageData(left, Math.round(baseline - capHeight * 0.03), span, 1).data
+  // Pernas de fora e o vão entre elas, rente à base, onde o V ainda não chega.
+  const floorRow = readRow(baseline - capHeight * 0.03)
   if (isInk(floorRow, halfSpan)) return
   const gap = findInkRun(floorRow, halfSpan, false)
   if (gap.start === 0 || gap.end === span - 1) return
-  const gapLeft = left + gap.start
-  const gapWidth = gap.end - gap.start + 1
+  const leftLeg = findInkRun(floorRow, gap.start - 1, true)
+  const rightLeg = findInkRun(floorRow, gap.end + 1, true)
+  const outerLeft = left + leftLeg.start
+  const outerRight = left + rightLeg.end + 1
+  const letterWidth = outerRight - outerLeft
+  const middleCenter = (outerLeft + outerRight) / 2
+  const fontLegWidth = Math.min(leftLeg.end - leftLeg.start + 1, rightLeg.end - rightLeg.start + 1)
+  const legWidth = Math.min(fontLegWidth, (letterWidth * (1 - 2 * M_LEG_GAP_RATIO)) / 3)
 
-  // Ponta do V: última linha com tinta no meio do vão, acima da base.
-  const gapCenter = gapLeft + gapWidth / 2
-  const top = Math.max(0, Math.floor(capTop))
-  const strip = context.getImageData(Math.round(gapCenter), top, 1, Math.ceil(baseline) - top).data
-  let vertexRow = -1
-  for (let row = strip.length / 4 - 1; row >= 0; row--) {
-    if (strip[row * 4 + 3]! > 127) {
-      vertexRow = top + row
-      break
-    }
+  // Topo do vão da esquerda: a última linha, de baixo para cima, em que ele ainda é vazio rente à perna.
+  const gapColumn = gap.start + 1
+  let apexRow = Math.round(baseline - capHeight * 0.03)
+  while (apexRow > capTop && !isInk(readRow(apexRow - 1), gapColumn)) apexRow--
+  // Diagonal de fora do V (lado esquerdo do vão), medida em duas alturas abaixo do topo do vão.
+  const findDiagonalX = (row: number) => {
+    const pixels = readRow(row)
+    if (isInk(pixels, gapColumn)) return undefined
+    return left + findInkRun(pixels, gapColumn, false).end + 1
   }
-  if (vertexRow < 0) return
-  // Largura do V um pouco acima da ponta, onde o traço já é cheio.
-  const measureRow = Math.round(vertexRow - capHeight * 0.02)
-  const tipRow = context.getImageData(left, measureRow, span, 1).data
-  const tipCenter = Math.round(gapCenter) - left
-  const tip = isInk(tipRow, tipCenter) ? findInkRun(tipRow, tipCenter, true) : { start: tipCenter, end: tipCenter }
-  const legWidth = Math.min(tip.end - tip.start + 1, gapWidth / 4)
-  context.fillRect(gapCenter - legWidth / 2, measureRow, legWidth, baseline - measureRow)
+  const lowerBound = baseline - capHeight * 0.03
+  const upperRow = apexRow + (lowerBound - apexRow) * 0.15
+  const lowerRow = apexRow + (lowerBound - apexRow) * 0.45
+  const upperX = findDiagonalX(upperRow)
+  const lowerX = findDiagonalX(lowerRow)
+  if (upperX === undefined || lowerX === undefined || lowerX <= upperX) return
+  const slope = (lowerRow - upperRow) / (lowerX - upperX)
+  const getDiagonalRow = (x: number) => upperRow + (x - upperX) * slope
+
+  // Recorta os dois vãos novos (espelhados no meio da letra) e desenha a perna do meio.
+  const innerLeft = outerLeft + legWidth
+  const middleLeft = middleCenter - legWidth / 2
+  const legTop = getDiagonalRow(middleLeft)
+  const floor = Math.ceil(baseline) + 1
+  context.save()
+  context.globalCompositeOperation = 'destination-out'
+  context.beginPath()
+  for (const side of [1, -1]) {
+    const mirrorX = (x: number) => middleCenter + side * (x - middleCenter)
+    context.moveTo(mirrorX(innerLeft), getDiagonalRow(innerLeft))
+    context.lineTo(mirrorX(middleLeft), legTop)
+    context.lineTo(mirrorX(middleLeft), floor)
+    context.lineTo(mirrorX(innerLeft), floor)
+    context.closePath()
+  }
+  context.fill()
+  context.restore()
+  context.fillRect(middleLeft, legTop, legWidth, baseline - legTop)
 }
 
 /**
@@ -394,7 +425,7 @@ export const composeWordmarkField = (fontFamily: string): WordmarkField => {
       context.fillText(letter, boxCenter - inkCenters.get(letter)!, baselineOffset + lineIndex * lineHeight)
     })
   })
-  extendMiddleLegOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
+  rebuildLegsOfM(context, paddingX + 'PRISMA'.indexOf('M') * letterStep + naturalAdvance / 2, baselineOffset - capHeight, baselineOffset)
 
   const width = Math.max(1, Math.round(fullWidth * MASK_SCALE))
   const height = Math.max(1, Math.round(fullHeight * MASK_SCALE))
