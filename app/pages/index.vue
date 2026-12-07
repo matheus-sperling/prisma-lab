@@ -7,6 +7,8 @@ import { SplitText } from 'gsap/SplitText'
 import Lenis from 'lenis'
 import 'lenis/dist/lenis.css'
 import { releaseChoreography } from '~/composables/choreography'
+import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
+import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT } from '~/utils/prism-scene/model'
 
 definePageMeta({ layout: false })
@@ -94,6 +96,7 @@ function handleReducedChange() {
   isReduced.value = !!reducedQuery?.matches
   setupSmoothScroll()
   setupScroll()
+  setupHoverScrambles()
 }
 
 const waitFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
@@ -176,6 +179,9 @@ function setupScroll() {
         start: 'top 55%',
         end: 'bottom 45%',
         onToggle: (self) => { if (self.isActive) activeStop.value = index },
+        // Cada parada decodifica o título com o ruído da sua cena; a abertura e a porta não têm h2.
+        onEnter: () => playTitleScramble(section),
+        onEnterBack: () => playTitleScramble(section),
       })
     })
     if (isReduced.value) return
@@ -188,6 +194,21 @@ function setupScroll() {
       onUpdate: () => { progress.value = state.progress },
     })
   }, root)
+}
+
+function playTitleScramble(section: HTMLElement) {
+  if (isReduced.value) return
+  const title = section.querySelector<HTMLElement>('.landing-title')
+  if (title) scrambleTitle(title, getScrambleAlphabet(section.id))
+}
+
+/** Botões da landing embaralham o rótulo com os glifos do prisma quando o cursor entra. */
+let unbindHoverScrambles: (() => void)[] = []
+function setupHoverScrambles() {
+  for (const unbind of unbindHoverScrambles) unbind()
+  unbindHoverScrambles = []
+  if (isReduced.value || !page.value) return
+  unbindHoverScrambles = Array.from(page.value.querySelectorAll<HTMLElement>('[data-scramble-hover]'), button => bindHoverScramble(button, PRISM_ALPHABET))
 }
 
 watch(activeStop, (stop) => {
@@ -293,6 +314,7 @@ onMounted(() => {
   root?.addEventListener('click', handleAnchorClick, { capture: true })
   setupSmoothScroll()
   setupScroll()
+  setupHoverScrambles()
   // Chegou pedindo o login do fim (ao sair do laboratório ou por link com #porta): pula direto.
   if (start === 'door') {
     // Sem mostrar a abertura antes: a página já começa apagada e acende no login.
@@ -316,6 +338,7 @@ onBeforeUnmount(() => {
   reducedQuery?.removeEventListener('change', handleReducedChange)
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
+  for (const unbind of unbindHoverScrambles) unbind()
   clearTimeout(introTimer)
   introTween?.kill()
   openingContext?.revert()
@@ -335,8 +358,8 @@ onBeforeUnmount(() => {
 
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
       <LabBrand />
-      <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
-      <UButton v-else to="#porta" size="md" color="neutral" variant="outline">Pular introdução</UButton>
+      <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right" data-scramble-hover><span data-scramble-label>Abrir o laboratório</span></UButton>
+      <UButton v-else to="#porta" size="md" color="neutral" variant="outline" data-scramble-hover><span data-scramble-label>Pular introdução</span></UButton>
     </header>
 
     <main class="landing-stops">
@@ -349,7 +372,7 @@ onBeforeUnmount(() => {
           <p class="landing-lead">{{ opening!.title }}</p>
           <p class="landing-text">{{ opening!.text }}</p>
           <div class="landing-actions">
-            <UButton to="#luz" color="neutral" variant="ghost" trailing-icon="i-lucide-arrow-down">Como funciona</UButton>
+            <UButton to="#luz" color="neutral" variant="ghost" trailing-icon="i-lucide-arrow-down" data-scramble-hover><span data-scramble-label>Como funciona</span></UButton>
           </div>
         </div>
       </section>
@@ -358,7 +381,10 @@ onBeforeUnmount(() => {
         v-for="(stop, index) in stops" :id="stop.id" :key="stop.id"
         class="landing-stop" :class="{ 'is-active': activeStop === index + 1 }" :aria-labelledby="`${stop.id}-titulo`">
         <div class="landing-block">
-          <h2 :id="`${stop.id}-titulo`">{{ stop.title }}</h2>
+          <h2 :id="`${stop.id}-titulo`" class="landing-title">
+            <span data-scramble-text>{{ stop.title }}</span>
+            <span class="landing-title-noise" data-scramble-noise aria-hidden="true">{{ stop.title }}</span>
+          </h2>
           <p class="landing-text">{{ stop.text }}</p>
 
           <dl v-if="stop.id === 'autoria'" class="landing-authorship">
@@ -457,6 +483,19 @@ onBeforeUnmount(() => {
 .landing-hero { align-items: flex-end; }
 .landing-lead { max-width: 22ch; margin-bottom: 1rem; font-size: clamp(1.5rem, 2.6vw, 2.125rem); font-weight: 600; line-height: 1.12; letter-spacing: -.03em; text-wrap: balance; }
 .landing-stop h2 { max-width: 20ch; margin-bottom: 1rem; font-size: clamp(2rem, 4.4vw, 3.5rem); font-weight: 640; line-height: 1.02; letter-spacing: -.045em; text-wrap: balance; }
+/* Scramble: o texto real segura a caixa e some só enquanto a camada de ruído, por cima e na mesma
+   largura, se decodifica. */
+.landing-title { position: relative; }
+.landing-title-noise { position: absolute; inset: 0; visibility: hidden; }
+.landing-title.is-scrambling [data-scramble-text] { visibility: hidden; }
+.landing-title.is-scrambling .landing-title-noise { visibility: visible; }
+.landing-title.is-spectrum .landing-title-noise {
+  background: linear-gradient(90deg, #ff5f6d, #ffb347, #f9f871, #5ef2a0, #4fc3ff, #8b7bff, #d77bff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+[data-scramble-label] { display: inline-block; white-space: nowrap; text-align: left; }
 .landing-text { max-width: 46ch; color: var(--muted-text); font-size: 1.0625rem; line-height: 1.6; text-wrap: pretty; }
 .landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 2rem; }
 
