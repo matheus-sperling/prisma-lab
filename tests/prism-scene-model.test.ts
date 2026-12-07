@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, STOP_COUNT, QUALITY_TIERS,
-  getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, STOP_COUNT, QUALITY_TIERS,
+  getAtlasLayout, getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   getScatterGrid, getStopFromProgress, createPushState, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, stepPush, MAX_COIN_OFFSET_PX, isInsidePrism, getVisibleSpan, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
@@ -451,5 +451,111 @@ describe('contato e visibilidade da face de entrada do prisma', () => {
     expect(opening.impactAmount).toBeLessThan(1)
     expect(getEntryFaceVisibility(0.24)).toEqual({ beamOverFace: 1, impactAmount: 1 })
     expect(getEntryFaceVisibility(0.89)).toEqual({ beamOverFace: 1, impactAmount: 1 })
+  })
+})
+
+describe('contato e visibilidade da face de saída do prisma', () => {
+  const normalLength = Math.hypot(PRISM_HEIGHT, PRISM_SIDE / 2)
+  const faceNormal: Vector3 = [PRISM_HEIGHT / normalLength, PRISM_SIDE / 2 / normalLength, 0]
+  const faceAxisU: Vector3 = [0, 0, 1]
+  const faceAxisV: Vector3 = [-PRISM_SIDE / 2 / normalLength, PRISM_HEIGHT / normalLength, 0]
+  const dot = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const rotateY = ([x, y, z]: Vector3, angle: number): Vector3 => [
+    x * Math.cos(angle) + z * Math.sin(angle),
+    y,
+    -x * Math.sin(angle) + z * Math.cos(angle),
+  ]
+
+  it('acerta RAY_EXIT exato sem giro e sem chanfro', () => {
+    expect(RAY_EXIT_RATIO).toBeCloseTo(0.42, 6)
+    expect(EXIT_FACE_V_OFFSET).toBeCloseTo((0.42 - 0.5) * PRISM_SIDE, 6)
+    const contact = getExitFaceContact({
+      faceNormal,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      faceVOffset: EXIT_FACE_V_OFFSET,
+      cameraPosition: CAMERA_KEYFRAMES[0]!.position,
+    })
+    expect(contact.point[0]).toBeCloseTo(RAY_EXIT[0], 5)
+    expect(contact.point[1]).toBeCloseTo(RAY_EXIT[1], 5)
+    expect(contact.point[2]).toBeCloseTo(RAY_EXIT[2], 5)
+    expect(contact.facing).toBeGreaterThan(0.25)
+  })
+
+  it('acompanha o ponto exato da face direita chanfrada e girada pelo cursor e atualiza a visibilidade', () => {
+    const faceOffset = PRISM_HEIGHT / 3 + 0.1
+    const angle = -0.5
+    const rotatedNormal = rotateY(faceNormal, angle)
+    const rotatedAxisU = rotateY(faceAxisU, angle)
+    const rotatedAxisV = rotateY(faceAxisV, angle)
+    const cameraAtStop2 = CAMERA_KEYFRAMES[2]!.position
+    const unrotated = getExitFaceContact({
+      faceNormal,
+      faceAxisV,
+      faceOffset,
+      faceVOffset: EXIT_FACE_V_OFFSET,
+      cameraPosition: cameraAtStop2,
+    })
+    const rotated = getExitFaceContact({
+      faceNormal: rotatedNormal,
+      faceAxisV: rotatedAxisV,
+      faceOffset,
+      faceVOffset: EXIT_FACE_V_OFFSET,
+      cameraPosition: cameraAtStop2,
+    })
+    expect(unrotated.facing).toBeLessThan(0)
+    expect(rotated.facing).toBeGreaterThan(0.25)
+    expect(dot(rotated.point, rotatedAxisU)).toBeCloseTo(0, 6)
+    expect(dot(rotated.point, rotatedAxisV)).toBeCloseTo(EXIT_FACE_V_OFFSET, 6)
+    expect(dot(rotated.point, rotatedNormal)).toBeCloseTo(faceOffset, 6)
+  })
+
+  it('devolve facing 0 quando a câmera coincide com o ponto de saída', () => {
+    const contact = getExitFaceContact({
+      faceNormal,
+      faceAxisV,
+      faceOffset: PRISM_HEIGHT / 3,
+      faceVOffset: EXIT_FACE_V_OFFSET,
+      cameraPosition: RAY_EXIT,
+    })
+    expect(contact.facing).toBe(0)
+  })
+
+  it('mantém o impacto de saída aceso na abertura e na autoria, e desligado na luz e no prisma em repouso', () => {
+    const faceOffset = PRISM_HEIGHT / 3 + 0.1
+    for (const stop of [0, 5]) {
+      const contact = getExitFaceContact({
+        faceNormal,
+        faceAxisV,
+        faceOffset,
+        faceVOffset: EXIT_FACE_V_OFFSET,
+        cameraPosition: CAMERA_KEYFRAMES[stop]!.position,
+      })
+      expect(getExitFaceVisibility(contact.facing).impactAmount, `parada ${stop}`).toBeGreaterThan(0.8)
+    }
+    for (const stop of [1, 2]) {
+      const contact = getExitFaceContact({
+        faceNormal,
+        faceAxisV,
+        faceOffset,
+        faceVOffset: EXIT_FACE_V_OFFSET,
+        cameraPosition: CAMERA_KEYFRAMES[stop]!.position,
+      })
+      expect(getExitFaceVisibility(contact.facing), `parada ${stop}`).toEqual({ impactAmount: 0 })
+    }
+  })
+
+  it('segue a mesma curva suave de visibilidade da face de entrada', () => {
+    expect(getExitFaceVisibility(-0.5)).toEqual({ impactAmount: 0 })
+    expect(getExitFaceVisibility(0)).toEqual({ impactAmount: 0 })
+    expect(getExitFaceVisibility(0.03)).toEqual({ impactAmount: 0 })
+    const oblique = getExitFaceVisibility(0.11)
+    expect(oblique.impactAmount).toBeGreaterThan(0.15)
+    expect(oblique.impactAmount).toBeLessThan(0.6)
+    const opening = getExitFaceVisibility(0.18)
+    expect(opening.impactAmount).toBeGreaterThan(oblique.impactAmount)
+    expect(opening.impactAmount).toBeLessThan(1)
+    expect(getExitFaceVisibility(0.24)).toEqual({ impactAmount: 1 })
+    expect(getExitFaceVisibility(0.89)).toEqual({ impactAmount: 1 })
   })
 })

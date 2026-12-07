@@ -76,7 +76,11 @@ describe('prisma em ASCII que o cursor sopra', () => {
 
 describe('leque do espectro em ASCII colorido', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
-    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uSpectrum', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain']))
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([
+      'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
+      'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
+      'uExitImpactWorldRadius', 'uExitDirection',
+    ]))
     expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
@@ -87,6 +91,22 @@ describe('leque do espectro em ASCII colorido', () => {
   it('usa os mesmos glifos e o mesmo tamanho de célula do prisma', () => {
     expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('float glyphCoverage(')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('gl_PointSize = uCell')
+  })
+
+  it('projeta o impacto de saída em 3D na face direita visível, piscando só com candles reais em cores iridescentes', () => {
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uExitClipToFace')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uExitFaceVOffset')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('hasPrism')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('BEAM_LENGTH_WORLD')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('EXIT_TRANSIT_LENGTH_WORLD')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.78, arrivedSeed)')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('step(0.45,')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('flicker')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('iridescence(')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('exitLevel > spectrumLevel')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('exitImpact > spectrumLight')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('varying float vLevel')
+    expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('varying float vLevel')
   })
 })
 
@@ -137,9 +157,12 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
     expect(BEAM_CELL_VERTEX).not.toMatch(/smoothstep\(\s*0\.65\s*,\s*0\.35/)
   })
 
-  it('os dados de mercado correm pelo feixe como pulsos, alguns em verde e vermelho', () => {
+  it('os dados de mercado correm pelo feixe só como candles verdes e vermelhos, sem candle branco', () => {
     expect(BEAM_CELL_VERTEX).toContain('varying vec3 vInk')
     expect(BEAM_CELL_FRAGMENT).toContain('vInk')
+    expect(BEAM_CELL_VERTEX).toContain('step(0.78, arrivedSeed)')
+    expect(BEAM_CELL_VERTEX).toContain('step(0.78, pulseSeed)')
+    expect(BEAM_CELL_VERTEX).not.toContain('step(0.45,')
   })
 
   it('nada acende dentro do prisma: os glifos dele só leem o cromo e a luz para na silhueta', () => {
@@ -155,8 +178,9 @@ describe('leque iridescente do espectro', () => {
     expect(getDeclaredNames(FAN_FRAGMENT).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
   })
 
-  it('pinta uma folha contínua: a posição no leque vem do ângulo, não de filetes', () => {
+  it('pinta uma folha contínua: a posição no leque vem do ângulo, não de filetes, e nasce perto do ponto quente', () => {
     expect(FAN_FRAGMENT).toContain('atan(')
+    expect(FAN_FRAGMENT).toContain('smoothstep(0.0, 0.24, distanceFromExit)')
     expect(FAN_FRAGMENT).not.toMatch(/#version|bout\s+vec4/)
   })
 })

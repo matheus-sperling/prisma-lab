@@ -15,11 +15,11 @@ import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModif
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_LENGTH, BEAM_START, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, NEUTRAL_COIN_COLOR, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN, createPushState, stepPush,
-  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
+  INTRO_CAMERA_POSE, mixCameraPose, getAtlasLayout, getCameraPose, getCoinColor, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getVisibleSpan,
   type PushState, type QualityTier,
 } from './model'
 import {
@@ -57,10 +57,19 @@ const MIN_BEAM_DEPTH = 0.2
 const ENTRY_FACE_NORMAL = new Vector3(-PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
 const ENTRY_FACE_AXIS_U = new Vector3(0, 0, 1)
 const ENTRY_FACE_AXIS_V = new Vector3(PRISM_SIDE / 2, PRISM_HEIGHT, 0).normalize()
-/** Meias-dimensões da face de entrada (profundidade em U, aresta inclinada em V), mantendo o impacto dentro dela. */
+/** Base ortonormal local da face direita do prisma (a de saída do espectro): normal para fora e dois eixos no plano dela. */
+const EXIT_FACE_NORMAL = new Vector3(PRISM_HEIGHT, PRISM_SIDE / 2, 0).normalize()
+const EXIT_FACE_AXIS_U = new Vector3(0, 0, 1)
+const EXIT_FACE_AXIS_V = new Vector3(-PRISM_SIDE / 2, PRISM_HEIGHT, 0).normalize()
+/** Meias-dimensões das faces laterais (profundidade em U, aresta inclinada em V), mantendo os impactos dentro delas. */
 const ENTRY_FACE_HALF_EXTENT = new Vector2(PRISM_DEPTH / 2 - 0.05, PRISM_SIDE / 2 + 0.05)
-/** Raio do impacto do feixe na face de entrada (ponto quente e ondas), em unidades da cena. */
+const EXIT_FACE_HALF_EXTENT = new Vector2(PRISM_DEPTH / 2 - 0.05, PRISM_SIDE / 2 + 0.05)
+/** Raio dos impactos na entrada e na saída (ponto quente e ondas), em unidades da cena. */
 const IMPACT_RADIUS = 0.5
+/** Micro-deslocamento da raiz do leque para fora da face direita, evitando z-fighting com spectrumDepth. */
+const EXIT_FAN_NORMAL_EPSILON = 0.005
+/** Direção central do leque de saída no plano do mundo, usada para orientar os glifos do núcleo de saída. */
+const EXIT_CENTER_RAY_DIRECTION = new Vector3(Math.cos(RAY_BASE_ANGLE), Math.sin(RAY_BASE_ANGLE), 0)
 
 /**
  * Superfície líquida: o vértice sobe e desce ao longo da normal por ondas que se cruzam, e a normal
@@ -149,14 +158,24 @@ export class PrismScene {
   private beamDirection = new Vector3()
   /** Fim do feixe dentro do prisma: acompanha o centro da face de entrada e avança para dentro do vidro. */
   private beamEnd = new Vector3()
-  /** Distância real do plano da face esquerda até a origem (medida na malha já com o chanfro). */
+  /** Distância real do plano da face esquerda e da face direita até a origem (medidas na malha já com o chanfro). */
   private entryFaceOffset = PRISM_HEIGHT / 3
+  private exitFaceOffset = PRISM_HEIGHT / 3
+  private fan!: Mesh
+  private fanMaterial!: ShaderMaterial
   private projected = new Vector3()
   private beamPoint = new Vector3()
   private entryHitWorld = new Vector3()
   private entryNormalWorld = new Vector3()
   private entryAxisUWorld = new Vector3()
   private entryAxisVWorld = new Vector3()
+  private exitHitWorld = new Vector3()
+  private exitNormalWorld = new Vector3()
+  private exitAxisUWorld = new Vector3()
+  private exitAxisVWorld = new Vector3()
+  private exitRayTipWorld = new Vector3()
+  private exitScreenOrigin = new Vector2()
+  private exitScreenTip = new Vector2()
   private viewProjection = new Matrix4()
   private clipAxisU = new Vector4()
   private clipAxisV = new Vector4()
@@ -338,11 +357,18 @@ export class PrismScene {
     geometry.computeVertexNormals()
     const vertices = geometry.attributes.position!
     let maxEntryOffset = PRISM_HEIGHT / 3
+    let maxExitOffset = PRISM_HEIGHT / 3
     for (let index = 0; index < vertices.count; index++) {
-      const offset = vertices.getX(index) * ENTRY_FACE_NORMAL.x + vertices.getY(index) * ENTRY_FACE_NORMAL.y + vertices.getZ(index) * ENTRY_FACE_NORMAL.z
-      if (offset > maxEntryOffset) maxEntryOffset = offset
+      const vertexX = vertices.getX(index)
+      const vertexY = vertices.getY(index)
+      const vertexZ = vertices.getZ(index)
+      const entryOffset = vertexX * ENTRY_FACE_NORMAL.x + vertexY * ENTRY_FACE_NORMAL.y + vertexZ * ENTRY_FACE_NORMAL.z
+      if (entryOffset > maxEntryOffset) maxEntryOffset = entryOffset
+      const exitOffset = vertexX * EXIT_FACE_NORMAL.x + vertexY * EXIT_FACE_NORMAL.y + vertexZ * EXIT_FACE_NORMAL.z
+      if (exitOffset > maxExitOffset) maxExitOffset = exitOffset
     }
     this.entryFaceOffset = maxEntryOffset
+    this.exitFaceOffset = maxExitOffset
     this.metal = this.createMetal(this.tier)
     this.prism = new Mesh(geometry, this.metal)
     this.prismScene.add(this.prism)
@@ -386,18 +412,28 @@ export class PrismScene {
       fragmentShader: SPECTRUM_PARTICLE_FRAGMENT,
       uniforms: {
         uSpectrum: { value: this.spectrumTarget.texture },
+        uPrism: { value: this.prismTarget.texture },
         uState: { value: null },
         uGrid: { value: new Vector2(1, 1) },
         uResolution: { value: new Vector2(1, 1) },
         uCell: { value: 8 },
         uScatterAmount: { value: 0 },
         uGain: { value: SPECTRUM_GAIN },
+        uTime: { value: 0 },
+        uIntensity: { value: 1 },
+        uExitImpactAmount: { value: 0 },
+        uExitClipToFace: { value: new Matrix3() },
+        uExitHalfExtent: { value: EXIT_FACE_HALF_EXTENT.clone() },
+        uExitFaceVOffset: { value: EXIT_FACE_V_OFFSET },
+        uExitImpactWorldRadius: { value: IMPACT_RADIUS },
+        uExitDirection: { value: new Vector2(1, 0) },
       },
       transparent: true,
       blending: AdditiveBlending,
       depthWrite: false,
       depthTest: false,
     }))
+    this.animated.push(this.spectrumParticles)
     // Mesma grade do prisma: a geometria é compartilhada e trocada junto em setScatterGrid.
     this.spectrumPoints = new Points(this.asciiPoints.geometry, this.spectrumParticles)
     this.spectrumPoints.frustumCulled = false
@@ -606,24 +642,79 @@ export class PrismScene {
     const visibility = getEntryFaceVisibility(contact.facing)
     uniforms.uBeamOverFace!.value = hitDepth >= MIN_BEAM_DEPTH ? visibility.beamOverFace : 0
     let impactAmount = hitDepth >= MIN_BEAM_DEPTH ? visibility.impactAmount : 0
-    if (impactAmount > 0.001) {
-      this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
-      this.clipAxisU.set(this.entryAxisUWorld.x, this.entryAxisUWorld.y, this.entryAxisUWorld.z, 0).applyMatrix4(this.viewProjection)
-      this.clipAxisV.set(this.entryAxisVWorld.x, this.entryAxisVWorld.y, this.entryAxisVWorld.z, 0).applyMatrix4(this.viewProjection)
-      this.clipHit.set(this.entryHitWorld.x, this.entryHitWorld.y, this.entryHitWorld.z, 1).applyMatrix4(this.viewProjection)
-      this.faceToClip.set(
-        this.clipAxisU.x, this.clipAxisV.x, this.clipHit.x,
-        this.clipAxisU.y, this.clipAxisV.y, this.clipHit.y,
-        this.clipAxisU.w, this.clipAxisV.w, this.clipHit.w,
-      )
-      if (Math.abs(this.faceToClip.determinant()) > 1e-8) {
-        ;(uniforms.uClipToFace!.value as Matrix3).copy(this.faceToClip).invert()
-      }
-      else {
-        impactAmount = 0
-      }
+    if (impactAmount > 0.001 && !this.computeClipToFace(this.entryAxisUWorld, this.entryAxisVWorld, this.entryHitWorld, uniforms.uClipToFace!.value as Matrix3)) {
+      impactAmount = 0
     }
     uniforms.uImpactAmount!.value = impactAmount
+    uniforms.uIntensity!.value = lightAmount
+  }
+
+  /** Homografia perspectiva do espaço de recorte (-1..1) para o plano (U, V) de uma face do prisma. */
+  private computeClipToFace(axisU: Vector3, axisV: Vector3, origin: Vector3, target: Matrix3): boolean {
+    this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this.clipAxisU.set(axisU.x, axisU.y, axisU.z, 0).applyMatrix4(this.viewProjection)
+    this.clipAxisV.set(axisV.x, axisV.y, axisV.z, 0).applyMatrix4(this.viewProjection)
+    this.clipHit.set(origin.x, origin.y, origin.z, 1).applyMatrix4(this.viewProjection)
+    this.faceToClip.set(
+      this.clipAxisU.x, this.clipAxisV.x, this.clipHit.x,
+      this.clipAxisU.y, this.clipAxisV.y, this.clipHit.y,
+      this.clipAxisU.w, this.clipAxisV.w, this.clipHit.w,
+    )
+    if (Math.abs(this.faceToClip.determinant()) <= 1e-8) return false
+    target.copy(this.faceToClip).invert()
+    return true
+  }
+
+  /**
+   * Ancora a origem do leque na superfície real da face direita girada e projeta o impacto 3D de
+   * saída quando a face está aberta e à frente da câmera.
+   */
+  private placeExitImpact(lightAmount: number) {
+    const uniforms = this.spectrumParticles.uniforms
+    const toBuffer = (point: Vector3, target: Vector2) => {
+      this.projected.copy(point).project(this.camera)
+      target.set((this.projected.x * 0.5 + 0.5) * this.drawingSize.x, (this.projected.y * 0.5 + 0.5) * this.drawingSize.y)
+    }
+    this.camera.updateMatrixWorld()
+    this.prism.updateMatrixWorld()
+    this.exitNormalWorld.copy(EXIT_FACE_NORMAL).applyQuaternion(this.prism.quaternion)
+    this.exitAxisUWorld.copy(EXIT_FACE_AXIS_U).applyQuaternion(this.prism.quaternion)
+    this.exitAxisVWorld.copy(EXIT_FACE_AXIS_V).applyQuaternion(this.prism.quaternion)
+    const contact = getExitFaceContact({
+      faceNormal: [this.exitNormalWorld.x, this.exitNormalWorld.y, this.exitNormalWorld.z],
+      faceAxisV: [this.exitAxisVWorld.x, this.exitAxisVWorld.y, this.exitAxisVWorld.z],
+      faceOffset: this.exitFaceOffset,
+      faceVOffset: EXIT_FACE_V_OFFSET,
+      cameraPosition: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+    })
+    this.exitHitWorld.set(...contact.point)
+    // Raiz do leque presa à face direita chanfrada e girada, um fio para fora para não brigar com spectrumDepth.
+    this.fan.position.copy(this.exitHitWorld).addScaledVector(this.exitNormalWorld, EXIT_FAN_NORMAL_EPSILON)
+    ;(this.fanMaterial.uniforms.uExit!.value as Vector2).set(this.fan.position.x, this.fan.position.y)
+    const getDepth = (point: Vector3) => -this.cameraSpace.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
+    const exitDepth = getDepth(this.exitHitWorld)
+    const visibility = getExitFaceVisibility(contact.facing)
+    let impactAmount = exitDepth >= MIN_BEAM_DEPTH ? visibility.impactAmount : 0
+    if (impactAmount > 0.001) {
+      if (!this.computeClipToFace(this.exitAxisUWorld, this.exitAxisVWorld, this.exitHitWorld, uniforms.uExitClipToFace!.value as Matrix3)) {
+        impactAmount = 0
+      }
+      else {
+        const direction = uniforms.uExitDirection!.value as Vector2
+        this.exitRayTipWorld.copy(this.exitHitWorld).add(EXIT_CENTER_RAY_DIRECTION)
+        if (getDepth(this.exitRayTipWorld) >= MIN_BEAM_DEPTH) {
+          toBuffer(this.exitHitWorld, this.exitScreenOrigin)
+          toBuffer(this.exitRayTipWorld, this.exitScreenTip)
+          direction.subVectors(this.exitScreenTip, this.exitScreenOrigin)
+          if (direction.lengthSq() > 1e-6) direction.normalize()
+          else direction.set(1, 0)
+        }
+        else {
+          direction.set(1, 0)
+        }
+      }
+    }
+    uniforms.uExitImpactAmount!.value = impactAmount
     uniforms.uIntensity!.value = lightAmount
   }
 
@@ -638,10 +729,10 @@ export class PrismScene {
     const topAngle = RAY_BASE_ANGLE + fanSpread / 2
     const pointAt = (t: number) => {
       const angle = topAngle - t * fanSpread
-      return [RAY_EXIT[0] + Math.cos(angle) * RAY_LENGTH, RAY_EXIT[1] + Math.sin(angle) * RAY_LENGTH, 0]
+      return [Math.cos(angle) * RAY_LENGTH, Math.sin(angle) * RAY_LENGTH, 0]
     }
     for (let index = 0; index < FAN_SEGMENTS; index++) {
-      positions.push(...RAY_EXIT, ...pointAt(index / FAN_SEGMENTS), ...pointAt((index + 1) / FAN_SEGMENTS))
+      positions.push(0, 0, 0, ...pointAt(index / FAN_SEGMENTS), ...pointAt((index + 1) / FAN_SEGMENTS))
     }
     const geometry = this.track(new BufferGeometry())
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
@@ -655,7 +746,10 @@ export class PrismScene {
       uLength: { value: RAY_LENGTH },
     })
     const fan = new Mesh(geometry, material)
+    fan.position.set(...RAY_EXIT)
     fan.frustumCulled = false
+    this.fan = fan
+    this.fanMaterial = material
     this.spectrumScene.add(fan)
   }
 
@@ -917,6 +1011,7 @@ export class PrismScene {
       material.uniforms.uCell!.value = cell
     }
     this.placeBeamGlyphs(lightAmount)
+    this.placeExitImpact(lightAmount)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets

@@ -94,6 +94,8 @@ export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceCont
   return { point, direction, distance, facing }
 }
 
+const getFaceImpactAmount = (facing: number) => smoothstep(clamp((facing - 0.04) / 0.2, 0, 1))
+
 /**
  * Visibilidade da face de entrada a partir do cosseno `facing` (normal girada · direção até a câmera):
  * assim que a face vira para a câmera (> 0) o feixe inteiro à frente dela fica visível até o contato;
@@ -102,8 +104,47 @@ export function getEntryFaceContact(input: EntryFaceContactInput): EntryFaceCont
 export function getEntryFaceVisibility(facing: number): { beamOverFace: number; impactAmount: number } {
   return {
     beamOverFace: smoothstep(clamp(facing / 0.06, 0, 1)),
-    impactAmount: smoothstep(clamp((facing - 0.04) / 0.2, 0, 1)),
+    impactAmount: getFaceImpactAmount(facing),
   }
+}
+
+export interface ExitFaceContactInput {
+  faceNormal: Vector3
+  faceAxisV: Vector3
+  faceOffset: number
+  faceVOffset: number
+  cameraPosition: Vector3
+}
+
+export interface ExitFaceContact {
+  point: Vector3
+  facing: number
+}
+
+/**
+ * Ponto exato de saída do espectro na face direita girada do prisma (`faceNormal` e `faceAxisV`
+ * unitários) e quanto essa face está virada para a câmera (-1..1).
+ */
+export function getExitFaceContact(input: ExitFaceContactInput): ExitFaceContact {
+  const { faceNormal, faceAxisV, faceOffset, faceVOffset, cameraPosition } = input
+  const point: Vector3 = [
+    faceNormal[0] * faceOffset + faceAxisV[0] * faceVOffset,
+    faceNormal[1] * faceOffset + faceAxisV[1] * faceVOffset,
+    faceNormal[2] * faceOffset + faceAxisV[2] * faceVOffset,
+  ]
+  const toCameraX = cameraPosition[0] - point[0]
+  const toCameraY = cameraPosition[1] - point[1]
+  const toCameraZ = cameraPosition[2] - point[2]
+  const cameraDistance = Math.hypot(toCameraX, toCameraY, toCameraZ)
+  const facing = cameraDistance > 1e-6
+    ? (toCameraX * faceNormal[0] + toCameraY * faceNormal[1] + toCameraZ * faceNormal[2]) / cameraDistance
+    : 0
+  return { point, facing }
+}
+
+/** Visibilidade da face de saída usando a mesma curva suave de abertura da face de entrada. */
+export function getExitFaceVisibility(facing: number): { impactAmount: number } {
+  return { impactAmount: getFaceImpactAmount(facing) }
 }
 /**
  * Parte de um segmento que fica na frente da câmera, como frações de 0 (começo) a 1 (fim).
@@ -120,7 +161,10 @@ export function getVisibleSpan(startDepth: number, endDepth: number, minDepth: n
   return isStartVisible ? { from: 0, to: cut } : { from: cut, to: 1 }
 }
 
-export const RAY_EXIT: Vector3 = pointOnFace(BOTTOM_RIGHT, APEX, 0.42)
+export const RAY_EXIT_RATIO = 0.42
+export const RAY_EXIT: Vector3 = pointOnFace(BOTTOM_RIGHT, APEX, RAY_EXIT_RATIO)
+/** Deslocamento do ponto de saída a partir do meio da face direita ao longo da aresta inclinada (V). */
+export const EXIT_FACE_V_OFFSET = (RAY_EXIT_RATIO - 0.5) * PRISM_SIDE
 export const RAY_BASE_ANGLE = -0.32
 export const RAY_SPREAD = 0.5
 /** Longo o bastante para o espectro sair do quadro em qualquer parada: some na névoa, nunca num corte. */

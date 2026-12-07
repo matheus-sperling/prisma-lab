@@ -63,6 +63,14 @@ const CELL_HASH = /* glsl */ `
 float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 `
 
+/** Paleta da marca (--prism) em cosseno, comum ao leque e ao impacto de saída. */
+const IRIDESCENCE = /* glsl */ `
+// Paleta da marca (--prism) em cosseno: verde, ciano, azul, lilás, rosa, âmbar e de volta.
+vec3 iridescence(float hue) {
+  return 0.62 + 0.38 * cos(6.28318 * (hue + vec3(0.0, 0.3, 0.62)) + vec3(-1.2, -1.2, -1.2));
+}
+`
+
 /**
  * Sopro dos glifos (prisma e leque), um texel por célula da grade (ping-pong): xy é o deslocamento da
  * partícula em relação à sua casa, em px do buffer, e zw a velocidade. O cursor em movimento empurra
@@ -186,58 +194,147 @@ void main() {
 `
 
 /**
- * Leque do espectro em ASCII colorido: a luz do leque é renderizada numa textura à parte
- * (uSpectrum) e cada célula da grade vira um glifo na cor da luz da sua casa. O brilho escolhe o
- * caractere (ponto na luz fraca, traço seguindo as faixas da película, + e * no mais forte); a mesma
- * simulação do prisma (uState) desloca o glifo, que voa inteiro e volta. Casa sem luz: some.
+ * Leque do espectro em ASCII colorido e impacto 3D na face de saída: a luz do leque é renderizada
+ * numa textura à parte (uSpectrum) e cada célula da grade vira um glifo na cor da luz da sua casa.
+ * Quando a face direita de saída abre para a câmera (uExitImpactAmount), um ponto quente fixo que
+ * só pisca e dispara ondas iridescentes quando um candle verde ou vermelho entra no prisma é
+ * projetado em perspectiva 3D no plano da face (uExitClipToFace) e recortado aos limites dela e
+ * à máscara do prisma (uPrism). Cada célula desenha só o glifo vencedor, sem empilhar caracteres;
+ * a mesma simulação do prisma (uState) desloca o glifo, que voa inteiro e volta.
  */
 export const SPECTRUM_PARTICLE_VERTEX = /* glsl */ `
 uniform sampler2D uSpectrum;
+uniform sampler2D uPrism;
 uniform sampler2D uState;
 uniform vec2 uGrid;
 uniform vec2 uResolution;
 uniform float uCell;
 uniform float uScatterAmount;
 uniform float uGain;
+uniform float uTime;
+uniform float uIntensity;
+uniform float uExitImpactAmount;
+uniform mat3 uExitClipToFace;
+uniform vec2 uExitHalfExtent;
+uniform float uExitFaceVOffset;
+uniform float uExitImpactWorldRadius;
+uniform vec2 uExitDirection;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
 varying vec3 vInk;
 varying float vScatter;
+varying float vLevel;
 ${CELL_HASH}
+${IRIDESCENCE}
+const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
+const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
+const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
   vec2 home = (cellIndex + 0.5) * uCell;
   vec2 homeUv = home / uResolution;
-  vec3 light = texture2D(uSpectrum, homeUv).rgb;
-  float brightness = sqrt(clamp(getLuminance(light) * uGain, 0.0, 1.0));
-  if (brightness < 0.12 || homeUv.x > 1.0 || homeUv.y > 1.0) {
+  if (homeUv.x > 1.0 || homeUv.y > 1.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
   }
-  vec2 texel = uCell / uResolution;
-  // Gradiente do brilho entre células vizinhas: o traço corre ao longo das faixas da película.
-  float dx = getLuminance(texture2D(uSpectrum, homeUv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(texel.x, 0.0)).rgb);
-  float dy = getLuminance(texture2D(uSpectrum, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(0.0, texel.y)).rgb);
-  vFlow = length(vec2(dx, dy)) > 0.0001 ? normalize(vec2(-dy, dx)) : vec2(1.0, 0.0);
-  vBrightness = brightness;
-  // Um pouco de sorteio por célula: a luz vira uma mistura de caracteres, não um bloco igual.
-  float seed = cellHash(cellIndex);
-  vEnergy = clamp(smoothstep(0.2, 0.85, brightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
-  // Tinta: o matiz da vizinhança (várias células em volta, num ponto sorteado por casa), e não só o
-  // da casa, para uma cor passar à outra num degradê pontilhado, sem divisa marcada entre as faixas.
-  float turn = seed * 6.28318;
-  vec2 jitter = vec2(cos(turn), sin(turn)) * texel * (1.0 + 2.5 * fract(seed * 13.7));
-  vec3 blurred = light * 0.6 + texture2D(uSpectrum, homeUv + jitter).rgb;
-  for (int index = 0; index < 8; index++) {
-    float angle = float(index) * 0.785398 + seed * 0.785398;
-    blurred += texture2D(uSpectrum, homeUv + vec2(cos(angle), sin(angle)) * texel * 3.5).rgb * 0.5;
+  vec3 light = texture2D(uSpectrum, homeUv).rgb;
+  float spectrumBrightness = sqrt(clamp(getLuminance(light) * uGain, 0.0, 1.0));
+  float spectrumLight = spectrumBrightness * step(0.12, spectrumBrightness);
+  // Impacto de saída: só acende quando a face direita está visível na câmera, projetado em 3D no
+  // plano real da face (uExitClipToFace) e recortado aos limites dela e à máscara do vidro.
+  float exitImpact = 0.0;
+  float exitGlow = 0.0;
+  float exitWave = 0.0;
+  vec2 impactGradient = vec2(1.0, 0.0);
+  vec3 exitInk = vec3(1.0, 0.99, 0.96);
+  if (uExitImpactAmount > 0.001) {
+    float hasPrism = 1.0 - step(texture2D(uPrism, homeUv).a, 0.02);
+    if (hasPrism > 0.5) {
+      vec2 clipCoordinate = home / uResolution * 2.0 - 1.0;
+      vec3 projectedFace = uExitClipToFace * vec3(clipCoordinate, 1.0);
+      if (projectedFace.z > 0.0001) {
+        vec2 faceOffset = projectedFace.xy / projectedFace.z;
+        vec2 faceCenterOffset = vec2(faceOffset.x, faceOffset.y + uExitFaceVOffset);
+        float faceMask = (1.0 - smoothstep(uExitHalfExtent.x - 0.08, uExitHalfExtent.x, abs(faceCenterOffset.x)))
+          * (1.0 - smoothstep(uExitHalfExtent.y - 0.08, uExitHalfExtent.y, abs(faceCenterOffset.y)));
+        float faceDistance = length(faceOffset);
+        float radius = faceDistance / max(uExitImpactWorldRadius, 0.001);
+        vec2 faceDirection = faceDistance > 0.0001 ? faceOffset / faceDistance : vec2(1.0, 0.0);
+        vec2 deltaFaceX = (uExitClipToFace[0].xy - faceOffset * uExitClipToFace[0].z) / projectedFace.z;
+        vec2 deltaFaceY = (uExitClipToFace[1].xy - faceOffset * uExitClipToFace[1].z) / projectedFace.z;
+        vec2 radiusGradient = vec2(dot(faceDirection, deltaFaceX), dot(faceDirection, deltaFaceY)) * (2.0 / uResolution) / max(uExitImpactWorldRadius, 0.001);
+        float radiusGradientLength = length(radiusGradient);
+        impactGradient = radiusGradientLength > 0.00001 ? radiusGradient / radiusGradientLength : vec2(1.0, 0.0);
+        // Sincronizado direto com a chegada de cada candle real (verde ou vermelho) na entrada do prisma.
+        float exitPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
+        float blockPhase = fract(exitPhase);
+        float arrivedIndex = floor(exitPhase) + step(0.32, blockPhase);
+        float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
+        float isPulse = step(0.78, arrivedSeed);
+        float age = fract(0.32 - blockPhase);
+        float fade = (1.0 - age) * (1.0 - age);
+        // Ponto quente estável: só pisca e dispara onda quando um candle verde ou vermelho entra.
+        float glow = exp(-radius * radius * 5.0) * (1.0 + 0.85 * isPulse * fade * fade);
+        exitGlow = glow * step(0.12, glow);
+        // Onda: anel iridescente no plano da face com espessura de ~1 célula na tela.
+        float waveOffset = abs(radius - (0.15 + age * 1.6)) / max(radiusGradientLength * uCell, 0.0001);
+        exitWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * isPulse * 1.3;
+        // Cores da película alinhadas de cima para baixo ao leque (verde em cima, âmbar embaixo), sem salto fora dos candles.
+        float faceAcross = clamp(0.5 - faceOffset.y / (max(uExitImpactWorldRadius, 0.001) * 3.0), 0.0, 1.0);
+        float exitHue = faceAcross * 0.85 + isPulse * fade * arrivedSeed * 0.18 - uTime * 0.04;
+        vec3 spectrumTone = pow(max(iridescence(exitHue), vec3(0.001)), vec3(1.4));
+        vec3 vividTone = spectrumTone / max(max(spectrumTone.r, max(spectrumTone.g, spectrumTone.b)), 0.0001);
+        float waveDominance = step(exitGlow, exitWave);
+        float colorMix = clamp(max(smoothstep(0.2, 0.85, radius) * 0.85, max(isPulse * fade * 0.75, waveDominance * 0.92)), 0.0, 1.0);
+        exitInk = mix(vec3(1.0, 0.99, 0.96), mix(vec3(1.0), vividTone, 0.9), colorMix);
+        exitImpact = max(exitGlow * 1.65, exitWave * 1.45) * faceMask * hasPrism * uExitImpactAmount * uIntensity;
+      }
+    }
   }
-  vec3 hue = blurred / max(max(blurred.r, max(blurred.g, blurred.b)), 0.0001);
-  // Saturação um pouco contida: com o branco no meio, as cores vizinhas se fundem mais fácil ao olho.
-  vInk = mix(vec3(1.0), hue, 0.82);
+  if (max(spectrumLight, exitImpact) < 0.04) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  float seed = cellHash(cellIndex);
+  float spectrumLevel = spectrumLight > 0.0 ? 0.35 + 0.65 * spectrumLight : 0.0;
+  float exitBrightness = clamp(max(exitGlow, exitWave), 0.0, 1.0);
+  float exitLevel = (0.55 + 0.75 * exitBrightness) * exitImpact;
+  if (exitLevel > spectrumLevel) {
+    // Núcleo: + e * estável até um candle entrar; halo: pontos; onda: traço tangente à elipse na tela.
+    bool isWave = exitWave > exitGlow;
+    vInk = exitInk;
+    vBrightness = exitBrightness;
+    vEnergy = isWave ? 0.6 : clamp(smoothstep(0.15, 0.85, exitGlow) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
+    vFlow = isWave ? vec2(-impactGradient.y, impactGradient.x) : uExitDirection;
+    vLevel = exitLevel;
+  }
+  else {
+    vec2 texel = uCell / uResolution;
+    // Gradiente do brilho entre células vizinhas: o traço corre ao longo das faixas da película.
+    float dx = getLuminance(texture2D(uSpectrum, homeUv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(texel.x, 0.0)).rgb);
+    float dy = getLuminance(texture2D(uSpectrum, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uSpectrum, homeUv - vec2(0.0, texel.y)).rgb);
+    vFlow = length(vec2(dx, dy)) > 0.0001 ? normalize(vec2(-dy, dx)) : vec2(1.0, 0.0);
+    vBrightness = spectrumBrightness;
+    // Um pouco de sorteio por célula: a luz vira uma mistura de caracteres, não um bloco igual.
+    vEnergy = clamp(smoothstep(0.2, 0.85, spectrumBrightness) + (seed - 0.5) * 0.35, 0.0, 1.0);
+    // Tinta: o matiz da vizinhança (várias células em volta, num ponto sorteado por casa), e não só o
+    // da casa, para uma cor passar à outra num degradê pontilhado, sem divisa marcada entre as faixas.
+    float turn = seed * 6.28318;
+    vec2 jitter = vec2(cos(turn), sin(turn)) * texel * (1.0 + 2.5 * fract(seed * 13.7));
+    vec3 blurred = light * 0.6 + texture2D(uSpectrum, homeUv + jitter).rgb;
+    for (int index = 0; index < 8; index++) {
+      float angle = float(index) * 0.785398 + seed * 0.785398;
+      blurred += texture2D(uSpectrum, homeUv + vec2(cos(angle), sin(angle)) * texel * 3.5).rgb * 0.5;
+    }
+    vec3 hue = blurred / max(max(blurred.r, max(blurred.g, blurred.b)), 0.0001);
+    // Saturação um pouco contida: com o branco no meio, as cores vizinhas se fundem mais fácil ao olho.
+    vInk = mix(vec3(1.0), hue, 0.82);
+    vLevel = spectrumLevel;
+  }
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
@@ -253,13 +350,13 @@ varying float vEnergy;
 varying vec2 vFlow;
 varying vec3 vInk;
 varying float vScatter;
+varying float vLevel;
 ${GLSL_GLYPH}
 void main() {
   vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
   float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
   if (coverage < 0.01) discard;
-  // Contido como o leque contínuo era: o espectro é fundo e não pode ofuscar o texto.
-  float level = (0.35 + 0.65 * vBrightness) * (1.0 + 0.5 * vScatter);
+  float level = vLevel * (1.0 + 0.5 * vScatter);
   gl_FragColor = vec4(vInk * level * coverage, 1.0);
 }
 `
@@ -303,9 +400,9 @@ ${CELL_HASH}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
-// Verde e vermelho saturados: com a mistura aditiva, cada canal satura sozinho e a cor não lava para o branco.
+// Só existem candles verdes e vermelhos (nunca candle branco), saturados para a cor não lavar na mistura aditiva.
 vec3 getPulseInk(float pulseSeed) {
-  return pulseSeed > 0.9 ? vec3(1.0, 0.16, 0.24) : pulseSeed > 0.78 ? vec3(0.22, 1.0, 0.36) : vec3(1.0, 0.99, 0.96);
+  return pulseSeed > 0.89 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
 }
 void main() {
   vec2 cellIndex = position.xy;
@@ -367,7 +464,7 @@ void main() {
       float blockPhase = fract(entryPhase);
       float arrivedIndex = floor(entryPhase) + step(0.32, blockPhase);
       float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-      float isPulse = step(0.45, arrivedSeed);
+      float isPulse = step(0.78, arrivedSeed);
       float age = fract(0.32 - blockPhase);
       float fade = (1.0 - age) * (1.0 - age);
       // Ponto quente: núcleo aceso que pisca quando o pulso bate e esmaece até pontos, sem sorteio por casa.
@@ -392,7 +489,7 @@ void main() {
   float pulseIndex = floor(pulsePhase);
   float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
   float inPulse = fract(pulsePhase);
-  float pulse = step(0.45, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * (1.0 - smoothstep(0.35, 0.65, inPulse));
+  float pulse = step(0.78, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * (1.0 - smoothstep(0.35, 0.65, inPulse));
   vInk = getPulseInk(pulseSeed);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
@@ -467,10 +564,7 @@ uniform float uSpread;
 uniform float uLength;
 varying vec3 vWorld;
 ${NOISE}
-// Paleta da marca (--prism) em cosseno: verde, ciano, azul, lilás, rosa, âmbar e de volta.
-vec3 iridescence(float hue) {
-  return 0.62 + 0.38 * cos(6.28318 * (hue + vec3(0.0, 0.3, 0.62)) + vec3(-1.2, -1.2, -1.2));
-}
+${IRIDESCENCE}
 void main() {
   vec2 fromExit = vWorld.xy - uExit;
   float distanceFromExit = length(fromExit);
@@ -485,7 +579,7 @@ void main() {
   // Faixas largas de brilho, como luz batendo numa película, e não linhas duras.
   float sheen = 0.55 + 0.45 * pow(0.5 + 0.5 * sin(across * 26.0 + distanceFromExit * 0.25 - uTime * 0.5 + smoke * 3.0), 2.0);
   float edges = smoothstep(0.0, 0.12, across) * smoothstep(1.0, 0.88, across);
-  float near = smoothstep(0.0, 0.6, distanceFromExit);
+  float near = smoothstep(0.0, 0.24, distanceFromExit);
   float falloff = 1.0 / (1.0 + distanceFromExit * 0.06);
   float far = smoothstep(1.0, 0.55, along);
   float light = edges * near * falloff * far * sheen * (0.55 + 0.45 * smoke) * uIntensity;
