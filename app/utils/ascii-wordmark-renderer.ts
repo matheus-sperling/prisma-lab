@@ -39,6 +39,19 @@ const DIAGONAL_UNIT = Math.SQRT1_2
 const MASK_SCALE = 0.35
 const BEVEL_BLUR_RADIUS = 4
 
+/**
+ * Borda do letreiro no celular: no telefone o prisma e o feixe passam bem atrás das letras e os
+ * glifos se misturam aos dele. Uma placa escura dentro da letra, um halo escuro em volta e um traço
+ * claro no contorno recortam o PRISMA / LAB do fundo.
+ */
+const NARROW_QUERY = '(max-width: 720px)'
+const OUTLINE_THRESHOLD = 0.5
+const PLATE_COLOR = 'rgba(7,8,10,0.82)'
+const HALO_COLOR = 'rgba(7,8,10,0.9)'
+const HALO_WIDTH_CELLS = 1.5
+const OUTLINE_COLOR = 'rgba(236,240,245,0.92)'
+const MIN_OUTLINE_WIDTH_PX = 1
+
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const mix = (from: number, to: number, amount: number) => from + (to - from) * amount
 const smoothstep = (edge0: number, edge1: number, value: number) => {
@@ -721,6 +734,65 @@ export const squareRectangleCorners = (coverage: Float32Array, columns: number, 
   return squared
 }
 
+type ContourEdge = 'top' | 'right' | 'bottom' | 'left'
+
+/** Pares de arestas cortadas por caso do marching squares (cantos: sup. esq. 8, sup. dir. 4, inf. dir. 2, inf. esq. 1). */
+const CONTOUR_CASES: Record<number, ContourEdge[][]> = {
+  1: [['left', 'bottom']],
+  2: [['bottom', 'right']],
+  3: [['left', 'right']],
+  4: [['top', 'right']],
+  6: [['top', 'bottom']],
+  7: [['top', 'left']],
+  8: [['top', 'left']],
+  9: [['top', 'bottom']],
+  11: [['top', 'right']],
+  12: [['left', 'right']],
+  13: [['bottom', 'right']],
+  14: [['left', 'bottom']],
+}
+
+/**
+ * Contorno das letras pelo marching squares sobre a cobertura das células: segmentos soltos
+ * [x1, y1, x2, y2, ...] em unidades de célula (centro da célula em coluna + 0,5). A grade ganha uma
+ * moldura vazia, então a borda fecha mesmo com a letra encostada no limite.
+ */
+export const composeContourSegments = (alpha: Float32Array, columns: number, rows: number, threshold: number): Float32Array => {
+  const getAlpha = (column: number, row: number) =>
+    column < 0 || row < 0 || column >= columns || row >= rows ? 0 : alpha[row * columns + column]!
+  const getCrossing = (from: number, to: number) => (Math.abs(to - from) < 1e-6 ? 0.5 : clamp((threshold - from) / (to - from), 0, 1))
+  const segments: number[] = []
+  for (let row = -1; row < rows; row++) {
+    for (let column = -1; column < columns; column++) {
+      const topLeft = getAlpha(column, row)
+      const topRight = getAlpha(column + 1, row)
+      const bottomRight = getAlpha(column + 1, row + 1)
+      const bottomLeft = getAlpha(column, row + 1)
+      const caseIndex = (topLeft >= threshold ? 8 : 0) | (topRight >= threshold ? 4 : 0) | (bottomRight >= threshold ? 2 : 0) | (bottomLeft >= threshold ? 1 : 0)
+      if (caseIndex === 0 || caseIndex === 15) continue
+      const left = column + 0.5
+      const top = row + 0.5
+      const points: Record<ContourEdge, [number, number]> = {
+        top: [left + getCrossing(topLeft, topRight), top],
+        right: [left + 1, top + getCrossing(topRight, bottomRight)],
+        bottom: [left + getCrossing(bottomLeft, bottomRight), top + 1],
+        left: [left, top + getCrossing(topLeft, bottomLeft)],
+      }
+      let pairs = CONTOUR_CASES[caseIndex]
+      if (!pairs) {
+        // Sela: o centro da casa decide se os dois cantos com tinta se ligam ou ficam separados.
+        const isCenterInside = (topLeft + topRight + bottomRight + bottomLeft) / 4 >= threshold
+        const isMainDiagonal = caseIndex === 10
+        pairs = isMainDiagonal === isCenterInside
+          ? [['top', 'right'], ['left', 'bottom']]
+          : [['top', 'left'], ['bottom', 'right']]
+      }
+      for (const [from, to] of pairs) segments.push(...points[from!], ...points[to!])
+    }
+  }
+  return Float32Array.from(segments)
+}
+
 interface GridState {
   columns: number
   rows: number
@@ -739,6 +811,9 @@ interface GridState {
   offsetY: Float32Array
   velocityX: Float32Array
   velocityY: Float32Array
+  /** Placa escura sob as letras e contorno fixo, desenhados só no celular. */
+  plate: Path2D
+  outline: Path2D
 }
 
 interface WordmarkRendererOptions {
@@ -750,6 +825,7 @@ interface WordmarkRendererOptions {
 
 export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initialReduced }: WordmarkRendererOptions) => {
   const context = canvas.getContext('2d')!
+  const narrowQuery = matchMedia(NARROW_QUERY)
   let isReduced = initialReduced
   let isVisible = !document.hidden
   let isIntersecting = true
@@ -836,7 +912,23 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
       seed[activeIndex] = getCellHash(cellIndex % columns, Math.floor(cellIndex / columns))
     }
 
+    // Placa e contorno ficam parados (no celular não há sopro do cursor) e saem prontos da grade.
+    const padding = WORDMARK_SCATTER_PADDING_PX
+    const plate = new Path2D()
+    for (let index = 0; index < total; index++) {
+      if (alpha[index]! < OUTLINE_THRESHOLD) continue
+      plate.rect(padding + (index % columns) * cellSize, padding + originY + Math.floor(index / columns) * cellSize, cellSize, cellSize)
+    }
+    const outline = new Path2D()
+    const segments = composeContourSegments(alpha, columns, rows, OUTLINE_THRESHOLD)
+    for (let index = 0; index < segments.length; index += 4) {
+      outline.moveTo(padding + segments[index]! * cellSize, padding + originY + segments[index + 1]! * cellSize)
+      outline.lineTo(padding + segments[index + 2]! * cellSize, padding + originY + segments[index + 3]! * cellSize)
+    }
+
     grid = {
+      plate,
+      outline,
       columns,
       rows,
       cellSize,
@@ -972,6 +1064,15 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
     const padding = WORDMARK_SCATTER_PADDING_PX
     context.clearRect(0, 0, width + padding * 2, height + padding * 2)
     context.lineCap = 'round'
+    const hasOutline = narrowQuery.matches
+    if (hasOutline) {
+      context.lineJoin = 'round'
+      context.strokeStyle = HALO_COLOR
+      context.lineWidth = cellSize * HALO_WIDTH_CELLS
+      context.stroke(grid.outline)
+      context.fillStyle = PLATE_COLOR
+      context.fill(grid.plate)
+    }
 
     for (let activeIndex = 0; activeIndex < activeCells.length; activeIndex++) {
       const cellIndex = activeCells[activeIndex]!
@@ -1032,6 +1133,12 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
         context.lineTo(centerX + diagonalX, centerY + diagonalY)
       }
       context.stroke()
+    }
+
+    if (hasOutline) {
+      context.strokeStyle = OUTLINE_COLOR
+      context.lineWidth = Math.max(MIN_OUTLINE_WIDTH_PX, cellSize * 0.22)
+      context.stroke(grid.outline)
     }
   }
 
@@ -1139,6 +1246,10 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
     : undefined
   intersectionObserver?.observe(host)
 
+  // Girar o celular ou redimensionar a janela liga ou desliga a borda; com movimento reduzido não há
+  // próximo quadro, então redesenha na hora.
+  const handleNarrowChange = () => drawFrame(performance.now())
+  narrowQuery.addEventListener('change', handleNarrowChange)
   window.addEventListener('pointermove', handlePointerMove, { passive: true })
   document.documentElement.addEventListener('pointerleave', handlePointerLeave)
   document.addEventListener('visibilitychange', handleVisibility)
@@ -1151,6 +1262,7 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
       cancelAnimationFrame(frame)
       frame = 0
       intersectionObserver?.disconnect()
+      narrowQuery.removeEventListener('change', handleNarrowChange)
       window.removeEventListener('pointermove', handlePointerMove)
       document.documentElement.removeEventListener('pointerleave', handlePointerLeave)
       document.removeEventListener('visibilitychange', handleVisibility)

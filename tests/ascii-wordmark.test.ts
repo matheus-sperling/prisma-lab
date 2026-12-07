@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ASCII_WORDMARK } from '../app/utils/ascii-wordmark'
-import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeGridLayout, composeIntegralTable, getAreaCoverage, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
+import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeContourSegments, composeGridLayout, composeIntegralTable, getAreaCoverage, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
 
 describe('getPrismGlyphSpec', () => {
   it('desenha ponto quando a energia está abaixo do limiar dos traços', () => {
@@ -221,5 +221,27 @@ describe('ASCII_WORDMARK', () => {
   it('não tem espaço no fim das linhas nem caracteres fora do alfabeto do letreiro', () => {
     for (const line of ASCII_WORDMARK.split('\n')) expect(line).toBe(line.trimEnd())
     expect(ASCII_WORDMARK).toMatch(/^[ .,'"\-~:;=+*xoO#%@\n]+$/)
+  })
+})
+
+describe('composeContourSegments', () => {
+  it('não gera contorno sem tinta', () => {
+    expect(composeContourSegments(new Float32Array(9), 3, 3, 0.5)).toHaveLength(0)
+  })
+
+  it('fecha um losango em volta de uma célula isolada, com pontas no meio entre os centros', () => {
+    const alpha = new Float32Array(9)
+    alpha[4] = 1
+    const segments = composeContourSegments(alpha, 3, 3, 0.5)
+    expect(segments).toHaveLength(16)
+    const points = new Set<string>()
+    for (let index = 0; index < segments.length; index += 2) points.add(`${segments[index]},${segments[index + 1]}`)
+    expect([...points].sort()).toEqual(['1,1.5', '1.5,1', '1.5,2', '2,1.5'].sort())
+  })
+
+  it('fecha a borda mesmo com a letra encostada no limite da grade', () => {
+    const segments = composeContourSegments(new Float32Array([1]), 1, 1, 0.5)
+    expect(segments).toHaveLength(16)
+    for (const value of segments) expect(value).toBeGreaterThanOrEqual(0)
   })
 })
