@@ -163,6 +163,8 @@ void main() {
 export const ASCII_PARTICLE_VERTEX = /* glsl */ `
 uniform sampler2D uPrism;
 uniform sampler2D uState;
+// Deslocamento da explosão do sinal (mesmo formato de uState), só para os glifos do prisma.
+uniform sampler2D uBurstState;
 uniform sampler2D uLabelMask;
 uniform sampler2D uRuleData;
 uniform vec2 uGrid;
@@ -239,7 +241,8 @@ void main() {
   vFlow = length(vec2(dx, dy)) > 0.001 ? normalize(vec2(-dy, dx)) : vec2(0.0, 1.0);
   vEnergy = smoothstep(0.04, 0.62, vBrightness);
   vAlpha = metal.a;
-  vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
+  vec2 stateUv = (cellIndex + 0.5) / uGrid;
+  vec4 state = (texture2D(uState, stateUv) + texture2D(uBurstState, stateUv)) * uScatterAmount;
   // Quanto o glifo está fora de casa ou correndo: acende um pouco.
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   // Tinta padrão do cromo líquido (frio nas sombras, puxando ao verde da marca nas altas luzes).

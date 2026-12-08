@@ -197,6 +197,13 @@ export class PrismScene {
   private glyphMaterials: ShaderMaterial[] = []
   /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
   private scatterTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
+  /**
+   * Explosão do sinal de #prisma numa simulação à parte, lida só pelos glifos do prisma: assim, se a
+   * página rolar enquanto os grãos voltam, o leque, o feixe e as etiquetas não herdam o deslocamento.
+   */
+  private burstTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
+  /** Origem xy, raio da frente e aceleração da explosão atual (px do buffer); w = 0 sem explosão. */
+  private ruleBurst = new Vector4()
   private scatterGrid = { columns: 0, rows: 0, count: 0 }
   private scatterScene = new Scene()
   private scatterCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -535,6 +542,7 @@ export class PrismScene {
       uniforms: {
         uPrism: { value: this.prismTarget.texture },
         uState: { value: null },
+        uBurstState: { value: null },
         uLabelMask: { value: this.labelMaskTarget.texture },
         uRuleData: { value: this.ruleDataTexture },
         uGrid: { value: new Vector2(1, 1) },
@@ -651,15 +659,17 @@ export class PrismScene {
       type: HalfFloatType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, generateMipmaps: false,
     })
     this.scatterTargets = [createTarget(), createTarget()]
-    // Alvos novos começam com lixo: os dois são zerados (todo glifo em casa, parado).
+    this.burstTargets = [createTarget(), createTarget()]
+    // Alvos novos começam com lixo: todos são zerados (todo glifo em casa, parado).
     this.renderer.setClearColor(0x000000, 0)
-    for (const target of this.scatterTargets) {
+    for (const target of [...this.scatterTargets, ...this.burstTargets]) {
       this.renderer.setRenderTarget(target)
       this.renderer.clear()
     }
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
     this.setGlyphState(this.scatterTargets[0].texture)
+    this.asciiParticles.uniforms.uBurstState!.value = this.burstTargets[0].texture
   }
 
   private setGlyphState(texture: Texture | null) {
@@ -667,28 +677,46 @@ export class PrismScene {
   }
 
   private disposeScatterTargets() {
-    for (const target of this.scatterTargets ?? []) target.dispose()
+    for (const target of [...this.scatterTargets ?? [], ...this.burstTargets ?? []]) target.dispose()
     this.scatterTargets = undefined
+    this.burstTargets = undefined
     this.setGlyphState(null)
+    this.asciiParticles.uniforms.uBurstState!.value = null
   }
 
-  /** Um passo do sopro: lê o alvo atual, escreve no outro e troca. */
+  /**
+   * Um passo do sopro e outro da explosão, com o mesmo shader: o sopro do cursor sem a onda de choque
+   * (vale para todas as camadas) e a onda de choque sem o cursor (só o prisma lê). Cada passo lê o
+   * alvo atual, escreve no outro e troca.
+   */
   private stepScatter(deltaSeconds: number, time: number, cell: number, pixelRatio: number) {
-    if (!this.scatterTargets) return
-    const [read, write] = this.scatterTargets
+    if (!this.scatterTargets || !this.burstTargets) return
     const simulation = this.scatterSimulation.uniforms
-    simulation.uState!.value = read.texture
+    const burst = simulation.uBurst!.value as Vector4
     simulation.uCell!.value = cell
     simulation.uPointer!.value.set(this.pointerClient.x * pixelRatio, this.drawingSize.y - this.pointerClient.y * pixelRatio)
     simulation.uPointerVelocity!.value.set(this.pointerVelocity.x * pixelRatio, -this.pointerVelocity.y * pixelRatio)
     simulation.uRadius!.value = SCATTER_RADIUS_PX * pixelRatio
     simulation.uDelta!.value = Math.min(MAX_SCATTER_STEP, deltaSeconds)
     simulation.uTime!.value = time
+
+    burst.set(0, 0, 0, 0)
+    simulation.uStrength!.value = SCATTER_STRENGTH
+    this.scatterTargets = this.renderScatterStep(this.scatterTargets)
+    this.setGlyphState(this.scatterTargets[0].texture)
+
+    burst.copy(this.ruleBurst)
+    simulation.uStrength!.value = 0
+    this.burstTargets = this.renderScatterStep(this.burstTargets)
+    this.asciiParticles.uniforms.uBurstState!.value = this.burstTargets[0].texture
+  }
+
+  private renderScatterStep([read, write]: [WebGLRenderTarget, WebGLRenderTarget]): [WebGLRenderTarget, WebGLRenderTarget] {
+    this.scatterSimulation.uniforms.uState!.value = read.texture
     this.renderer.setRenderTarget(write)
     this.renderer.render(this.scatterScene, this.scatterCamera)
     this.renderer.setRenderTarget(null)
-    this.scatterTargets = [write, read]
-    this.setGlyphState(write.texture)
+    return [write, read]
   }
 
   /** Material de luz aditiva (feixe e leque): soma no fundo, sem escrever profundidade. */
@@ -1715,7 +1743,7 @@ export class PrismScene {
     testMetrics.w = 0
     // Sair da parada zera o replay: ao voltar, a varredura recomeça do começo.
     if (focus?.stop !== PRISM_STOP) this.rulePlaybackStartTime = -1
-    ;(this.scatterSimulation.uniforms.uBurst!.value as Vector4).set(0, 0, 0, 0)
+    this.ruleBurst.set(0, 0, 0, 0)
 
     if (!focus || this.narrowQuery.matches || focus.strength <= 0.001) return
     const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
@@ -1826,7 +1854,7 @@ export class PrismScene {
       const burst = getRuleBurst(latestAge, pixelRatio)
       const ringRadius = burst.radius > 0 ? burst.radius : latestAge * RULE_FLASH_RING_SPEED_PX * pixelRatio
       flashOrigin.set(originX, originY, ringRadius, Math.exp(-latestAge / RULE_GRAIN_TINT_SECONDS))
-      ;(this.scatterSimulation.uniforms.uBurst!.value as Vector4).set(originX, originY, burst.radius, burst.strength)
+      this.ruleBurst.set(originX, originY, burst.radius, burst.strength)
     }
     if (buyAge >= 0 && frame.cycleIndex !== this.lastBuyFlashCycle) {
       this.lastBuyFlashCycle = frame.cycleIndex
