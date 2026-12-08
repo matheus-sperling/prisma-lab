@@ -39,7 +39,8 @@ import {
   COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
   STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX, TEST_ORDER_DURATION_SECONDS,
   composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestLensAsciiData, composeTestLensLabels,
-  getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame,
+  getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame, getTestLiveColorTarget, getTestPointerMood,
+  resolveTestTickWaveDirection, stepTestLiveBias,
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
@@ -333,6 +334,10 @@ export class PrismScene {
   private testPlaybackStartTime = -1
   private testPlaybackFrame: TestLensPlaybackFrame = { ...IDLE_TEST_PLAYBACK }
   private testTickFlashSigned = 0
+  private testTickWaveDirection: -1 | 1 = 1
+  private testLiveBias = 1
+  private testPointerMood = 1
+  private testPointerEnergy = 0
   private testLastTickTime = 0
   private testLastTickSceneTime = -10
   private lastBuyFlashCycle = -1
@@ -609,6 +614,8 @@ export class PrismScene {
         uTestLens: { value: new Vector4(0, 0, this.testLens.lastHistoryCloseV, 0) },
         uTestLiveCandle: { value: new Vector4(this.testLens.liveCandleNorm.openV, this.testLens.liveCandleNorm.closeV, this.testLens.liveCandleNorm.lowV, this.testLens.liveCandleNorm.highV) },
         uTestLivePulse: { value: new Vector4(0, -1, -1, 1) },
+        uTestColorState: { value: new Vector4(1, 1, 1, 0) },
+        uTestPointer: { value: new Vector4(0, 0, 1, 0) },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -1440,6 +1447,7 @@ export class PrismScene {
           orderAge: this.testPlaybackFrame.orderAge,
           orderSide: this.testPlaybackFrame.orderSide,
           liveCloseV: this.testLens.liveCandleNorm.closeV,
+          isLiveUp: this.testLens.liveCandleNorm.isUp,
         })
     const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
 
@@ -1650,7 +1658,7 @@ export class PrismScene {
     const isAnimated = !this.isReduced
     if (!isAnimated && !this.needsRender) return
     const time = isAnimated ? (now - this.startTime) / 1000 : 0
-    const deltaSeconds = this.lastRenderTime ? Math.min(0.1, (now - this.lastRenderTime) / 1000) : 0
+    const deltaSeconds = this.lastRenderTime ? Math.max(0, Math.min(0.1, (now - this.lastRenderTime) / 1000)) : 0
     this.lastRenderTime = now
     const pose = mixCameraPose(INTRO_CAMERA_POSE, getCameraPose(this.progress, this.camera.aspect), this.intro)
     this.camera.position.set(...pose.position)
@@ -1763,6 +1771,8 @@ export class PrismScene {
     const testLensUniform = spectrumUniforms.uTestLens!.value as Vector4
     const testLiveCandle = spectrumUniforms.uTestLiveCandle!.value as Vector4
     const testLivePulse = spectrumUniforms.uTestLivePulse!.value as Vector4
+    const testColorState = spectrumUniforms.uTestColorState!.value as Vector4
+    const testPointer = spectrumUniforms.uTestPointer!.value as Vector4
 
     this.activeStageStop = -1
     this.activeStageStrength = 0
@@ -1774,6 +1784,12 @@ export class PrismScene {
     if (focus?.stop !== TEST_STOP) {
       this.testPlaybackStartTime = -1
       this.testPlaybackFrame = { ...IDLE_TEST_PLAYBACK }
+      const restingPolarity = this.testLens.liveCandleNorm.isUp ? 1 : -1
+      this.testLiveBias = restingPolarity
+      this.testPointerMood = restingPolarity
+      this.testPointerEnergy = 0
+      this.testTickFlashSigned = 0
+      this.testLastTickSceneTime = -10
     }
     this.ruleBurst.set(0, 0, 0, 0)
 
@@ -1835,8 +1851,34 @@ export class PrismScene {
         : isPlaying ? getTestLensPlaybackFrame(time - this.testPlaybackStartTime) : IDLE_TEST_PLAYBACK
       this.testPlaybackFrame = { ...frame }
       if (!this.isReduced && deltaSeconds > 0) {
-        this.testTickFlashSigned *= Math.exp(-deltaSeconds * 4.5)
+        this.testTickFlashSigned *= Math.exp(-deltaSeconds * 2.6)
         if (Math.abs(this.testTickFlashSigned) < 0.01) this.testTickFlashSigned = 0
+      }
+      const liveUpSigned = this.testLens.liveCandleNorm.isUp ? 1 : -1
+      if (this.isReduced) {
+        this.testLiveBias = liveUpSigned
+        this.testPointerMood = liveUpSigned
+        this.testPointerEnergy = 0
+      }
+      else {
+        const targetBias = getTestLiveColorTarget(this.testLens.liveCandleNorm, this.testTickFlashSigned)
+        this.testLiveBias = stepTestLiveBias(this.testLiveBias, targetBias, deltaSeconds)
+        const pointerSpeed = this.pointerVelocity.length()
+        const targetPointerEnergy = this.hasPointer ? MathUtils.clamp(0.45 + Math.min(pointerSpeed / 900, 0.55), 0, 1) : 0
+        if (deltaSeconds > 0) {
+          const energyRate = targetPointerEnergy > this.testPointerEnergy ? 10 : 3.2
+          this.testPointerEnergy = MathUtils.clamp(
+            this.testPointerEnergy + (targetPointerEnergy - this.testPointerEnergy) * (1 - Math.exp(-deltaSeconds * energyRate)),
+            0,
+            1,
+          )
+        }
+        const targetMood = this.hasPointer
+          ? getTestPointerMood(this.pointerVelocity.x, this.pointerVelocity.y, this.testLiveBias)
+          : this.testLiveBias
+        // Responde rápido ao gesto do cursor e guarda o rastro verde/vermelho por ~1,5 s antes de voltar à tendência.
+        const pointerMoodRate = pointerSpeed > 25 ? 18.9 : 1.9
+        this.testPointerMood = stepTestLiveBias(this.testPointerMood, targetMood, deltaSeconds, pointerMoodRate)
       }
       const tickWaveAge = !this.isReduced && this.testLastTickSceneTime >= 0 ? Math.max(0, time - this.testLastTickSceneTime) : -1
       const { openV, closeV, lowV, highV } = this.testLens.liveCandleNorm
@@ -1846,6 +1888,13 @@ export class PrismScene {
       testLensUniform.set(frame.scanU, frame.openEase, this.testLens.lastHistoryCloseV, frame.isScanning ? 1 : 0)
       testLiveCandle.set(openV, closeV, lowV, highV)
       testLivePulse.set(this.isReduced ? 0 : this.testTickFlashSigned, tickWaveAge, frame.orderAge, frame.orderSide === 'buy' ? 1 : 0)
+      testColorState.set(this.testLiveBias, this.isReduced ? liveUpSigned : this.testTickWaveDirection, liveUpSigned, 0)
+      testPointer.set(
+        this.pointerClient.x * pixelRatio,
+        this.drawingSize.y - this.pointerClient.y * pixelRatio,
+        this.testPointerMood,
+        this.isReduced ? 0 : this.testPointerEnergy,
+      )
     }
   }
 
@@ -1866,10 +1915,20 @@ export class PrismScene {
     this.testDataTexture.needsUpdate = true
     ;(this.testTicksTexture.image.data as Uint8Array).set(next.tickTexels)
     this.testTicksTexture.needsUpdate = true
-    if (snapshot.isLiveConnected && snapshot.lastTickTime > this.testLastTickTime) {
+    if (!snapshot.isLiveConnected) {
+      this.testTickFlashSigned = 0
+    }
+    else if (snapshot.lastTickTime > this.testLastTickTime) {
+      let effectiveDirection: -1 | 0 | 1 = snapshot.lastTickDirection
+      if (effectiveDirection === 0 && next.livePrice !== null && this.testLens.livePrice !== null) {
+        effectiveDirection = next.livePrice > this.testLens.livePrice ? 1 : next.livePrice < this.testLens.livePrice ? -1 : 0
+      }
       this.testLastTickTime = snapshot.lastTickTime
-      this.testLastTickSceneTime = (performance.now() - this.startTime) / 1000
-      if (snapshot.lastTickDirection !== 0) this.testTickFlashSigned = snapshot.lastTickDirection
+      if (effectiveDirection !== 0) {
+        this.testTickWaveDirection = resolveTestTickWaveDirection(effectiveDirection, next.liveCandleNorm.isUp)
+        this.testTickFlashSigned = effectiveDirection
+        this.testLastTickSceneTime = (performance.now() - this.startTime) / 1000
+      }
     }
     this.testLens = next
     this.needsRender = true

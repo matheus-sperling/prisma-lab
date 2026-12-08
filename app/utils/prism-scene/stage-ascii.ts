@@ -782,6 +782,52 @@ export function getTestOrderV(liveCloseV: number, orderSide: RuleSignalSide): nu
   return clamp(orderSide === 'buy' ? liveCloseV - 0.14 : liveCloseV + 0.14, 0.28, 0.72)
 }
 
+const TEST_BIAS_SMOOTH_RATE = 4.2
+
+/** Polaridade cromática alvo em [-1..+1] (vermelho ↔ verde) combinando candle vivo e impulso do último tick. */
+export function getTestLiveColorTarget(liveCandle: TestLiveCandleNorm, tickFlashSigned: number): number {
+  const rawAmplitude = Math.abs(liveCandle.closeV - liveCandle.openV)
+  const bodyAmplitude = Number.isFinite(rawAmplitude) ? rawAmplitude : 0
+  const bodyWeight = 0.55 + 0.45 * clamp(bodyAmplitude / 0.14, 0, 1)
+  const basePolarity = (liveCandle.isUp ? 1 : -1) * bodyWeight
+  const safeFlash = Number.isFinite(tickFlashSigned) ? clamp(tickFlashSigned, -1, 1) : 0
+  return clamp(basePolarity + safeFlash * 0.75, -1, 1)
+}
+
+/** Suaviza a transição de polaridade vermelha/verde entre quadros sem saltos secos. */
+export function stepTestLiveBias(
+  currentBias: number,
+  targetBias: number,
+  deltaSeconds: number,
+  rate = TEST_BIAS_SMOOTH_RATE,
+): number {
+  const safeCurrent = Number.isFinite(currentBias) ? clamp(currentBias, -1, 1) : 0
+  if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return safeCurrent
+  const safeTarget = Number.isFinite(targetBias) ? clamp(targetBias, -1, 1) : safeCurrent
+  const safeRate = Number.isFinite(rate) && rate > 0 ? rate : TEST_BIAS_SMOOTH_RATE
+  const blend = 1 - Math.exp(-deltaSeconds * safeRate)
+  return clamp(safeCurrent + (safeTarget - safeCurrent) * blend, -1, 1)
+}
+
+/** Mantém o sinal real da onda de tick (+1 verde / -1 vermelho), usando a direção do candle vivo em tick neutro. */
+export function resolveTestTickWaveDirection(tickDirection: -1 | 0 | 1, isLiveUp: boolean): -1 | 1 {
+  if (tickDirection > 0) return 1
+  if (tickDirection < 0) return -1
+  return isLiveUp ? 1 : -1
+}
+
+/** Traduz a velocidade do cursor em px CSS (y para baixo) em polaridade verde (+1) ou vermelha (-1). */
+export function getTestPointerMood(velocityX: number, velocityY: number, fallbackBias: number): number {
+  const safeFallback = Number.isFinite(fallbackBias) ? clamp(fallbackBias, -1, 1) : 0
+  if (!Number.isFinite(velocityX) || !Number.isFinite(velocityY)) return safeFallback
+  const speed = Math.hypot(velocityX, velocityY)
+  if (speed < 12) return safeFallback
+  const directed = (-velocityY + velocityX * 0.35) / Math.max(speed, 1)
+  const directionalMood = clamp(directed * 1.15, -1, 1)
+  const motionWeight = clamp((speed - 12) / 140, 0, 1)
+  return clamp(safeFallback + (directionalMood - safeFallback) * motionWeight, -1, 1)
+}
+
 export interface TestLensLabelsParams {
   isLiveConnected: boolean
   isReduced: boolean
@@ -794,6 +840,8 @@ export interface TestLensLabelsParams {
   orderAge: number
   orderSide: RuleSignalSide
   liveCloseV: number
+  /** Direção do candle atual de 1 min (true = verde, false = vermelho); opcional para manter compatibilidade. */
+  isLiveUp?: boolean
 }
 
 /**
@@ -801,20 +849,38 @@ export interface TestLensLabelsParams {
  * 768 px, o modo "reduzir movimento" (sem prender CONECTANDO) e a proibição de preços inventados.
  */
 export function composeTestLensLabels(params: TestLensLabelsParams): StageLabelSpec[] {
+  const hasActiveOrder = params.orderAge >= 0 && params.orderAge < TEST_ORDER_DURATION_SECONDS
+  const nowTone: StageLabelTone = params.openEase <= 0.2
+    ? 'white'
+    : hasActiveOrder
+      ? (params.orderSide === 'buy' ? 'green' : 'red')
+      : params.isLiveUp === undefined
+        ? 'accent'
+        : params.isLiveUp ? 'green' : 'red'
+  const demoTone: StageLabelTone = params.isLiveUp === false ? 'red' : 'green'
+
   const labels: StageLabelSpec[] = [
     { text: 'BACKTEST', u: 0.01, v: 0.98, tone: 'muted', revealKey: 'history', align: 'left', size: 'primary' },
-    { text: 'AGORA', u: TEST_SPLIT_U, v: 0.02, tone: params.openEase > 0.2 ? 'accent' : 'white', revealKey: 'now', align: 'center', size: 'primary' },
+    { text: 'AGORA', u: TEST_SPLIT_U, v: 0.02, tone: nowTone, revealKey: 'now', align: 'center', size: 'primary' },
   ]
 
   if (params.isReduced) {
-    labels.push({ text: 'DEMO', u: 0.99, v: 0.98, tone: 'green', revealKey: 'demo', align: 'right', size: 'primary' })
+    labels.push({ text: 'DEMO', u: 0.99, v: 0.98, tone: demoTone, revealKey: 'demo', align: 'right', size: 'primary' })
   }
   else {
     const demoTitle = params.isLiveConnected && !params.isCompact ? '• DEMO · AO VIVO' : 'DEMO · AO VIVO'
-    labels.push({ text: demoTitle, u: 0.99, v: 0.98, tone: 'green', revealKey: 'demo', align: 'right', size: 'primary' })
+    labels.push({ text: demoTitle, u: 0.99, v: 0.98, tone: demoTone, revealKey: 'demo', align: 'right', size: 'primary' })
 
     if (params.isLiveConnected && params.livePrice !== null) {
-      const priceTone: StageLabelTone = params.tickFlashSigned > 0.15 ? 'green' : params.tickFlashSigned < -0.15 ? 'red' : 'white'
+      const priceTone: StageLabelTone = params.tickFlashSigned > 0.12
+        ? 'green'
+        : params.tickFlashSigned < -0.12
+          ? 'red'
+          : params.isLiveUp === true
+            ? 'green'
+            : params.isLiveUp === false
+              ? 'red'
+              : 'white'
       labels.push({
         text: formatTestLivePriceLabel(params.livePrice, params.liveCloseTime, params.nowMs, params.isCompact),
         u: 0.99,
@@ -838,7 +904,7 @@ export function composeTestLensLabels(params: TestLensLabelsParams): StageLabelS
     }
   }
 
-  if (params.orderAge >= 0 && params.orderAge < TEST_ORDER_DURATION_SECONDS) {
+  if (hasActiveOrder) {
     const orderV = getTestOrderV(params.liveCloseV, params.orderSide)
     const labelV = params.orderSide === 'buy' ? clamp(orderV - 0.11, 0.16, 0.84) : clamp(orderV + 0.11, 0.16, 0.84)
     labels.push({

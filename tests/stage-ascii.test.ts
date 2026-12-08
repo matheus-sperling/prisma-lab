@@ -53,6 +53,10 @@ import {
   getRuleBurst,
   getRulePlaybackFrame,
   getTestLensPlaybackFrame,
+  getTestLiveColorTarget,
+  getTestPointerMood,
+  resolveTestTickWaveDirection,
+  stepTestLiveBias,
   type ScreenPoint,
   type TestLiveMarketSnapshot,
 } from '../app/utils/prism-scene/stage-ascii'
@@ -471,6 +475,82 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     const compactAgoraRightPx = TEST_SPLIT_U * compactWidthPx + agoraBox.capsuleWidthPx * 0.5
     const compactLeftPx = compactOffline.u * compactWidthPx - compactBox.capsuleWidthPx
     expect(compactLeftPx - compactAgoraRightPx).toBeGreaterThan(35)
+  })
+
+  it('calcula polaridade cromática contínua, preserva a direção da onda de tick e tinge rótulos conforme alta ou queda', () => {
+    const bullishCandle = { openV: 0.42, closeV: 0.60, lowV: 0.38, highV: 0.64, isUp: true }
+    const bearishCandle = { openV: 0.60, closeV: 0.42, lowV: 0.38, highV: 0.64, isUp: false }
+
+    // Polaridade alvo combina direção do candle vivo com o impulso do último negócio, sempre em [-1..1].
+    expect(getTestLiveColorTarget(bullishCandle, 0)).toBeGreaterThan(0.5)
+    expect(getTestLiveColorTarget(bearishCandle, 0)).toBeLessThan(-0.5)
+    expect(getTestLiveColorTarget(bullishCandle, 1)).toBeLessThanOrEqual(1)
+    expect(getTestLiveColorTarget(bearishCandle, -1)).toBeGreaterThanOrEqual(-1)
+    // Impulso forte contrário puxa a polaridade na direção do negócio sem estourar limites.
+    expect(getTestLiveColorTarget(bullishCandle, -1)).toBeLessThan(getTestLiveColorTarget(bullishCandle, 0))
+    // Candle plano ou com valores não finitos nunca produz NaN.
+    const flatCandle = { openV: 0.5, closeV: 0.5, lowV: 0.45, highV: 0.55, isUp: true }
+    expect(getTestLiveColorTarget(flatCandle, 0)).toBeCloseTo(0.55, 5)
+    expect(Number.isFinite(getTestLiveColorTarget({ ...flatCandle, openV: Number.NaN }, 0))).toBe(true)
+
+    // Suavização temporal converge sem saltos bruscos, aceita taxa customizada e ignora delta inválido.
+    const stepped = stepTestLiveBias(1, -1, 0.16)
+    expect(stepped).toBeLessThan(1)
+    expect(stepped).toBeGreaterThan(-1)
+    const fasterStepped = stepTestLiveBias(1, -1, 0.16, 12)
+    expect(fasterStepped).toBeLessThan(stepped)
+    expect(stepTestLiveBias(0.5, -1, 0)).toBe(0.5)
+    expect(stepTestLiveBias(0.5, -1, -0.2)).toBe(0.5)
+    expect(stepTestLiveBias(0.5, -1, Number.POSITIVE_INFINITY)).toBe(0.5)
+    expect(stepTestLiveBias(0.5, -1, Number.NaN)).toBe(0.5)
+
+    // Direção da onda de tick nunca vira verde por acidente em queda ou tick neutro.
+    expect(resolveTestTickWaveDirection(-1, true)).toBe(-1)
+    expect(resolveTestTickWaveDirection(1, false)).toBe(1)
+    expect(resolveTestTickWaveDirection(0, false)).toBe(-1)
+    expect(resolveTestTickWaveDirection(0, true)).toBe(1)
+
+    // Direção do cursor em px CSS (y para baixo): subir → verde (+1), descer → vermelho (-1), parado → fallback.
+    expect(getTestPointerMood(0, -400, -1)).toBeGreaterThan(0.7)
+    expect(getTestPointerMood(0, 400, 1)).toBeLessThan(-0.7)
+    expect(getTestPointerMood(0, 0, -0.6)).toBeCloseTo(-0.6, 5)
+    expect(getTestPointerMood(Number.NaN, Number.NaN, 0.4)).toBeCloseTo(0.4, 5)
+
+    // Rótulos de #teste reagem à polaridade viva (vermelho em candle de queda, verde em alta) e à ordem ativa.
+    const bearishLabels = composeTestLensLabels({
+      isLiveConnected: true,
+      isReduced: false,
+      isCompact: false,
+      livePrice: 96120.5,
+      liveCloseTime: 1_700_000_042_000,
+      nowMs: 1_700_000_000_000,
+      tickFlashSigned: 0,
+      openEase: 1,
+      orderAge: -1,
+      orderSide: 'buy',
+      liveCloseV: 0.4,
+      isLiveUp: false,
+    })
+    expect(bearishLabels.find(item => item.text.includes('DEMO'))?.tone).toBe('red')
+    expect(bearishLabels.find(item => item.text.startsWith('BTC'))?.tone).toBe('red')
+    expect(bearishLabels.find(item => item.text === 'AGORA')?.tone).toBe('red')
+
+    const buyOrderDuringBearish = composeTestLensLabels({
+      isLiveConnected: true,
+      isReduced: false,
+      isCompact: false,
+      livePrice: 96120.5,
+      liveCloseTime: 1_700_000_042_000,
+      nowMs: 1_700_000_000_000,
+      tickFlashSigned: 0,
+      openEase: 1,
+      orderAge: 0.5,
+      orderSide: 'buy',
+      liveCloseV: 0.4,
+      isLiveUp: false,
+    })
+    expect(buyOrderDuringBearish.find(item => item.text === 'AGORA')?.tone).toBe('green')
+    expect(buyOrderDuringBearish.find(item => item.text === 'COMPRA · DEMO')?.tone).toBe('green')
   })
 })
 

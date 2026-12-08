@@ -89,6 +89,7 @@ describe('leque do espectro em ASCII colorido', () => {
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
       'uExitImpactWorldRadius', 'uExitDirection', 'uLabelMask',
       'uTestData', 'uTestTicks', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestLens', 'uTestLiveCandle', 'uTestLivePulse',
+      'uTestColorState', 'uTestPointer',
     ]))
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestOrderA')
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestOrderB')
@@ -133,10 +134,19 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLens')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLiveCandle')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLivePulse')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestColorState')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestPointer')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('chartHold')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('smoothstep(rightFraction, rightFraction + 0.22, openEase * 1.22)')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('abs(cellIndex.y - headCellY) < 0.5')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('liveBodyHalf')
+    // Interação cromática vermelho/verde em O(1): velas históricas leem barMetadata.g, curva usa micro-declive,
+    // leque reage a ticks, ordens e cursor sem explosão de partículas nem pow() sobre distância com sinal.
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('barMetadata.g')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('tickWaveRing')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('orderWaveRing')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('pointerWake')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('pow((orderInner')
   })
 })
 
