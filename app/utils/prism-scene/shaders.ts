@@ -3,6 +3,14 @@
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
+import {
+  RULE_DATA_SAMPLES,
+  RULE_PRICE_MAX_V,
+  RULE_PRICE_MIN_V,
+  RULE_RSI_MAX_V,
+  RULE_RSI_MIN_V,
+  TIMELINE_SLOTS,
+} from './stage-ascii'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
@@ -132,23 +140,37 @@ void main() {
 
 /**
  * Prisma em ASCII como partículas: o cromo líquido é renderizado numa textura à parte (uPrism) e
- * cada célula da grade vira um glifo com casa própria. O glifo lê o brilho do metal no centro da
- * casa (ponto nas sombras, traço seguindo as bordas do reflexo, + e * nas altas luzes) e é desenhado
- * deslocado pelo sopro (uState): o caractere voa inteiro e volta. Casa sem metal: a partícula some.
+ * cada célula da grade vira um glifo com casa própria. Na parada #prisma (uRulePulse.w > 0), as
+ * células internas da silhueta metálica se reorganizam em O(1) lendo uRuleData (64×2) para gravar
+ * Preço, EMA(50), Bollinger(20, 2), RSI(14), mira do sinal COMPRA e pulso óptico na própria grade,
+ * preservando a borda de cromo, o recorte das etiquetas (uLabelMask) e o sopro do cursor (uState).
  */
 export const ASCII_PARTICLE_VERTEX = /* glsl */ `
 uniform sampler2D uPrism;
 uniform sampler2D uState;
+uniform sampler2D uLabelMask;
+uniform sampler2D uRuleData;
 uniform vec2 uGrid;
 uniform vec2 uResolution;
 uniform float uCell;
 uniform float uScatterAmount;
+uniform vec4 uRuleRect;
+uniform vec4 uRuleReveal;
+uniform vec4 uRulePulse;
+uniform vec4 uRuleMetrics;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
 varying float vAlpha;
 varying float vScatter;
+varying vec3 vInk;
+varying float vLevel;
 ${CELL_HASH}
+const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
+const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
+const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
+const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
+const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
@@ -172,6 +194,216 @@ void main() {
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   // Quanto o glifo está fora de casa ou correndo: acende um pouco.
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
+  // Tinta padrão do cromo líquido (frio nas sombras, puxando ao verde da marca nas altas luzes).
+  vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
+  vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
+  vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
+
+  float stageStrength = uRulePulse.w;
+  if (stageStrength > 0.001 && uRuleRect.z > 1.0 && uRuleRect.w > 1.0) {
+    float labelClear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);
+    vec2 local = (home - uRuleRect.xy) / uRuleRect.zw;
+    float cellU = uCell / uRuleRect.z;
+    float cellV = uCell / uRuleRect.w;
+    float inHorizontal = smoothstep(-cellU * 5.0, cellU * 4.0, local.x) * (1.0 - smoothstep(1.0 - cellU * 4.0, 1.0 + cellU * 5.0, local.x));
+    float inVertical = smoothstep(-cellV * 5.0, cellV * 4.0, local.y) * (1.0 - smoothstep(1.0 - cellV * 4.0, 1.0 + cellV * 5.0, local.y));
+    float innerMask = inHorizontal * inVertical * stageStrength;
+
+    // Acalma o cromo suavemente atrás da janela gravada (sem borda retangular dura) para o gráfico brilhar.
+    vLevel *= mix(1.0, 0.22, innerMask);
+    vEnergy = mix(vEnergy, min(vEnergy, 0.28), innerMask);
+
+    float signalU = uRulePulse.x;
+    float signalPriceV = RULE_PRICE_MIN + uRulePulse.y * RULE_PRICE_SPAN;
+    float signalEmaV = RULE_PRICE_MIN + uRuleMetrics.x * RULE_PRICE_SPAN;
+    float signalRsiV = RULE_RSI_MIN + uRuleMetrics.y * RULE_RSI_SPAN;
+    float thresholdV = RULE_RSI_MIN + uRuleMetrics.z * RULE_RSI_SPAN;
+    // Alinha o eixo do sinal a exatamente 1 coluna da grade ASCII (sem duplicar traços entre duas colunas).
+    float signalCellX = floor((uRuleRect.x + signalU * uRuleRect.z) / uCell);
+    float signalPriceCellY = floor((uRuleRect.y + signalPriceV * uRuleRect.w) / uCell);
+    float signalRsiCellY = floor((uRuleRect.y + signalRsiV * uRuleRect.w) / uCell);
+    bool isSignalColumn = abs(cellIndex.x - signalCellX) < 0.5;
+
+    bool hasMark = false;
+    vec3 artInk = vInk;
+    float artBrightness = vBrightness;
+    float artEnergy = vEnergy;
+    vec2 artFlow = vFlow;
+    float artLevel = 0.0;
+
+    if (local.x >= 0.0 && local.x <= 1.0 && local.y >= 0.0 && local.y <= 1.0) {
+      float chartReveal = uRuleReveal.x;
+      float rsiReveal = uRuleReveal.y;
+      float emaReveal = uRuleReveal.z;
+      float signalReveal = uRuleReveal.w;
+      float curvePos = clamp(local.x, 0.0, 1.0) * (RULE_SAMPLES - 1.0);
+      float colA = floor(curvePos);
+      float colB = min(colA + 1.0, RULE_SAMPLES - 1.0);
+      float blendU = curvePos - colA;
+      vec4 row0 = mix(
+        texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.25)),
+        texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.25)),
+        blendU
+      );
+      vec4 row1 = mix(
+        texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.75)),
+        texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.75)),
+        blendU
+      );
+
+      float priceV = RULE_PRICE_MIN + row0.r * RULE_PRICE_SPAN;
+      float emaV = RULE_PRICE_MIN + row0.g * RULE_PRICE_SPAN;
+      float upperV = RULE_PRICE_MIN + row0.b * RULE_PRICE_SPAN;
+      float lowerV = RULE_PRICE_MIN + row0.a * RULE_PRICE_SPAN;
+      float rsiV = RULE_RSI_MIN + row1.r * RULE_RSI_SPAN;
+      float priceSlope = (row1.g - 0.5) * 2.0;
+      float emaSlope = (row1.b - 0.5) * 2.0;
+      float isRsiLow = row1.a;
+      float drawGate = step(local.x, chartReveal + 0.02) * smoothstep(0.0, 0.15, chartReveal);
+
+      // 1. Nuvem de Bollinger em pontos lilases sutis (envelopa o preço sem competir com a curva principal).
+      if (drawGate > 0.01 && local.y >= lowerV - cellV * 0.55 && local.y <= upperV + cellV * 0.55) {
+        bool isBandEdge = abs(local.y - upperV) < cellV * 0.52 || abs(local.y - lowerV) < cellV * 0.52;
+        bool isChecker = mod(cellIndex.x + cellIndex.y, 2.0) < 0.5;
+        if (isBandEdge || isChecker) {
+          hasMark = true;
+          artInk = vec3(0.73, 0.62, 0.96);
+          artBrightness = isBandEdge ? 0.38 : 0.18;
+          artEnergy = 0.22;
+          artFlow = vec2(1.0, 0.0);
+          artLevel = (isBandEdge ? 0.56 : 0.22) * drawGate;
+        }
+      }
+
+      // 2. Separador horizontal discreto entre a faixa de preço e o RSI(14).
+      if (chartReveal > 0.01 && abs(local.y - 0.335) < cellV * 0.5 && mod(cellIndex.x, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.55, 0.60, 0.68);
+        artBrightness = 0.42;
+        artEnergy = 0.54;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 0.40 * chartReveal;
+      }
+
+      // 3. Limiar tracejado do RSI 30.
+      if (chartReveal > 0.01 && abs(local.y - thresholdV) < cellV * 0.52 && mod(cellIndex.x, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.72, 0.76, 0.84);
+        artBrightness = 0.48;
+        artEnergy = 0.54;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 0.54 * chartReveal;
+      }
+
+      // 4. Coluna vertical pontilhada em 1 célula exata alinhando Preço e RSI na barra do sinal.
+      if (signalReveal > 0.01 && isSignalColumn && local.y >= signalRsiV && local.y <= signalPriceV && mod(cellIndex.y, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.74, 0.94, 0.46);
+        artBrightness = 0.58;
+        artEnergy = 0.56;
+        artFlow = vec2(0.0, 1.0);
+        artLevel = 0.78 * signalReveal;
+      }
+
+      // 5. Curva RSI(14): prata acima de 30, acendendo em verde-limão na faixa sobrevendida.
+      if (drawGate > 0.01 && abs(local.y - rsiV) < cellV * 0.62) {
+        float lowLit = isRsiLow * rsiReveal;
+        hasMark = true;
+        artInk = mix(vec3(0.84, 0.87, 0.92), vec3(0.74, 0.95, 0.44), lowLit);
+        artBrightness = mix(0.66, 0.95, lowLit);
+        artEnergy = mix(0.58, 0.84, lowLit);
+        artFlow = vec2(1.0, 0.0);
+        artLevel = mix(0.92, 1.40, lowLit) * drawGate;
+      }
+
+      // 6. EMA(50) em traços ciano orientados pelo declive real da média.
+      if (drawGate > 0.01 && abs(local.y - emaV) < cellV * 0.60) {
+        hasMark = true;
+        artInk = vec3(0.53, 0.85, 0.96);
+        artBrightness = 0.80;
+        artEnergy = 0.60;
+        artFlow = normalize(vec2(1.0, emaSlope));
+        artLevel = (1.12 + 0.24 * emaReveal) * drawGate;
+      }
+
+      // 7. Curva de preço principal em traços brancos orientados pelo declive real.
+      if (drawGate > 0.01 && abs(local.y - priceV) < cellV * 0.66) {
+        hasMark = true;
+        artInk = vec3(0.97, 0.99, 1.0);
+        artBrightness = 0.95;
+        artEnergy = 0.64;
+        artFlow = normalize(vec2(1.0, priceSlope));
+        artLevel = 1.46 * drawGate;
+      }
+
+      // 8. Destaque da condição Preço > EMA(50) na coluna exata do sinal.
+      if (emaReveal > 0.01 && isSignalColumn && local.y >= signalEmaV && local.y <= signalPriceV) {
+        hasMark = true;
+        artInk = vec3(0.74, 0.95, 0.44);
+        artBrightness = 0.88;
+        artEnergy = 0.62;
+        artFlow = vec2(0.0, 1.0);
+        artLevel = 1.32 * emaReveal;
+      }
+
+      // 9. Miras * exatas em 1 célula (com halo discreto em cruz) na barra de COMPRA.
+      float distPriceSig = length(cellIndex - vec2(signalCellX, signalPriceCellY));
+      float distRsiSig = length(cellIndex - vec2(signalCellX, signalRsiCellY));
+      float pulseBeat = 0.90 + 0.10 * sin(uRuleMetrics.w * 4.2);
+      if (signalReveal > 0.01 && distPriceSig < 1.15) {
+        bool isCore = distPriceSig < 0.5;
+        hasMark = true;
+        artInk = isCore ? vec3(0.86, 1.0, 0.58) : vec3(0.72, 0.94, 0.42);
+        artBrightness = isCore ? 1.0 : 0.45;
+        artEnergy = isCore ? 0.95 : 0.28;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * signalReveal;
+      }
+      if (rsiReveal > 0.01 && distRsiSig < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.78, 0.98, 0.48);
+        artBrightness = 1.0;
+        artEnergy = 0.95;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 1.65 * rsiReveal;
+      }
+    }
+
+    // 10. Pulso ASCII viajando do ponto de COMPRA até a face direita do prisma para acender o leque.
+    float pulseProgress = uRulePulse.z;
+    if (pulseProgress > 0.005 && pulseProgress < 0.995 && local.x >= signalU && local.x <= 1.55) {
+      float pulseHead = mix(signalU, 1.45, pulseProgress);
+      float rayV = signalPriceV - (local.x - signalU) * 0.12;
+      float distAlong = (pulseHead - local.x) / cellU;
+      float distAcross = abs(local.y - rayV) / cellV;
+      if (distAcross < 1.05 && distAlong > -1.0 && distAlong < 4.5) {
+        float trail = smoothstep(4.5, 0.0, distAlong) * (1.0 - smoothstep(0.0, 1.05, distAcross));
+        hasMark = true;
+        artInk = mix(vec3(0.74, 0.96, 0.44), vec3(1.0, 1.0, 0.92), smoothstep(2.0, 0.0, abs(distAlong)));
+        artBrightness = 1.0;
+        artEnergy = abs(distAlong) < 1.1 ? 0.95 : 0.62;
+        artFlow = vec2(1.0, -0.12);
+        artLevel = max(artLevel, 1.95 * trail);
+      }
+    }
+
+    if (hasMark) {
+      vInk = mix(vInk, mix(artInk, vec3(1.0), vScatter * 0.35), stageStrength);
+      vBrightness = mix(vBrightness, artBrightness, stageStrength);
+      vEnergy = mix(vEnergy, artEnergy, stageStrength);
+      vFlow = normalize(mix(vFlow, artFlow, stageStrength) + vec2(0.0001, 0.0));
+      vLevel = mix(vLevel, artLevel * (1.0 + 0.35 * vScatter), stageStrength);
+    }
+
+    // Recorte O(1) das micro-etiquetas ópticas (EMA(50), RSI(14), 30, COMPRA).
+    vLevel *= mix(1.0, labelClear, stageStrength);
+    if (vLevel < 0.02) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+  }
+
   vec2 screen = home + state.xy;
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
@@ -187,18 +419,17 @@ varying float vEnergy;
 varying vec2 vFlow;
 varying float vAlpha;
 varying float vScatter;
+varying vec3 vInk;
+varying float vLevel;
 ${GLSL_GLYPH}
 void main() {
   vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
   // O glifo empurrado continua o mesmo caractere (o da sua casa): só voa e acende.
   float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
-  // Cromo frio nas sombras, puxando para o verde da marca nas altas luzes; mais claro quando solto.
-  vec3 ink = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
-  ink = mix(ink, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
-  float level = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter) * (1.0 + 0.35 * uHighlight);
+  float level = vLevel * (1.0 + 0.35 * uHighlight);
   float alpha = coverage * vAlpha;
   if (alpha < 0.01) discard;
-  gl_FragColor = vec4(ink * level, alpha);
+  gl_FragColor = vec4(vInk * level, alpha);
 }
 `
 
@@ -230,6 +461,13 @@ uniform float uExitImpactWorldRadius;
 uniform vec2 uExitDirection;
 // Máscara O(1) das etiquetas no feixe: R = recorte da cápsula, G = filamento do raio, BA = eixo codificado.
 uniform sampler2D uLabelMask;
+// Parada do teste (#teste): linha do tempo em ASCII esculpida no leque (DataTexture 30×2 RGBA8).
+uniform sampler2D uTestData;
+uniform vec4 uTestRect;
+uniform vec4 uTestReveal;
+uniform vec4 uTestMetrics;
+uniform vec4 uTestOrderA;
+uniform vec4 uTestOrderB;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -241,6 +479,7 @@ ${IRIDESCENCE}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
+const float TEST_TIMELINE_SLOTS = ${glslFloat(TIMELINE_SLOTS)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
@@ -317,7 +556,11 @@ void main() {
       }
     }
   }
-  if (max(spectrumLight, exitImpact) < 0.04) {
+  float testStrength = uTestMetrics.z;
+  bool inTestZone = testStrength > 0.001 && uTestRect.z > 1.0 && uTestRect.w > 1.0;
+  vec2 testLocal = inTestZone ? (home - uTestRect.xy) / uTestRect.zw : vec2(-1.0);
+  bool nearTestBand = inTestZone && testLocal.x >= -0.06 && testLocal.x <= 1.06 && testLocal.y >= -0.10 && testLocal.y <= 1.10;
+  if (max(spectrumLight, exitImpact) < 0.04 && !nearTestBand) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
@@ -361,6 +604,158 @@ void main() {
     vInk = mix(vInk, vec3(1.0), labelBridge * 0.32);
     vLevel = spectrumLevel + labelBridge * labelClear * 0.45;
   }
+
+  // Parada #teste: esculpe a fenda AGORA, os candles de backtest (prata) e os candles vivos da Demo
+  // com anéis de ordem concêntricos diretamente nas células do feixe em O(1).
+  if (inTestZone) {
+    float nowU = uTestMetrics.x;
+    float slotCount = max(uTestMetrics.y, TEST_TIMELINE_SLOTS);
+    float isLive = uTestMetrics.w;
+    float historyReveal = uTestReveal.x;
+    float nowReveal = uTestReveal.y;
+    float demoReveal = uTestReveal.z;
+    float orderReveal = uTestReveal.w;
+    float cellU = uCell / uTestRect.z;
+    float cellV = uCell / uTestRect.w;
+
+    // À esquerda de AGORA, o fundo colorido do feixe acalma para prata/grafite técnico (memória).
+    float bandFadeY = smoothstep(-0.18, 0.08, testLocal.y) * (1.0 - smoothstep(0.92, 1.18, testLocal.y));
+    float pastSide = (1.0 - smoothstep(nowU - 0.03, nowU + 0.01, testLocal.x)) * smoothstep(-0.08, 0.02, testLocal.x);
+    float pastMix = pastSide * bandFadeY * testStrength * historyReveal;
+    float fanLuma = getLuminance(vInk);
+    vInk = mix(vInk, mix(vec3(fanLuma), vec3(0.66, 0.70, 0.78), 0.45), pastMix * 0.84);
+    vLevel *= mix(1.0, 0.28, pastMix);
+    // À direita de AGORA, acalma o miolo do fundo dentro da faixa dos candles para os verdes/vermelhos saltarem.
+    float demoSide = smoothstep(nowU + 0.01, nowU + 0.04, testLocal.x) * (1.0 - smoothstep(0.98, 1.06, testLocal.x));
+    vLevel *= mix(1.0, 0.34, demoSide * bandFadeY * testStrength * demoReveal);
+
+    bool hasArt = false;
+    vec3 artInk = vInk;
+    float artBrightness = vBrightness;
+    float artEnergy = vEnergy;
+    vec2 artFlow = vFlow;
+    float artLevel = 0.0;
+
+    // 1. Anéis concêntricos ASCII expandindo-se das 2 ordens da conta Demo (cálculo O(1)).
+    if (orderReveal > 0.01 && testLocal.x > nowU && testLocal.x < 1.06 && testLocal.y > -0.04 && testLocal.y < 1.04) {
+      float aspectTest = uTestRect.z / max(uTestRect.w, 1.0);
+      vec2 ringDiffA = (testLocal - uTestOrderA.xy) * vec2(aspectTest, 1.0);
+      float ringDistA = length(ringDiffA);
+      float ringRadA = isLive > 0.5 ? 0.035 + fract(uTime * 0.34) * 0.22 : 0.095;
+      float ringBandA = (1.0 - smoothstep(0.0, cellV * 1.15, abs(ringDistA - ringRadA))) * (1.0 - smoothstep(0.14, 0.26, ringRadA)) * uTestOrderA.w;
+
+      vec2 ringDiffB = (testLocal - uTestOrderB.xy) * vec2(aspectTest, 1.0);
+      float ringDistB = length(ringDiffB);
+      float ringRadB = isLive > 0.5 ? 0.035 + fract(uTime * 0.34 + 0.5) * 0.22 : 0.095;
+      float ringBandB = (1.0 - smoothstep(0.0, cellV * 1.15, abs(ringDistB - ringRadB))) * (1.0 - smoothstep(0.14, 0.26, ringRadB)) * uTestOrderB.w;
+
+      if (max(ringBandA, ringBandB) > 0.12) {
+        bool useA = ringBandA >= ringBandB;
+        float ringPower = useA ? ringBandA : ringBandB;
+        vec2 radial = normalize((useA ? ringDiffA : ringDiffB) + vec2(0.0001, 0.0));
+        bool isOrderBuy = (useA ? uTestOrderA.z : uTestOrderB.z) > 0.5;
+        hasArt = true;
+        artInk = isOrderBuy ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.58, 0.66);
+        artBrightness = 0.78 * ringPower;
+        artEnergy = 0.34;
+        artFlow = vec2(-radial.y, radial.x);
+        artLevel = 1.05 * ringPower * orderReveal;
+      }
+    }
+
+    // 2. Fenda vertical luminosa AGORA cravada em exatamente 1 coluna de células.
+    float nowCellX = floor((uTestRect.x + nowU * uTestRect.z) / uCell);
+    if (nowReveal > 0.01 && abs(cellIndex.x - nowCellX) < 0.5 && testLocal.y >= 0.08 && testLocal.y <= 0.94) {
+      bool isDash = mod(cellIndex.y, 2.0) < 0.5;
+      hasArt = true;
+      artInk = vec3(0.96, 0.98, 1.0);
+      artBrightness = isDash ? 0.95 : 0.58;
+      artEnergy = isDash ? 0.62 : 0.32;
+      artFlow = vec2(0.0, 1.0);
+      artLevel = (isDash ? 1.48 : 0.78) * nowReveal;
+    }
+
+    // 3. Candles ASCII alinhados a 1 coluna exata por vela e marcadores * nítidos (sem blocos 2×2).
+    if (testLocal.x >= 0.0 && testLocal.x < 1.0 && testLocal.y >= 0.02 && testLocal.y <= 0.96) {
+      float slotPos = testLocal.x * slotCount;
+      float slotIndex = clamp(floor(slotPos), 0.0, slotCount - 1.0);
+      float slotU = (slotIndex + 0.5) / slotCount;
+      float slotCenterCellX = floor((uTestRect.x + slotU * uTestRect.z) / uCell);
+      float dxCell = abs(cellIndex.x - slotCenterCellX);
+      vec4 barGeo = texture2D(uTestData, vec2(slotU, 0.25));
+      vec4 barMeta = texture2D(uTestData, vec2(slotU, 0.75));
+      if (barMeta.r > 0.5 && dxCell < 0.5) {
+        bool isUp = barMeta.g > 0.5;
+        bool isDemo = barMeta.b > 0.5;
+        bool isForming = isDemo && slotIndex >= slotCount - 1.5;
+        float barGate = isDemo
+          ? smoothstep(0.0, 0.35, demoReveal * 1.35 - (slotIndex - (slotCount - 6.0)) / 6.0 * 0.55)
+          : smoothstep(0.0, 0.35, historyReveal * 1.35 - (slotIndex / max(slotCount - 8.0, 1.0)) * 0.55);
+
+        float bodyLow = barGeo.r;
+        float bodyHigh = barGeo.g + (isForming && isLive > 0.5 ? sin(uTime * 2.6) * 0.042 : 0.0);
+        float wickLow = barGeo.b;
+        float wickHigh = max(barGeo.a, bodyHigh + 0.02);
+
+        if (barGate > 0.02 && testLocal.y >= bodyLow - cellV * 0.35 && testLocal.y <= bodyHigh + cellV * 0.35) {
+          hasArt = true;
+          if (!isDemo) {
+            artInk = isUp ? vec3(0.88, 0.92, 0.98) : vec3(0.58, 0.64, 0.74);
+            artBrightness = isUp ? 0.90 : 0.62;
+            artEnergy = isUp ? 0.84 : 0.60;
+            artFlow = vec2(0.0, 1.0);
+            artLevel = (isUp ? 1.32 : 0.86) * barGate;
+          }
+          else {
+            artInk = isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.56, 0.64));
+            artBrightness = 0.98;
+            artEnergy = 0.85;
+            artFlow = vec2(0.0, 1.0);
+            artLevel = 1.62 * barGate;
+          }
+        }
+        else if (barGate > 0.02 && testLocal.y >= wickLow - cellV * 0.35 && testLocal.y <= wickHigh + cellV * 0.35) {
+          hasArt = true;
+          artInk = !isDemo ? vec3(0.70, 0.75, 0.84) : (isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.90, 0.68) : vec3(1.0, 0.56, 0.64)));
+          artBrightness = isDemo ? 0.72 : 0.48;
+          artEnergy = 0.56;
+          artFlow = vec2(0.0, 1.0);
+          artLevel = (isDemo ? 1.02 : 0.62) * barGate;
+        }
+
+        // Marcador * exato em 1 célula (sem blocos duplicados) para sinais de backtest e ordens Demo.
+        if (barMeta.a > 0.25) {
+          bool isBuyMark = barMeta.a < 0.75;
+          float markY = isBuyMark ? clamp(wickLow - 0.075, 0.08, 0.90) : clamp(wickHigh + 0.075, 0.08, 0.90);
+          float markCellY = floor((uTestRect.y + markY * uTestRect.w) / uCell);
+          float markGate = isDemo ? orderReveal : historyReveal;
+          if (markGate > 0.02 && abs(cellIndex.y - markCellY) < 0.5) {
+            hasArt = true;
+            artInk = isBuyMark ? vec3(0.48, 0.98, 0.74) : vec3(1.0, 0.56, 0.66);
+            artBrightness = 1.0;
+            artEnergy = 0.95;
+            artFlow = vec2(1.0, 0.0);
+            artLevel = 1.78 * markGate;
+          }
+        }
+      }
+    }
+
+    if (hasArt) {
+      float artMix = testStrength * labelClear;
+      vInk = mix(vInk, artInk, artMix);
+      vBrightness = mix(vBrightness, artBrightness, artMix);
+      vEnergy = mix(vEnergy, artEnergy, artMix);
+      vFlow = normalize(mix(vFlow, artFlow, artMix) + vec2(0.0001, 0.0));
+      vLevel = mix(vLevel, artLevel, artMix);
+    }
+    else if (max(spectrumLight, exitImpact) < 0.04) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+  }
+
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
@@ -490,17 +885,19 @@ void main() {
   vec2 cellUv = clamp(aHome / max(uGrid * uCell, vec2(1.0)), halfTexel, vec2(1.0) - halfTexel);
   vec4 state = texture2D(uState, cellUv) * uScatterAmount;
   float scatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
-  // Mesmo compasso de FAN_FRAGMENT: o texto recebe um leve pulso luminoso quando um candle passa por ele.
+  // Mesmo compasso de FAN_FRAGMENT: só etiquetas ligadas a um raio (rayIndex >= 0) pulsam com candles.
   float rayIndex = aPulse.x;
+  float hasRay = step(0.0, rayIndex);
+  float safeRayIndex = max(rayIndex, 0.0);
   float worldDistance = aPulse.y;
   float safeRayCount = max(uRayCount, 1.0);
-  float rayOffset = fract(sin(rayIndex * 12.9898) * 43758.5453) * CANDLE_SLOTS;
+  float rayOffset = fract(sin(safeRayIndex * 12.9898) * 43758.5453) * CANDLE_SLOTS;
   float candlePhase = (worldDistance - uTime * CANDLE_SPEED_WORLD) / CANDLE_BLOCK_WORLD + rayOffset;
   float candleSlot = mod(floor(candlePhase), CANDLE_SLOTS);
-  vec4 candle = texture2D(uCandleData, vec2((candleSlot + 0.5) / CANDLE_SLOTS, (rayIndex + 0.5) / safeRayCount));
+  vec4 candle = texture2D(uCandleData, vec2((candleSlot + 0.5) / CANDLE_SLOTS, (safeRayIndex + 0.5) / safeRayCount));
   float inBlock = fract(candlePhase);
   float pulseBlock = smoothstep(0.0, 0.2, inBlock) * (1.0 - smoothstep(0.3, 0.5, inBlock)) * candle.a;
-  float candleSurge = pulseBlock * (0.3 + 0.7 * candle.r);
+  float candleSurge = pulseBlock * (0.3 + 0.7 * candle.r) * hasRay;
   vec2 upAxis = vec2(-aAxis.y, aAxis.x);
   vec2 corner = aHome + state.xy + aAxis * (position.x * aSize.x) + upAxis * (position.y * aSize.y);
   gl_Position = vec4(corner / max(uResolution, vec2(1.0)) * 2.0 - 1.0, 0.0, 1.0);

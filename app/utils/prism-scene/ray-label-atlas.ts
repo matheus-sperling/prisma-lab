@@ -2,6 +2,7 @@
 // de luz em WebGL. As funções de formatação, medição e mapeamento UV são puras (sem DOM nem three)
 // para rodarem nos testes; só renderRayLabelAtlasCanvas toca o canvas 2D no navegador.
 import type { Color, RayLabelTier } from './model'
+import type { StageLabelAlign, StageLabelTone } from './stage-ascii'
 
 export const RAY_LABEL_ATLAS_COLUMNS = 8
 export const RAY_LABEL_ATLAS_ROWS = 8
@@ -17,6 +18,10 @@ export const RAY_LABEL_HORIZONTAL_PADDING_PX = 7
 export const RAY_LABEL_SECONDARY_FONT_SIZE_PX = 10.5
 export const RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX = 12
 export const RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX = 5
+/** Dimensões em px CSS dos micro-rótulos retos gravados nas paradas #prisma e #teste. */
+export const STAGE_LABEL_FONT_SIZE_PX = 11.5
+export const STAGE_LABEL_CAPSULE_HEIGHT_PX = 15
+export const STAGE_LABEL_HORIZONTAL_PADDING_PX = 6
 
 export const MAX_GLYPHS_PER_LABEL = 24
 export const MAX_LABEL_GLYPH_INSTANCES = 400
@@ -43,7 +48,7 @@ export interface RayLabelGlyphPlacement {
 }
 
 const SEMIBOLD_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-const MEDIUM_CHARACTERS = '0123456789↑↓,%+-·.'
+const MEDIUM_CHARACTERS = '0123456789↑↓,%+-·.()'
 
 const PERCENT_FORMAT = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
@@ -93,6 +98,7 @@ export function composeRayLabelText(asset: string, changePercent: number): { ass
 
 function getCharacterAdvance(character: string, advancePx: number): number {
   if (character === ',' || character === '.') return advancePx * 0.74
+  if (character === '(' || character === ')') return advancePx * 0.84
   if (character === '↑' || character === '↓') return advancePx * 0.96
   return advancePx * 1.05
 }
@@ -159,6 +165,63 @@ export function composeRayLabelGlyphs(
     assetWidthPx,
     totalWidthPx,
     capsuleWidthPx: totalWidthPx + horizontalPadding * 2,
+  }
+}
+
+/**
+ * Compõe os glifos de um micro-rótulo reto das paradas #prisma e #teste (ex.: EMA(50), RSI(14),
+ * COMPRA, BACKTEST, AGORA, DEMO), respeitando o alinhamento escolhido em relação ao ponto âncora.
+ */
+export function composeStageLabelGlyphs(
+  text: string,
+  advancePx: number,
+  align: StageLabelAlign = 'center',
+  weight: RayLabelGlyphWeight = 'semibold',
+): { glyphs: RayLabelGlyphPlacement[]; totalWidthPx: number; capsuleWidthPx: number; capsuleCenterOffsetPx: number } {
+  const normalized = text.trim().toUpperCase()
+  const rawGlyphs: { entry: RayLabelGlyphEntry; center: number }[] = []
+
+  let cursor = 0
+  for (const character of normalized) {
+    if (rawGlyphs.length >= MAX_GLYPHS_PER_LABEL) break
+    if (character === ' ') {
+      cursor += advancePx * 0.5
+      continue
+    }
+    const entry = getRayLabelGlyphEntry(character, weight)
+      ?? getRayLabelGlyphEntry(character, weight === 'semibold' ? 'medium' : 'semibold')
+    if (!entry) continue
+    const width = getCharacterAdvance(character, advancePx)
+    rawGlyphs.push({ entry, center: cursor + width * 0.5 })
+    cursor += width
+  }
+
+  const totalWidthPx = cursor
+  const shift = align === 'left' ? 0 : align === 'right' ? -totalWidthPx : -totalWidthPx * 0.5
+  const denominator = Math.max(1, rawGlyphs.length - 1)
+  const glyphs: RayLabelGlyphPlacement[] = rawGlyphs.map((item, index) => ({
+    entry: item.entry,
+    offsetAlong: item.center + shift,
+    tone: 'asset',
+    revealOrder: rawGlyphs.length > 1 ? index / denominator : 0,
+  }))
+
+  return {
+    glyphs,
+    totalWidthPx,
+    capsuleWidthPx: totalWidthPx + STAGE_LABEL_HORIZONTAL_PADDING_PX * 2,
+    capsuleCenterOffsetPx: totalWidthPx * 0.5 + shift,
+  }
+}
+
+/** Cor luminosa dos micro-rótulos ópticos gravados nas paradas #prisma e #teste. */
+export function getStageLabelInk(tone: StageLabelTone): Color {
+  switch (tone) {
+    case 'accent': return [0.76, 0.96, 0.45]
+    case 'cyan': return [0.55, 0.87, 0.96]
+    case 'green': return [0.50, 0.92, 0.72]
+    case 'white': return [0.95, 0.96, 0.98]
+    case 'muted': return [0.72, 0.76, 0.82]
   }
 }
 

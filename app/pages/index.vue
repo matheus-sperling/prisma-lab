@@ -11,8 +11,8 @@ import { releaseChoreography } from '~/composables/choreography'
 import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
-import type { SceneMarks, SceneStage } from '~/utils/prism-scene/engine'
-import { composeFaceMatrix, composeTimelineTransform } from '~/utils/rule-illustration'
+import type { SceneMarks } from '~/utils/prism-scene/engine'
+import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch } from '~/utils/prism-scene/stage-ascii'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
@@ -232,6 +232,15 @@ function setupScroll() {
   context = gsap.context(() => {
     const track = root.querySelector('.landing-stops')
     const sections = gsap.utils.toArray<HTMLElement>('.landing-stop', root)
+    const isSectionPassed = (id: string) => {
+      const target = sections.find(section => section.id === id)
+      return !!target && target.getBoundingClientRect().bottom < innerHeight * .45
+    }
+    sceneCanvas.value?.setStageReveal(composeInitialStageReveal({
+      isReduced: isReduced.value,
+      isRulePassed: isSectionPassed('prisma'),
+      isTestPassed: isSectionPassed('teste'),
+    }))
     if (!isReduced.value) {
       for (const section of sections) setupStopMotion(section)
     }
@@ -246,7 +255,10 @@ function setupScroll() {
         onEnterBack: () => playStopEntrance(section),
       })
     })
-    if (isReduced.value) return
+    if (isReduced.value) {
+      sceneCanvas.value?.setStageReveal(COMPLETE_STAGE_REVEAL)
+      return
+    }
     const state = { progress: progress.value }
     progressTween = gsap.to(state, {
       progress: 1,
@@ -302,8 +314,6 @@ function setupStopMotion(section: HTMLElement) {
 function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undefined {
   const timeline = gsap.timeline({ paused: true, defaults: { ease: 'expo.out' } })
   const query = (selector: string) => gsap.utils.toArray<HTMLElement>(selector, section)
-  // As ilustrações vivem no palco (fora da seção), mas entram junto com o detalhe da parada.
-  const queryArt = (selector: string) => stageArt.value ? gsap.utils.toArray<SVGElement>(selector, stageArt.value) : []
   switch (section.id) {
     case 'luz':
       timeline.from(query('[data-detail]'), { opacity: 0, y: 10, duration: .7 }, .35)
@@ -317,20 +327,21 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
         timeline.to(token, { duration: .55, ease: 'none', scrambleText: { text: token.textContent ?? '', chars: PRISM_ALPHABET.chars, speed: .6 } }, at)
       })
       timeline.from(query('[data-rule-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .5, ease: 'power2.inOut' }, .4 + (tokens.length - 1.6) * .22)
-      // Na face do prisma: o gráfico se desenha e cada condição acende junto com o chip dela
-      // (RSI no primeiro, preço acima da EMA no terceiro); o sinal entra com o COMPRA e sai pelo leque.
-      timeline.from(queryArt('[data-rule-chart]'), { opacity: 0, duration: .5 }, 0)
-      timeline.from(queryArt('[data-rule-draw]'), { strokeDashoffset: 1, duration: 1.1, ease: 'power2.inOut', stagger: .08 }, .05)
-      timeline.from(queryArt('[data-rule-highlight="rsi"]'), { opacity: 0, duration: .5 }, .45)
-      timeline.from(queryArt('[data-rule-highlight="ema"]'), { opacity: 0, duration: .5 }, .89)
-      timeline.from(queryArt('[data-rule-signal]'), { opacity: 0, y: -4, duration: .6 }, 1.1)
-      const [pulse] = queryArt('[data-rule-pulse]')
-      if (pulse) {
-        const exit = { cx: Number(pulse.getAttribute('cx')), cy: Number(pulse.getAttribute('cy')) }
-        timeline.fromTo(pulse, { opacity: 1, attr: { cx: Number(pulse.dataset.fromX), cy: Number(pulse.dataset.fromY) } }, { attr: exit, duration: .55, ease: 'power2.in', immediateRender: false }, 1.3)
-        timeline.call(() => sceneCanvas.value?.flashRays(), undefined, 1.83)
-        timeline.to(pulse, { opacity: 0, duration: .3 }, 1.85)
-      }
+      // Gravação ASCII dentro do prisma sincronizada com os chips da regra; o pulso sai pela face direita e acende o leque.
+      const ruleState = { ...HIDDEN_RULE_REVEAL }
+      const pushRuleReveal = () => sceneCanvas.value?.setStageReveal(ruleState)
+      // Zera imediatamente no t = 0 ao entrar/reentrar na parada, evitando flash antes do início da curva.
+      timeline.eventCallback('onStart', () => {
+        Object.assign(ruleState, HIDDEN_RULE_REVEAL)
+        pushRuleReveal()
+      })
+      timeline.fromTo(ruleState, { ...HIDDEN_RULE_REVEAL }, { ruleChart: 1, duration: 1.05, ease: 'power2.inOut', immediateRender: false, onUpdate: pushRuleReveal }, .05)
+      timeline.to(ruleState, { ruleRsi: 1, duration: .5, onUpdate: pushRuleReveal }, .45)
+      timeline.to(ruleState, { ruleEma: 1, duration: .5, onUpdate: pushRuleReveal }, .89)
+      timeline.to(ruleState, { ruleSignal: 1, duration: .55, onUpdate: pushRuleReveal }, 1.1)
+      timeline.fromTo(ruleState, { rulePulse: 0 }, { rulePulse: 1, duration: .58, ease: 'power2.in', immediateRender: false, onUpdate: pushRuleReveal }, 1.28)
+      timeline.call(() => sceneCanvas.value?.flashRays(), undefined, 1.84)
+      timeline.set(ruleState, { rulePulse: 0, onComplete: pushRuleReveal }, 1.9)
       break
     }
     case 'espectro': {
@@ -347,15 +358,18 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
       timeline.from(first!, { opacity: 0, x: -10, duration: .6 }, .35)
       timeline.from(query('[data-step-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .7, ease: 'power2.inOut' }, .55)
       timeline.from(second!, { opacity: 0, x: -10, duration: .6 }, 1.05)
-      // No raio: o histórico com as marcas do backtest entra com o primeiro passo, o "agora" com o
-      // traço e a conta Demo, barra a barra e ordem a ordem, com o segundo.
-      timeline.from(queryArt('[data-timeline-history]'), { opacity: 0, duration: .5 }, .3)
-      timeline.from(queryArt('[data-timeline-candle]'), { opacity: 0, scaleY: 0, transformOrigin: '50% 100%', duration: .5, stagger: .02 }, .3)
-      timeline.from(queryArt('[data-timeline-mark]'), { opacity: 0, scale: 0, transformOrigin: '50% 50%', duration: .4, stagger: .1 }, .75)
-      timeline.from(queryArt('[data-timeline-now]'), { opacity: 0, duration: .5 }, .6)
-      timeline.from(queryArt('[data-timeline-demo]'), { opacity: 0, duration: .5 }, 1.05)
-      timeline.from(queryArt('[data-timeline-demo-candle]'), { opacity: 0, duration: .4, stagger: .12 }, 1.1)
-      timeline.from(queryArt('[data-timeline-order]'), { opacity: 0, scale: 0, transformOrigin: '50% 50%', duration: .5, stagger: .35, ease: 'back.out(2)' }, 1.35)
+      // Fenda temporal em ASCII no feixe: histórico com o primeiro passo, AGORA no elo, Demo e ordens com o segundo.
+      const testState = { ...HIDDEN_TEST_REVEAL }
+      const pushTestReveal = () => sceneCanvas.value?.setStageReveal(testState)
+      // Zera imediatamente no t = 0 ao entrar/reentrar na parada, evitando flash de 300 ms antes dos candles.
+      timeline.eventCallback('onStart', () => {
+        Object.assign(testState, HIDDEN_TEST_REVEAL)
+        pushTestReveal()
+      })
+      timeline.fromTo(testState, { ...HIDDEN_TEST_REVEAL }, { testHistory: 1, duration: .85, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, .3)
+      timeline.to(testState, { testNow: 1, duration: .5, onUpdate: pushTestReveal }, .6)
+      timeline.to(testState, { testDemo: 1, duration: .75, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, 1.05)
+      timeline.to(testState, { testOrders: 1, duration: .6, onUpdate: pushTestReveal }, 1.35)
       break
     }
     case 'autoria':
@@ -420,35 +434,9 @@ const hoveredCoin = computed(() => {
 const isSpectrumNear = computed(() => activeStop.value >= 2 && activeStop.value <= 4)
 watch(isSpectrumNear, (isNear) => { if (isNear) void loadCandles(PORTFOLIO_SYMBOLS) }, { immediate: true })
 
-/** Paradas com ilustração por cima da cena: a regra na face do prisma e a linha do tempo no raio do meio. */
-const RULE_STOP = 2
-const TEST_STOP = 4
-const sceneCanvas = ref<{ flashRays: () => void } | null>(null)
-const stageArt = ref<HTMLElement | null>(null)
-const stageOpacities = new WeakMap<HTMLElement, string>()
-
-function setStageOpacity(element: HTMLElement, opacity: number) {
-  const formatted = opacity.toFixed(3)
-  if (stageOpacities.get(element) === formatted) return
-  stageOpacities.set(element, formatted)
-  element.style.setProperty('--stage-opacity', formatted)
-}
-
-/** Encaixa a ilustração da parada nas âncoras projetadas pela cena (direto no estilo, a cada quadro). */
-function placeStageArt(stage: SceneStage | null) {
-  const layer = stageArt.value
-  if (!layer) return
-  const rule = layer.querySelector<HTMLElement>('.rule-overlay')
-  const test = layer.querySelector<HTMLElement>('.test-timeline')
-  if (rule) setStageOpacity(rule, stage?.stop === RULE_STOP ? stage.strength : 0)
-  if (test) setStageOpacity(test, stage?.stop === TEST_STOP ? stage.strength : 0)
-  const [first, second, third] = stage?.points ?? []
-  if (stage?.stop === RULE_STOP && rule && first && second && third) rule.style.transform = composeFaceMatrix(first, second, third)
-  if (stage?.stop === TEST_STOP && test && first && second) test.style.transform = composeTimelineTransform(first, second, layer.clientWidth, layer.clientHeight)
-}
+const sceneCanvas = ref<{ flashRays: () => void; setStageReveal: (patch: StageRevealPatch) => void } | null>(null)
 
 function handleSceneMarks(marks: SceneMarks) {
-  placeStageArt(marks.stage)
   const layer = marksLayer.value
   if (!layer) return
   const hover = marks.opacity > 0 ? marks.hover : null
@@ -652,11 +640,6 @@ onBeforeUnmount(() => {
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
       <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <!-- Ilustrações das paradas da regra e do teste, encaixadas na cena a cada quadro. -->
-      <div v-if="!hasFallback" ref="stageArt" class="landing-stage-art">
-        <LandingRuleOverlay />
-        <LandingTestTimeline :is-live="activeStop === TEST_STOP && !isReduced" />
-      </div>
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <article
@@ -916,11 +899,6 @@ onBeforeUnmount(() => {
 /* Leitura: cada palavra acende quando a rolagem passa por ela (--read 0..1 no parágrafo, --i na
    palavra); sem JavaScript ou com "reduzir movimento" --read não existe e tudo fica aceso. */
 .landing-text :deep(.landing-word) { opacity: clamp(.2, calc((var(--read, 1) * (var(--word-count, 1) + 4) - var(--i, 0)) / 4), 1); }
-
-/* Ilustrações das paradas da regra e do teste: posição, giro e opacidade vêm da cena a cada quadro.
-   No celular o texto fica por cima da cena, então elas saem, como as etiquetas dos raios. */
-.landing-stage-art { position: absolute; inset: 0; overflow: hidden; }
-@media (max-width: 720px) { .landing-stage-art { display: none; } }
 
 /* Mercado no leque: cartão de vidro lapidado do raio sob o cursor (posição e flip vêm da cena a cada quadro). */
 .landing-marks { position: absolute; inset: 0; overflow: hidden; opacity: var(--marks-opacity, 0); }

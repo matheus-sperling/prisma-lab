@@ -20,7 +20,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
   BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
-  RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_COUNT,
+  RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_ANCHORS, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
   INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
@@ -30,8 +30,13 @@ import {
 import {
   MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_QUAD_SCALE,
   RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, RAY_LABEL_SECONDARY_FONT_SIZE_PX, RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX,
-  composeRayLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, renderRayLabelAtlasCanvas,
+  STAGE_LABEL_CAPSULE_HEIGHT_PX, STAGE_LABEL_FONT_SIZE_PX,
+  composeRayLabelGlyphs, composeStageLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, getStageLabelInk, renderRayLabelAtlasCanvas,
 } from './ray-label-atlas'
+import {
+  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestTimelineAsciiData,
+  type AsciiStageRect, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
+} from './stage-ascii'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
   LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
@@ -55,10 +60,13 @@ const LABEL_CULL_MARGIN_PX = 220
 /** Cursor a até esta distância (px CSS) do raio o escolhe; à esquerda desta fração da largura está o texto. */
 const HOVER_RADIUS_PX = 9
 const HOVER_MIN_X = 0.45
-/** O mercado manda no leque ao chegar ao espectro e solta antes do teste (paradas, com rampa de meia parada). */
-const MARKET_FADE_IN_STOP = 2.45
-const MARKET_FADE_OUT_STOP = 3.6
-const MARKET_FADE_STOPS = 0.45
+/**
+ * O mercado manda no leque exclusivamente em #espectro: zera antes de 2,42 (fora de #prisma, que
+ * termina em 2,40) e antes de 3,58 (fora de #teste, que começa em 3,60), mantendo 100% em 2,70..3,30.
+ */
+const MARKET_FADE_IN_STOP = 2.70
+const MARKET_FADE_OUT_STOP = 3.30
+const MARKET_FADE_STOPS = 0.28
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
 /** Ordem de desenho: prisma -> luz do feixe e do leque -> etiquetas luminosas no leque -> véu do texto. */
@@ -139,24 +147,13 @@ const NARROW_FOCUS_SCALE = 0.5
  * PORTFOLIO e dos raios) e o ângulo do raio ali (radianos, no sentido da tela).
  */
 export interface SceneMark { index: number; x: number; y: number; angle: number }
-/** Parada do teste: a linha do tempo deita sobre o raio do meio do leque. */
+/** Parada do teste: linha do tempo gravada em ASCII diretamente no leque. */
 const TEST_STOP = 4
-/** Distâncias (unidades da cena) do ponto do raio do meio onde a linha do tempo ancora e do ponto que dá a direção dela. */
-const TEST_STAGE_DISTANCE = 10
-const TEST_STAGE_DIRECTION_DISTANCE = 11
 /** Quanto o leque acende no pulso do sinal (multiplica a intensidade) e quanto tempo ele leva para apagar. */
 const RAY_FLASH_GAIN = 0.9
 const RAY_FLASH_DECAY_SECONDS = 0.9
-/** Ponto da cena projetado na tela, em px CSS do canvas (y para baixo). */
-export interface ScenePoint { x: number; y: number }
-/**
- * Âncoras da ilustração da parada atual, para a página desenhar por cima da cena: na parada do
- * prisma, os três cantos da face da frente (ápice, base esquerda, base direita); na do teste, um
- * ponto do raio do meio e outro um pouco adiante, que dá a direção dele na tela.
- */
-export interface SceneStage { stop: number; strength: number; points: ScenePoint[] }
-/** O que a página desenha sobre a cena: opacidade do leque 0..1, o raio sob o cursor (as etiquetas vivem no WebGL) e as âncoras da parada. */
-export interface SceneMarks { opacity: number; hover: SceneMark | null; stage: SceneStage | null }
+/** O que a página recebe da cena: opacidade do leque das 40 moedas (0..1) e o raio sob o cursor. */
+export interface SceneMarks { opacity: number; hover: SceneMark | null }
 
 export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
 
@@ -292,7 +289,17 @@ export class PrismScene {
   private labelMaskCenterAttribute!: InstancedBufferAttribute
   private labelMaskAxisAttribute!: InstancedBufferAttribute
   private labelMaskMetricsAttribute!: InstancedBufferAttribute
-  private marks: SceneMarks = { opacity: 0, hover: null, stage: null }
+  private marks: SceneMarks = { opacity: 0, hover: null }
+  /** Dados e texturas das ilustrações ASCII nativas (#prisma e #teste), gerados uma única vez. */
+  private readonly ruleAscii = composeRuleAsciiData()
+  private readonly testAscii = composeTestTimelineAsciiData()
+  private ruleDataTexture = new DataTexture(this.ruleAscii.texels, this.ruleAscii.width, this.ruleAscii.height, RGBAFormat)
+  private testDataTexture = new DataTexture(this.testAscii.texels, this.testAscii.width, this.testAscii.height, RGBAFormat)
+  private stageReveal: StageRevealState = { ...DEFAULT_STAGE_REVEAL }
+  private ruleStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
+  private testStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
+  private activeStageStop = -1
+  private activeStageStrength = 0
   private stagePoint = new Vector3()
   private rayFlash = 0
   private isDisposed = false
@@ -494,17 +501,30 @@ export class PrismScene {
   private buildScatter() {
     const extensions = this.renderer.extensions
     this.hasScatter = extensions.has('EXT_color_buffer_float') || extensions.has('EXT_color_buffer_half_float')
+    for (const texture of [this.ruleDataTexture, this.testDataTexture]) {
+      texture.magFilter = NearestFilter
+      texture.minFilter = NearestFilter
+      texture.needsUpdate = true
+      this.track(texture)
+    }
+    const [orderA, orderB] = this.testAscii.demoOrders
     this.asciiParticles = this.track(new ShaderMaterial({
       vertexShader: ASCII_PARTICLE_VERTEX,
       fragmentShader: ASCII_PARTICLE_FRAGMENT,
       uniforms: {
         uPrism: { value: this.prismTarget.texture },
         uState: { value: null },
+        uLabelMask: { value: this.labelMaskTarget.texture },
+        uRuleData: { value: this.ruleDataTexture },
         uGrid: { value: new Vector2(1, 1) },
         uResolution: { value: new Vector2(1, 1) },
         uCell: { value: 8 },
         uScatterAmount: { value: 0 },
         uHighlight: { value: 0 },
+        uRuleRect: { value: new Vector4() },
+        uRuleReveal: { value: new Vector4(1, 1, 1, 1) },
+        uRulePulse: { value: new Vector4(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, 0) },
+        uRuleMetrics: { value: new Vector4(this.ruleAscii.signalEmaNorm, this.ruleAscii.signalRsiNorm, this.ruleAscii.rsiThresholdNorm, 0) },
       },
       transparent: true,
       depthWrite: false,
@@ -535,6 +555,12 @@ export class PrismScene {
         uExitImpactWorldRadius: { value: IMPACT_RADIUS },
         uExitDirection: { value: new Vector2(1, 0) },
         uLabelMask: { value: this.labelMaskTarget.texture },
+        uTestData: { value: this.testDataTexture },
+        uTestRect: { value: new Vector4() },
+        uTestReveal: { value: new Vector4(1, 1, 1, 1) },
+        uTestMetrics: { value: new Vector4(this.testAscii.nowU, this.testAscii.width, 0, 0) },
+        uTestOrderA: { value: new Vector4(orderA?.u ?? 0, orderA?.v ?? 0, orderA?.isBuy ? 1 : 0, orderA ? 1 : 0) },
+        uTestOrderB: { value: new Vector4(orderB?.u ?? 0, orderB?.v ?? 0, orderB?.isBuy ? 1 : 0, orderB ? 1 : 0) },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -1147,12 +1173,16 @@ export class PrismScene {
    */
   private updateRayLabelInstances(opacity: number, deltaSeconds: number) {
     if (opacity <= 0.001) {
-      this.labelMaskGeometry.instanceCount = 0
-      this.labelGeometry.instanceCount = 0
       if (this.hasInitializedFeaturedBlend) {
         this.featuredBlend.fill(0)
         for (const index of this.rayMarket.labeled) this.featuredBlend[index] = 1
       }
+      if (!this.narrowQuery.matches && this.activeStageStrength > 0.001 && (this.activeStageStop === PRISM_STOP || this.activeStageStop === TEST_STOP)) {
+        this.updateStageLabelInstances(this.activeStageStop, this.activeStageStrength)
+        return
+      }
+      this.labelMaskGeometry.instanceCount = 0
+      this.labelGeometry.instanceCount = 0
       return
     }
     const featuredSet = new Set(this.rayMarket.labeled)
@@ -1319,6 +1349,112 @@ export class PrismScene {
     }
   }
 
+  /**
+   * Reaproveita os mesmos buffers instanciados (labelMaskMesh + labelMesh) nas paradas #prisma e
+   * #teste para desenhar os micro-rótulos ópticos retos (EMA(50), RSI(14), 30, COMPRA, BACKTEST,
+   * AGORA, DEMO), com recorte O(1) em uLabelMask e o mesmo sopro do cursor (uState).
+   */
+  private updateStageLabelInstances(stop: number, stageStrength: number) {
+    const rect = stop === PRISM_STOP ? this.ruleStageRect : this.testStageRect
+    if (rect.width <= 1 || rect.height <= 1) {
+      this.labelMaskGeometry.instanceCount = 0
+      this.labelGeometry.instanceCount = 0
+      return
+    }
+    const labels: readonly StageLabelSpec[] = stop === PRISM_STOP ? this.ruleAscii.labels : this.testAscii.labels
+    const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
+    const pixelRatio = this.renderer.getPixelRatio()
+    const advancePx = STAGE_LABEL_FONT_SIZE_PX * this.labelAdvanceRatio
+    const quadSize = STAGE_LABEL_FONT_SIZE_PX * RAY_LABEL_QUAD_SCALE * pixelRatio
+
+    const getRevealAmount = (key: StageLabelSpec['revealKey']) => {
+      switch (key) {
+        case 'chart': return reveal.ruleChart
+        case 'signal': return reveal.ruleSignal
+        case 'history': return reveal.testHistory
+        case 'now': return reveal.testNow
+        case 'demo': return reveal.testDemo
+      }
+    }
+
+    let maskCount = 0
+    let glyphCount = 0
+
+    for (const label of labels) {
+      const opacity = stageStrength * getRevealAmount(label.revealKey)
+      if (opacity <= 0.01 || maskCount >= MAX_RAY_LABELS) continue
+      const composed = composeStageLabelGlyphs(label.text, advancePx, label.align)
+      if (composed.glyphs.length === 0 || glyphCount + composed.glyphs.length > MAX_LABEL_GLYPH_INSTANCES) continue
+
+      const anchorX = rect.minX + label.u * rect.width
+      const anchorY = rect.minY + label.v * rect.height
+      const maskCenterX = anchorX + composed.capsuleCenterOffsetPx * pixelRatio
+      const maskCenterY = anchorY
+
+      const maskOffset2 = maskCount * 2
+      const maskOffset4 = maskCount * 4
+      this.labelMaskCenterData[maskOffset2] = maskCenterX
+      this.labelMaskCenterData[maskOffset2 + 1] = maskCenterY
+      this.labelMaskAxisData[maskOffset2] = 1
+      this.labelMaskAxisData[maskOffset2 + 1] = 0
+      this.labelMaskMetricsData[maskOffset4] = composed.capsuleWidthPx * 0.5 * pixelRatio
+      this.labelMaskMetricsData[maskOffset4 + 1] = STAGE_LABEL_CAPSULE_HEIGHT_PX * 0.5 * pixelRatio
+      this.labelMaskMetricsData[maskOffset4 + 2] = opacity
+      // Sem filamento de raio lateral nos micro-rótulos das paradas.
+      this.labelMaskMetricsData[maskOffset4 + 3] = 0
+      maskCount++
+
+      const ink = getStageLabelInk(label.tone)
+      const highlight = label.tone === 'accent' || label.tone === 'white' ? 0.55 : 0.2
+
+      for (const glyph of composed.glyphs) {
+        const homeX = anchorX + glyph.offsetAlong * pixelRatio
+        const homeY = anchorY
+        const offset2 = glyphCount * 2
+        const offset3 = glyphCount * 3
+        const offset4 = glyphCount * 4
+
+        this.labelHomeData[offset2] = homeX
+        this.labelHomeData[offset2 + 1] = homeY
+        this.labelAxisData[offset2] = 1
+        this.labelAxisData[offset2 + 1] = 0
+        this.labelSizeData[offset2] = quadSize
+        this.labelSizeData[offset2 + 1] = quadSize
+        this.labelUvData[offset4] = glyph.entry.u0
+        this.labelUvData[offset4 + 1] = glyph.entry.v0
+        this.labelUvData[offset4 + 2] = glyph.entry.uWidth
+        this.labelUvData[offset4 + 3] = glyph.entry.vHeight
+        this.labelInkData[offset3] = ink[0]
+        this.labelInkData[offset3 + 1] = ink[1]
+        this.labelInkData[offset3 + 2] = ink[2]
+        // rayIndex = -1 desacopla o pulso dos candles de #espectro em LABEL_GLYPH_VERTEX.
+        this.labelPulseData[offset4] = -1
+        this.labelPulseData[offset4 + 1] = 0
+        this.labelPulseData[offset4 + 2] = opacity
+        this.labelPulseData[offset4 + 3] = highlight
+
+        glyphCount++
+      }
+    }
+
+    this.labelMaskGeometry.instanceCount = maskCount
+    if (maskCount > 0) {
+      this.labelMaskCenterAttribute.needsUpdate = true
+      this.labelMaskAxisAttribute.needsUpdate = true
+      this.labelMaskMetricsAttribute.needsUpdate = true
+    }
+
+    this.labelGeometry.instanceCount = glyphCount
+    if (glyphCount > 0) {
+      this.labelHomeAttribute.needsUpdate = true
+      this.labelAxisAttribute.needsUpdate = true
+      this.labelSizeAttribute.needsUpdate = true
+      this.labelUvAttribute.needsUpdate = true
+      this.labelInkAttribute.needsUpdate = true
+      this.labelPulseAttribute.needsUpdate = true
+    }
+  }
+
   attach(host: HTMLElement) {
     host.append(this.canvas)
     this.observer = new ResizeObserver(() => this.resize(host))
@@ -1438,19 +1574,25 @@ export class PrismScene {
     this.camera.lookAt(...pose.target)
     this.camera.fov = getFittedFov(pose.fov, this.camera.aspect)
     this.camera.updateProjectionMatrix()
+    // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
+    const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
+    const stopAnchor = getStopAnchor(this.progress)
+    const prismFocus = stopAnchor?.stop === PRISM_STOP && !this.narrowQuery.matches ? stopAnchor.strength * lightAmount : 0
     // Com "reduzir movimento" o prisma não segue o cursor: fica na pose da parada.
+    // Em #prisma, o giro pelo cursor amortece para o triângulo não fatiar o gráfico ASCII inscrito
+    // (enquanto a superfície líquida e o sopro das partículas seguem 100% vivos).
     const pointerGoal = isAnimated && this.hasPointer ? this.pointerTarget : POINTER_REST
     this.pointerCurrent.lerp(pointerGoal, 1 - Math.exp(-deltaSeconds * POINTER_FOLLOW_RATE))
+    const swayScale = 1 - prismFocus * 0.72
+    const tiltScale = 1 - prismFocus
     // Na abertura o prisma fica reto: o balanço e o giro para o cursor entram junto com a cena.
-    this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y) * this.intro
-    this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x) * this.intro
+    this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 * swayScale + this.pointerCurrent.x * POINTER_TILT.y * tiltScale) * this.intro
+    this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 * swayScale - this.pointerCurrent.y * POINTER_TILT.x * tiltScale) * this.intro
     this.spectrumDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.veil.uniforms.uIsNarrow!.value = this.narrowQuery.matches ? 1 : 0
-    // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
-    const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
     this.veil.uniforms.uAmount!.value = lightAmount
     this.rayFlash = Math.max(0, this.rayFlash - deltaSeconds / RAY_FLASH_DECAY_SECONDS)
     for (const { material, intensity } of this.lights) material.uniforms.uIntensity!.value = intensity * lightAmount
@@ -1470,8 +1612,7 @@ export class PrismScene {
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     this.placeExitImpact(lightAmount)
-    // Depois da saída: a linha do tempo do teste parte da raiz do leque, que acompanha a face girada.
-    this.placeStage(focus)
+    this.updateStageEngravings(focus, time, pixelRatio)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
@@ -1524,30 +1665,76 @@ export class PrismScene {
   }
 
   /**
-   * Âncoras da ilustração da parada (prisma ou teste), projetadas em px CSS. Seguem o balanço e o giro
-   * do prisma a cada quadro; fora dessas paradas, ou com algum ponto atrás da câmera, não há âncora.
+   * Atualiza os uniforms das ilustrações gravadas em ASCII (#prisma no triângulo do metal e #teste
+   * na faixa do leque). No celular (uIsNarrow), ficam desligadas para o texto ler sobre a cena.
    */
-  private placeStage(focus: { stop: number; strength: number } | null) {
-    const marks = this.marks
-    marks.stage = null
-    if (!focus || (focus.stop !== PRISM_STOP && focus.stop !== TEST_STOP)) return
-    const world: Vector3[] = []
+  private updateStageEngravings(focus: { stop: number; strength: number } | null, time: number, pixelRatio: number) {
+    const ruleUniforms = this.asciiParticles.uniforms
+    const spectrumUniforms = this.spectrumParticles.uniforms
+    const rulePulse = ruleUniforms.uRulePulse!.value as Vector4
+    const ruleReveal = ruleUniforms.uRuleReveal!.value as Vector4
+    const ruleRect = ruleUniforms.uRuleRect!.value as Vector4
+    const ruleMetrics = ruleUniforms.uRuleMetrics!.value as Vector4
+    const testMetrics = spectrumUniforms.uTestMetrics!.value as Vector4
+    const testReveal = spectrumUniforms.uTestReveal!.value as Vector4
+    const testRect = spectrumUniforms.uTestRect!.value as Vector4
+
+    this.activeStageStop = -1
+    this.activeStageStrength = 0
+    rulePulse.w = 0
+    testMetrics.z = 0
+    testMetrics.w = 0
+
+    if (!focus || this.narrowQuery.matches || focus.strength <= 0.001) return
+    const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
+    this.camera.updateMatrixWorld()
+
+    const projectWorldToCss = (x: number, y: number, z: number): ScreenPoint | null => {
+      this.stagePoint.set(x, y, z).project(this.camera)
+      if (this.stagePoint.z > 1) return null
+      return {
+        x: (this.stagePoint.x * 0.5 + 0.5) * this.cssSize.x,
+        y: (0.5 - this.stagePoint.y * 0.5) * this.cssSize.y,
+      }
+    }
+
     if (focus.stop === PRISM_STOP) {
-      this.prism.updateMatrixWorld()
-      for (const [x, y] of PRISM_FACE_CORNERS) world.push(new Vector3(x, y, PRISM_DEPTH / 2).applyMatrix4(this.prism.matrixWorld))
+      const projectedCorners = PRISM_FACE_CORNERS.map(([x, y]) => projectWorldToCss(x, y, 0))
+      const [apex, bottomLeft, bottomRight] = projectedCorners
+      if (!apex || !bottomLeft || !bottomRight) return
+      const rect = composePrismAsciiRect(apex, bottomLeft, bottomRight, this.cssSize.y, pixelRatio)
+      if (rect.width <= 1 || rect.height <= 1) return
+      this.ruleStageRect = rect
+      this.activeStageStop = PRISM_STOP
+      this.activeStageStrength = focus.strength
+      ruleRect.set(rect.minX, rect.minY, rect.width, rect.height)
+      ruleReveal.set(reveal.ruleChart, reveal.ruleRsi, reveal.ruleEma, reveal.ruleSignal)
+      rulePulse.set(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, this.isReduced ? 0 : reveal.rulePulse, focus.strength)
+      ruleMetrics.w = this.isReduced ? 0 : time
+      return
     }
-    else {
-      const direction = new Vector3(Math.cos(RAY_BASE_ANGLE), Math.sin(RAY_BASE_ANGLE), 0)
-      world.push(this.fan.position.clone().addScaledVector(direction, TEST_STAGE_DISTANCE))
-      world.push(this.fan.position.clone().addScaledVector(direction, TEST_STAGE_DIRECTION_DISTANCE))
+
+    if (focus.stop === TEST_STOP) {
+      const worldAnchor = STOP_ANCHORS[TEST_STOP]
+      if (!worldAnchor) return
+      const anchor = projectWorldToCss(worldAnchor[0], worldAnchor[1], worldAnchor[2])
+      if (!anchor) return
+      const rect = composeBeamAsciiRect(anchor, this.cssSize.x, this.cssSize.y, pixelRatio)
+      if (rect.width <= 1 || rect.height <= 1) return
+      this.testStageRect = rect
+      this.activeStageStop = TEST_STOP
+      this.activeStageStrength = focus.strength
+      testRect.set(rect.minX, rect.minY, rect.width, rect.height)
+      testReveal.set(reveal.testHistory, reveal.testNow, reveal.testDemo, reveal.testOrders)
+      testMetrics.set(this.testAscii.nowU, this.testAscii.width, focus.strength, !this.isReduced && focus.strength > 0.45 ? 1 : 0)
     }
-    const points: ScenePoint[] = []
-    for (const point of world) {
-      this.stagePoint.copy(point).project(this.camera)
-      if (this.stagePoint.z > 1) return
-      points.push({ x: (this.stagePoint.x * 0.5 + 0.5) * this.cssSize.x, y: (0.5 - this.stagePoint.y * 0.5) * this.cssSize.y })
-    }
-    marks.stage = { stop: focus.stop, strength: focus.strength, points }
+  }
+
+  /** Atualiza os canais de revelação das paradas #prisma e #teste (chamado pelo GSAP sem reatividade). */
+  setStageReveal(patch: StageRevealPatch) {
+    Object.assign(this.stageReveal, patch)
+    this.needsRender = true
+    this.requestFrame()
   }
 
   /** Acende o leque por um instante (o sinal da regra saindo do prisma). Com "reduzir movimento", nada. */
@@ -1557,10 +1744,10 @@ export class PrismScene {
     this.requestFrame()
   }
 
-  /** Avisa a página da visibilidade, do raio sob o cursor e das âncoras da parada no quadro; apagado, avisa uma vez só. */
+  /** Avisa a página da visibilidade do leque de moedas e do raio sob o cursor; apagado, avisa uma vez só. */
   private reportMarks() {
     if (!this.onMarks) return
-    const hasMarks = this.marks.opacity > 0 || this.marks.stage !== null
+    const hasMarks = this.marks.opacity > 0
     if (!hasMarks && !this.hasMarks) return
     this.hasMarks = hasMarks
     this.onMarks(this.marks)

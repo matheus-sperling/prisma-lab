@@ -4,6 +4,7 @@
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene, SceneMarks } from '~/utils/prism-scene/engine'
 import type { CandleInput } from '~/utils/prism-scene/model'
+import type { StageRevealPatch } from '~/utils/prism-scene/stage-ascii'
 
 // rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
 // rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
@@ -12,6 +13,7 @@ const props = defineProps<{ progress: number; intro: number; isReduced: boolean;
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
+let pendingStageReveal: StageRevealPatch | null = null
 let isUnmounted = false
 
 function hasWebgl2() {
@@ -30,6 +32,7 @@ onMounted(async () => {
     scene.setPaused(props.isPaused)
     scene.setRayChanges(props.rayChanges)
     scene.setRayCandles(props.rayCandles)
+    if (pendingStageReveal) scene.setStageReveal(pendingStageReveal)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
     document.documentElement.addEventListener('pointerleave', handlePointerLeave)
@@ -48,8 +51,14 @@ function handlePointerLeave() {
   scene?.clearPointer()
 }
 
-/** A página acende o leque quando o sinal da regra sai do prisma. */
-defineExpose({ flashRays: () => scene?.flashRays() })
+/** A página acende o leque quando o sinal sai do prisma e sincroniza os canais das ilustrações ASCII. */
+defineExpose({
+  flashRays: () => scene?.flashRays(),
+  setStageReveal: (patch: StageRevealPatch) => {
+    pendingStageReveal = pendingStageReveal ? { ...pendingStageReveal, ...patch } : { ...patch }
+    scene?.setStageReveal(patch)
+  },
+})
 
 watch(() => props.progress, progress => scene?.setProgress(progress))
 watch(() => props.intro, intro => scene?.setIntro(intro))

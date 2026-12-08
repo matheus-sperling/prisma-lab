@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'vitest'
+import { ema, rsi } from '../shared/engine/indicators'
+import {
+  PRISM_FACE_CORNERS,
+  STOP_COUNT,
+  getCameraPose,
+  getFittedFov,
+  type CameraPose,
+  type Vector3,
+} from '../app/utils/prism-scene/model'
+import {
+  COMPLETE_STAGE_REVEAL,
+  DEFAULT_STAGE_REVEAL,
+  HIDDEN_RULE_REVEAL,
+  HIDDEN_TEST_REVEAL,
+  RULE_DATA_ROWS,
+  RULE_DATA_SAMPLES,
+  RULE_RSI_THRESHOLD,
+  TIMELINE_DATA_ROWS,
+  TIMELINE_DEMO_BARS,
+  TIMELINE_HISTORY_BARS,
+  TIMELINE_NOW_U,
+  TIMELINE_SLOTS,
+  composeBeamAsciiRect,
+  composeExampleCloses,
+  composeInitialStageReveal,
+  composePrismAsciiRect,
+  composeRuleAsciiData,
+  composeTestTimelineAsciiData,
+  type ScreenPoint,
+} from '../app/utils/prism-scene/stage-ascii'
+
+function projectPoint(point: Vector3, pose: CameraPose, width: number, height: number): ScreenPoint {
+  const aspect = width / height
+  const subtract = (a: Vector3, b: Vector3): Vector3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const dot = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const normalize = (a: Vector3): Vector3 => {
+    const length = Math.hypot(...a) || 1
+    return [a[0] / length, a[1] / length, a[2] / length]
+  }
+  const cross = (a: Vector3, b: Vector3): Vector3 => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ]
+  const forward = normalize(subtract(pose.target, pose.position))
+  const right = normalize(cross(forward, [0, 1, 0]))
+  const up = cross(right, forward)
+  const offset = subtract(point, pose.position)
+  const depth = dot(offset, forward)
+  const halfHeight = Math.tan(getFittedFov(pose.fov, aspect) * Math.PI / 360)
+  const ndcX = dot(offset, right) / depth / (halfHeight * aspect)
+  const ndcY = dot(offset, up) / depth / halfHeight
+  return { x: (ndcX * 0.5 + 0.5) * width, y: (0.5 - ndcY * 0.5) * height }
+}
+
+/** Distância assinada (positiva para dentro) de um ponto até as três arestas do triângulo projetado. */
+function getTriangleClearance(point: ScreenPoint, apex: ScreenPoint, bottomLeft: ScreenPoint, bottomRight: ScreenPoint): number {
+  const edgeClearance = (a: ScreenPoint, b: ScreenPoint, interior: ScreenPoint) => {
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy) || 1
+    const crossPoint = (point.x - a.x) * dy - (point.y - a.y) * dx
+    const crossInterior = (interior.x - a.x) * dy - (interior.y - a.y) * dx
+    const sign = crossInterior >= 0 ? 1 : -1
+    return (crossPoint * sign) / length
+  }
+  return Math.min(
+    edgeClearance(apex, bottomLeft, bottomRight),
+    edgeClearance(bottomLeft, bottomRight, apex),
+    edgeClearance(bottomRight, apex, bottomLeft),
+  )
+}
+
+describe('dados ASCII da regra (#prisma)', () => {
+  it('é determinística e dispara RSI(14) < 30 com preço acima da EMA(50) no motor real', () => {
+    const closes = composeExampleCloses()
+    expect(closes).toEqual(composeExampleCloses())
+
+    const emaValues = ema(closes, 50)
+    const rsiValues = rsi(closes, 14)
+    const rule = composeRuleAsciiData()
+    const absoluteIndex = closes.length - 30 + rule.signalIndex
+
+    expect(rule.signalIndex).toBeGreaterThan(10)
+    expect(rsiValues[absoluteIndex]!).toBeLessThan(RULE_RSI_THRESHOLD)
+    expect(closes[absoluteIndex]!).toBeGreaterThan(emaValues[absoluteIndex]!)
+    expect(rule.signalPriceNorm).toBeGreaterThan(rule.signalEmaNorm)
+    expect(rule.signalRsiNorm).toBeLessThan(rule.rsiThresholdNorm)
+    expect(rule.bandWidthRatio).toBeLessThan(2.6)
+    expect(rule.bandWidthRatio).toBeGreaterThan(1)
+  })
+
+  it('codifica textura 64×2 RGBA8 válida com flag de sobrevenda coerente e 4 micro-rótulos dentro de [0..1]', () => {
+    const rule = composeRuleAsciiData()
+    expect(rule.width).toBe(RULE_DATA_SAMPLES)
+    expect(rule.height).toBe(RULE_DATA_ROWS)
+    expect(rule.texels).toBeInstanceOf(Uint8Array)
+    expect(rule.texels.length).toBe(RULE_DATA_SAMPLES * RULE_DATA_ROWS * 4)
+
+    for (let column = 0; column < RULE_DATA_SAMPLES; column++) {
+      const row0 = column * 4
+      const upper = rule.texels[row0 + 2]!
+      const lower = rule.texels[row0 + 3]!
+      expect(upper).toBeGreaterThan(lower)
+      expect(rule.texels[row0]!).toBeGreaterThanOrEqual(10)
+      expect(rule.texels[row0]!).toBeLessThanOrEqual(245)
+    }
+
+    const signalColumn = Math.min(RULE_DATA_SAMPLES - 1, Math.max(0, Math.round(rule.signalU * (RULE_DATA_SAMPLES - 1))))
+    const row1Signal = (RULE_DATA_SAMPLES + signalColumn) * 4
+    // Canal A da linha 1 acende (255) na faixa de sobrevenda do RSI (< 30).
+    expect(rule.texels[row1Signal + 3]).toBe(255)
+    expect(rule.texels[row1Signal]!).toBeLessThan(Math.round(rule.rsiThresholdNorm * 255))
+
+    expect(rule.labels.map(item => item.text)).toEqual(['EMA(50)', 'RSI(14)', '30', 'COMPRA'])
+    for (const label of rule.labels) {
+      expect(label.u).toBeGreaterThanOrEqual(0)
+      expect(label.u).toBeLessThanOrEqual(1)
+      expect(label.v).toBeGreaterThanOrEqual(0)
+      expect(label.v).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+describe('dados ASCII da linha do tempo (#teste)', () => {
+  it('codifica 22 candles históricos, 2 slots de vão no AGORA e 6 candles Demo em textura 30×2 RGBA8', () => {
+    const timeline = composeTestTimelineAsciiData()
+    expect(timeline.width).toBe(TIMELINE_SLOTS)
+    expect(timeline.height).toBe(TIMELINE_DATA_ROWS)
+    expect(timeline.texels.length).toBe(TIMELINE_SLOTS * TIMELINE_DATA_ROWS * 4)
+    expect(timeline.nowU).toBeCloseTo(TIMELINE_NOW_U, 6)
+
+    for (let slot = 0; slot < TIMELINE_SLOTS; slot++) {
+      const row0 = slot * 4
+      const row1 = (TIMELINE_SLOTS + slot) * 4
+      const isGap = slot >= TIMELINE_HISTORY_BARS && slot < TIMELINE_SLOTS - TIMELINE_DEMO_BARS
+      if (isGap) {
+        expect(Array.from(timeline.texels.slice(row0, row0 + 4))).toEqual([0, 0, 0, 0])
+        expect(Array.from(timeline.texels.slice(row1, row1 + 4))).toEqual([0, 0, 0, 0])
+        continue
+      }
+      const bodyBottom = timeline.texels[row0]! / 255
+      const bodyTop = timeline.texels[row0 + 1]! / 255
+      const wickBottom = timeline.texels[row0 + 2]! / 255
+      const wickTop = timeline.texels[row0 + 3]! / 255
+      expect(timeline.texels[row1]).toBe(255)
+      expect(timeline.texels[row1 + 2]).toBe(slot >= TIMELINE_SLOTS - TIMELINE_DEMO_BARS ? 255 : 0)
+      expect(wickBottom).toBeGreaterThanOrEqual(0.08)
+      expect(wickTop).toBeLessThanOrEqual(0.92)
+      expect(bodyBottom).toBeGreaterThanOrEqual(wickBottom - 0.01)
+      expect(bodyTop).toBeLessThanOrEqual(wickTop + 0.01)
+      expect(bodyTop).toBeGreaterThan(bodyBottom)
+    }
+
+    expect(timeline.demoOrders).toHaveLength(2)
+    for (const order of timeline.demoOrders) {
+      expect(order.u).toBeGreaterThan(timeline.nowU)
+      expect(order.u).toBeLessThan(1)
+      expect(order.v).toBeGreaterThanOrEqual(0.08)
+      expect(order.v).toBeLessThanOrEqual(0.90)
+    }
+    expect(timeline.labels.map(item => item.text)).toEqual(['BACKTEST', 'AGORA', 'DEMO'])
+  })
+})
+
+describe('retângulos estáveis no buffer WebGL', () => {
+  it('inscreve o gráfico de #prisma estritamente dentro do triângulo projetado com borda metálica em 1440×900, 1280×720 e 1024×768', () => {
+    const viewports: readonly [number, number, number][] = [
+      [1440, 900, 1],
+      [1440, 900, 2],
+      [1280, 720, 1],
+      [1024, 768, 1],
+    ]
+    for (const [width, height, pixelRatio] of viewports) {
+      const pose = getCameraPose(2 / (STOP_COUNT - 1), width / height)
+      const [apex, bottomLeft, bottomRight] = PRISM_FACE_CORNERS.map(
+        ([x, y]) => projectPoint([x, y, 0], pose, width, height),
+      ) as [ScreenPoint, ScreenPoint, ScreenPoint]
+
+      const rect = composePrismAsciiRect(apex, bottomLeft, bottomRight, height, pixelRatio)
+      expect(rect.width, `${width}×${height}`).toBeGreaterThan(160 * pixelRatio)
+      expect(rect.height, `${width}×${height}`).toBeGreaterThan(120 * pixelRatio)
+
+      // Converte os 4 cantos do buffer (y para cima) de volta para CSS (y para baixo) e verifica folga real.
+      const leftCss = rect.minX / pixelRatio
+      const rightCss = (rect.minX + rect.width) / pixelRatio
+      const bottomCss = height - rect.minY / pixelRatio
+      const topCss = height - (rect.minY + rect.height) / pixelRatio
+      const corners: ScreenPoint[] = [
+        { x: leftCss, y: topCss },
+        { x: rightCss, y: topCss },
+        { x: leftCss, y: bottomCss },
+        { x: rightCss, y: bottomCss },
+      ]
+      for (const corner of corners) {
+        expect(getTriangleClearance(corner, apex, bottomLeft, bottomRight), `${width}×${height}`).toBeGreaterThanOrEqual(12)
+      }
+    }
+
+    // Projeção degenerada ou NaN devolve retângulo vazio seguro sem NaN.
+    const invalid = composePrismAsciiRect({ x: Number.NaN, y: 0 }, { x: 0, y: 100 }, { x: 100, y: 100 }, 900, 1)
+    expect(invalid).toEqual({ minX: 0, minY: 0, width: 0, height: 0 })
+  })
+
+  it('posiciona a faixa de #teste reta no buffer, longe do texto, topbar e trilho direito sem NaN', () => {
+    const wide = composeBeamAsciiRect({ x: 1080, y: 450 }, 1440, 900, 2)
+    expect(wide.minX / 2).toBeGreaterThanOrEqual(Math.round(1440 * 0.45))
+    expect((wide.minX + wide.width) / 2).toBeLessThanOrEqual(1440 - 68)
+    expect(900 - (wide.minY + wide.height) / 2).toBeGreaterThanOrEqual(76)
+    expect(wide.minY / 2).toBeGreaterThanOrEqual(28)
+
+    const clampedLeft = composeBeamAsciiRect({ x: 120, y: -200 }, 1440, 900, 1)
+    expect(clampedLeft.minX).toBeGreaterThanOrEqual(Math.round(1440 * 0.45))
+    expect(900 - (clampedLeft.minY + clampedLeft.height)).toBe(76)
+
+    const medium = composeBeamAsciiRect({ x: 760, y: 384 }, 1024, 768, 1)
+    expect(medium.minX).toBeGreaterThanOrEqual(Math.round(1024 * 0.45))
+    expect(medium.minX + medium.width).toBeLessThanOrEqual(1024 - 68)
+    expect(768 - (medium.minY + medium.height)).toBeGreaterThanOrEqual(76)
+    expect(medium.minY).toBeGreaterThanOrEqual(28)
+
+    const narrow = composeBeamAsciiRect({ x: 600, y: 340 }, 768, 640, 1)
+    expect(narrow.minX).toBeGreaterThanOrEqual(24)
+    expect(narrow.minX + narrow.width).toBeLessThanOrEqual(768 - 68)
+
+    const fallback = composeBeamAsciiRect({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, 1440, 900, 1)
+    expect(Number.isFinite(fallback.minX)).toBe(true)
+    expect(Number.isFinite(fallback.minY)).toBe(true)
+    expect(fallback.width).toBeGreaterThan(0)
+    expect(fallback.height).toBeGreaterThan(0)
+  })
+
+  it('evita flash inicial antes da entrada da parada com movimento e completa tudo em movimento reduzido ou parada já ultrapassada', () => {
+    expect(DEFAULT_STAGE_REVEAL.ruleChart).toBe(1)
+    expect(COMPLETE_STAGE_REVEAL.rulePulse).toBe(0)
+    expect(COMPLETE_STAGE_REVEAL.testOrders).toBe(1)
+
+    expect(HIDDEN_RULE_REVEAL).toEqual({ ruleChart: 0, ruleRsi: 0, ruleEma: 0, ruleSignal: 0, rulePulse: 0 })
+    expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testOrders: 0 })
+
+    const freshMotion = composeInitialStageReveal({ isReduced: false, isRulePassed: false, isTestPassed: false })
+    expect(freshMotion).toEqual({ ...HIDDEN_RULE_REVEAL, ...HIDDEN_TEST_REVEAL })
+
+    const passedRuleOnly = composeInitialStageReveal({ isReduced: false, isRulePassed: true, isTestPassed: false })
+    expect(passedRuleOnly.ruleChart).toBe(1)
+    expect(passedRuleOnly.ruleSignal).toBe(1)
+    expect(passedRuleOnly.rulePulse).toBe(0)
+    expect(passedRuleOnly.testHistory).toBe(0)
+    expect(passedRuleOnly.testDemo).toBe(0)
+
+    const reduced = composeInitialStageReveal({ isReduced: true, isRulePassed: false, isTestPassed: false })
+    expect(reduced).toEqual(COMPLETE_STAGE_REVEAL)
+  })
+})

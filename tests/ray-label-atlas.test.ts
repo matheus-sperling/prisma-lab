@@ -7,11 +7,16 @@ import {
   RAY_LABEL_ATLAS_ROWS,
   RAY_LABEL_HORIZONTAL_PADDING_PX,
   RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX,
+  STAGE_LABEL_CAPSULE_HEIGHT_PX,
+  STAGE_LABEL_FONT_SIZE_PX,
+  STAGE_LABEL_HORIZONTAL_PADDING_PX,
   composeRayLabelGlyphs,
   composeRayLabelText,
+  composeStageLabelGlyphs,
   getRayLabelEmphasis,
   getRayLabelGlyphEntry,
   getRayLabelInk,
+  getStageLabelInk,
 } from '../app/utils/prism-scene/ray-label-atlas'
 
 describe('formatação e atlas óptico das etiquetas dos raios', () => {
@@ -42,7 +47,7 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
         usedCells.add(`semibold:${character}:${entry!.column},${entry!.row}`)
       }
     }
-    const metricCharacters = '0123456789↑↓,%+-·.'
+    const metricCharacters = '0123456789↑↓,%+-·.()'
     const allCells = new Set<string>()
     for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
       const entry = getRayLabelGlyphEntry(character, 'semibold')!
@@ -131,5 +136,40 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     expect(secondaryHovered.opacityScale).toBe(1)
     expect(secondaryHovered.highlight).toBeGreaterThan(secondaryResting.highlight)
     expect(secondaryResting.bridgeScale).toBeLessThan(featuredResting.bridgeScale)
+  })
+
+  it('compõe micro-rótulos retos para #prisma e #teste cobrindo parênteses e alinhamentos left/center/right', () => {
+    expect(STAGE_LABEL_FONT_SIZE_PX).toBeGreaterThan(8)
+    expect(STAGE_LABEL_CAPSULE_HEIGHT_PX).toBeGreaterThan(STAGE_LABEL_FONT_SIZE_PX)
+    expect(STAGE_LABEL_HORIZONTAL_PADDING_PX).toBeGreaterThan(0)
+
+    const advancePx = 7.5
+    for (const text of ['EMA(50)', 'RSI(14)', '30', 'COMPRA', 'BACKTEST', 'AGORA', 'DEMO']) {
+      const composed = composeStageLabelGlyphs(text, advancePx, 'center')
+      expect(composed.glyphs.length, text).toBe(text.length)
+      expect(composed.capsuleCenterOffsetPx, text).toBeCloseTo(0, 5)
+      expect(composed.capsuleWidthPx, text).toBeCloseTo(composed.totalWidthPx + STAGE_LABEL_HORIZONTAL_PADDING_PX * 2, 5)
+      for (let index = 1; index < composed.glyphs.length; index++) {
+        expect(composed.glyphs[index]!.offsetAlong).toBeGreaterThan(composed.glyphs[index - 1]!.offsetAlong)
+      }
+    }
+
+    const left = composeStageLabelGlyphs('RSI(14)', advancePx, 'left')
+    const right = composeStageLabelGlyphs('EMA(50)', advancePx, 'right')
+    expect(left.glyphs[0]!.offsetAlong).toBeGreaterThan(0)
+    expect(left.capsuleCenterOffsetPx).toBeCloseTo(left.totalWidthPx * 0.5, 5)
+    expect(right.glyphs[right.glyphs.length - 1]!.offsetAlong).toBeLessThan(0)
+    expect(right.capsuleCenterOffsetPx).toBeCloseTo(-right.totalWidthPx * 0.5, 5)
+
+    const accentInk = getStageLabelInk('accent')
+    const cyanInk = getStageLabelInk('cyan')
+    const greenInk = getStageLabelInk('green')
+    const whiteInk = getStageLabelInk('white')
+    const mutedInk = getStageLabelInk('muted')
+    expect(accentInk[1]).toBeGreaterThan(0.85)
+    expect(cyanInk[2]).toBeGreaterThan(cyanInk[0])
+    expect(greenInk[1]).toBeGreaterThan(greenInk[0])
+    expect(Math.min(...whiteInk)).toBeGreaterThan(0.9)
+    expect(mutedInk[0]).toBeLessThan(whiteInk[0])
   })
 })

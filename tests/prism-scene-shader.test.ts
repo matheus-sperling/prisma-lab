@@ -51,8 +51,15 @@ function getUniforms(source: string) {
 
 describe('prisma em ASCII que o cursor sopra', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
-    expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount']))
+    expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([
+      'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount',
+      'uLabelMask', 'uRuleData', 'uRuleRect', 'uRuleReveal', 'uRulePulse', 'uRuleMetrics',
+    ]))
     expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell', 'uHighlight']))
+    expect(ASCII_PARTICLE_VERTEX).toContain('varying vec3 vInk')
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('varying vec3 vInk')
+    expect(ASCII_PARTICLE_VERTEX).toContain('varying float vLevel')
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('varying float vLevel')
     expect(getUniforms(SCATTER_SIMULATION_FRAGMENT)).toEqual(expect.arrayContaining([
       'uState', 'uGrid', 'uCell', 'uPointer', 'uPointerVelocity', 'uRadius', 'uStrength', 'uReturnRate', 'uDelta', 'uTime',
     ]))
@@ -81,6 +88,7 @@ describe('leque do espectro em ASCII colorido', () => {
       'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
       'uExitImpactWorldRadius', 'uExitDirection', 'uLabelMask',
+      'uTestData', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestOrderA', 'uTestOrderB',
     ]))
     expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
@@ -116,6 +124,10 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelBridge')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelRects')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelMetrics')
+    // Gravação da linha do tempo em O(1): sem laço sobre slots e limites verticais consistentes para marcas.
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/for\s*\([^)]*slot/i)
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('testLocal.y >= 0.02 && testLocal.y <= 0.96')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('clamp(wickLow - 0.075, 0.08, 0.90)')
   })
 })
 
@@ -155,6 +167,7 @@ describe('etiquetas das moedas integradas ao feixe em WebGL', () => {
     expect(LABEL_GLYPH_VERTEX).toContain('uGrid * uCell')
     expect(LABEL_GLYPH_VERTEX).toContain('texture2D(uCandleData')
     expect(LABEL_GLYPH_VERTEX).toContain('CANDLE_SLOTS')
+    expect(LABEL_GLYPH_VERTEX).toContain('step(0.0, rayIndex)')
     expect(LABEL_GLYPH_FRAGMENT).toContain('texture2D(uAtlas')
     expect(LABEL_GLYPH_FRAGMENT).toContain('.rg')
   })
