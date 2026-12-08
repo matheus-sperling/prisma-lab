@@ -258,13 +258,13 @@ void main() {
     vec2 local = (home - uRuleRect.xy) / uRuleRect.zw;
     float cellU = uCell / uRuleRect.z;
     float cellV = uCell / uRuleRect.w;
-    float inHorizontal = smoothstep(-cellU * 5.0, cellU * 4.0, local.x) * (1.0 - smoothstep(1.0 - cellU * 4.0, 1.0 + cellU * 5.0, local.x));
-    float inVertical = smoothstep(-cellV * 5.0, cellV * 4.0, local.y) * (1.0 - smoothstep(1.0 - cellV * 4.0, 1.0 + cellV * 5.0, local.y));
+    float inHorizontal = smoothstep(-cellU * 8.0, cellU * 2.0, local.x) * (1.0 - smoothstep(1.0 - cellU * 2.0, 1.0 + cellU * 8.0, local.x));
+    float inVertical = smoothstep(-cellV * 8.0, cellV * 2.0, local.y) * (1.0 - smoothstep(1.0 - cellV * 2.0, 1.0 + cellV * 8.0, local.y));
     float innerMask = inHorizontal * inVertical * stageStrength;
     chartHold = innerMask;
 
-    // Acalma o cromo suavemente atrás da janela gravada (sem borda retangular dura) para o gráfico brilhar.
-    vLevel *= mix(1.0, 0.22, innerMask);
+    // Apaga o cromo atrás da janela gravada (sem borda retangular dura) para o gráfico não se misturar ao metal.
+    vLevel *= mix(1.0, 0.08, innerMask);
     vEnergy = mix(vEnergy, min(vEnergy, 0.28), innerMask);
 
     float signalU = uRulePulse.x;
@@ -331,31 +331,17 @@ void main() {
       float isRsiHigh = step(0.3, zone) * (1.0 - step(0.75, zone));
       float isRsiLow = step(0.75, zone);
       // À direita do cursor do replay, o dado ainda é "futuro": curvas a meio brilho.
-      float futureDim = cellIndex.x > headCellX + 0.5 ? 0.48 : 1.0;
+      float futureDim = cellIndex.x > headCellX + 0.5 ? 0.25 : 1.0;
       float drawGate = step(local.x, chartReveal + 0.02) * smoothstep(0.0, 0.15, chartReveal) * futureDim;
 
-      // 1. Nuvem de Bollinger em pontos lilases sutis (envelopa o preço sem competir com a curva principal).
-      if (drawGate > 0.01 && local.y >= lowerV - cellV * 0.55 && local.y <= upperV + cellV * 0.55) {
-        bool isBandEdge = abs(local.y - upperV) < cellV * 0.52 || abs(local.y - lowerV) < cellV * 0.52;
-        bool isChecker = mod(cellIndex.x + cellIndex.y, 2.0) < 0.5;
-        if (isBandEdge || isChecker) {
-          hasMark = true;
-          artInk = vec3(0.73, 0.62, 0.96);
-          artBrightness = isBandEdge ? 0.38 : 0.18;
-          artEnergy = 0.22;
-          artFlow = vec2(1.0, 0.0);
-          artLevel = (isBandEdge ? 0.56 : 0.22) * drawGate;
-        }
-      }
-
-      // 2. Separador horizontal discreto entre a faixa de preço e o RSI(14).
-      if (chartReveal > 0.01 && abs(local.y - 0.335) < cellV * 0.5 && mod(cellIndex.x, 2.0) < 0.5) {
+      // 1. Bordas de Bollinger em traço lilás fino e apagado: envelopam o preço sem competir com ele.
+      if (drawGate > 0.01 && (abs(local.y - upperV) < cellV * 0.52 || abs(local.y - lowerV) < cellV * 0.52)) {
         hasMark = true;
-        artInk = vec3(0.55, 0.60, 0.68);
-        artBrightness = 0.42;
-        artEnergy = 0.54;
+        artInk = vec3(0.73, 0.62, 0.96);
+        artBrightness = 0.3;
+        artEnergy = 0.5;
         artFlow = vec2(1.0, 0.0);
-        artLevel = 0.40 * chartReveal;
+        artLevel = 0.3 * drawGate;
       }
 
       // 3. Limiares tracejados do RSI: 30 (sobrevenda, frio) e 70 (sobrecompra, puxando ao vermelho).
@@ -383,7 +369,7 @@ void main() {
         artBrightness = 0.52;
         artEnergy = 0.5;
         artFlow = vec2(0.0, 1.0);
-        artLevel = 0.62 * uRulePlayback.w;
+        artLevel = 0.35 * uRulePlayback.w;
       }
 
       // 4. Colunas verticais pontilhadas em 1 célula exata alinhando Preço e RSI na barra de cada sinal.
@@ -413,27 +399,28 @@ void main() {
         float zoneLit = max(lowLit, highLit);
         hasMark = true;
         artInk = mix(mix(vec3(0.84, 0.87, 0.92), vec3(0.74, 0.95, 0.44), lowLit), vec3(1.0, 0.56, 0.62), highLit);
-        artBrightness = mix(0.66, 0.95, zoneLit);
+        artBrightness = 1.3;
         artEnergy = mix(0.58, 0.84, zoneLit);
         artFlow = vec2(1.0, 0.0);
         artLevel = mix(0.92, 1.40, zoneLit) * drawGate;
       }
 
       // 6. EMA(50) em traços ciano orientados pelo declive real da média.
-      if (drawGate > 0.01 && abs(local.y - emaV) < cellV * 0.60) {
+      // A faixa cresce com o declive: em trechos íngremes as células vizinhas fecham os buracos da curva.
+      if (drawGate > 0.01 && abs(local.y - emaV) < cellV * (0.60 + abs(emaSlope) * 0.45)) {
         hasMark = true;
-        artInk = vec3(0.53, 0.85, 0.96);
-        artBrightness = 0.80;
+        artInk = vec3(0.40, 0.84, 1.0);
+        artBrightness = 1.4;
         artEnergy = 0.60;
         artFlow = normalize(vec2(1.0, emaSlope));
         artLevel = (1.12 + 0.24 * emaReveal) * drawGate;
       }
 
       // 7. Curva de preço principal em traços brancos orientados pelo declive real.
-      if (drawGate > 0.01 && abs(local.y - priceV) < cellV * 0.66) {
+      if (drawGate > 0.01 && abs(local.y - priceV) < cellV * (0.66 + abs(priceSlope) * 0.45)) {
         hasMark = true;
         artInk = vec3(0.97, 0.99, 1.0);
-        artBrightness = 0.95;
+        artBrightness = 1.8;
         artEnergy = 0.64;
         artFlow = normalize(vec2(1.0, priceSlope));
         artLevel = 1.46 * drawGate;
@@ -777,10 +764,10 @@ void main() {
     float pastMix = pastSide * bandFadeY * testStrength * historyReveal;
     float fanLuma = getLuminance(vInk);
     vInk = mix(vInk, mix(vec3(fanLuma), vec3(0.66, 0.70, 0.78), 0.45), pastMix * 0.84);
-    vLevel *= mix(1.0, 0.28, pastMix);
-    // À direita de AGORA, acalma o miolo do fundo dentro da faixa dos candles para os verdes/vermelhos saltarem.
+    vLevel *= mix(1.0, 0.07, pastMix);
+    // À direita de AGORA, apaga o miolo do fundo dentro da faixa dos candles para os verdes/vermelhos saltarem.
     float demoSide = smoothstep(nowU + 0.01, nowU + 0.04, testLocal.x) * (1.0 - smoothstep(0.98, 1.06, testLocal.x));
-    vLevel *= mix(1.0, 0.34, demoSide * bandFadeY * testStrength * demoReveal);
+    vLevel *= mix(1.0, 0.07, demoSide * bandFadeY * testStrength * demoReveal);
 
     bool hasArt = false;
     vec3 artInk = vInk;
@@ -794,13 +781,14 @@ void main() {
       float aspectTest = uTestRect.z / max(uTestRect.w, 1.0);
       vec2 ringDiffA = (testLocal - uTestOrderA.xy) * vec2(aspectTest, 1.0);
       float ringDistA = length(ringDiffA);
-      float ringRadA = isLive > 0.5 ? 0.035 + fract(uTime * 0.34) * 0.22 : 0.095;
-      float ringBandA = (1.0 - smoothstep(0.0, cellV * 1.15, abs(ringDistA - ringRadA))) * (1.0 - smoothstep(0.14, 0.26, ringRadA)) * uTestOrderA.w;
+      // Anel fixo e discreto em volta de cada ordem: o * no centro é o destaque.
+      float ringRadA = 0.07;
+      float ringBandA = (1.0 - smoothstep(0.0, cellV * 0.9, abs(ringDistA - ringRadA))) * uTestOrderA.w;
 
       vec2 ringDiffB = (testLocal - uTestOrderB.xy) * vec2(aspectTest, 1.0);
       float ringDistB = length(ringDiffB);
-      float ringRadB = isLive > 0.5 ? 0.035 + fract(uTime * 0.34 + 0.5) * 0.22 : 0.095;
-      float ringBandB = (1.0 - smoothstep(0.0, cellV * 1.15, abs(ringDistB - ringRadB))) * (1.0 - smoothstep(0.14, 0.26, ringRadB)) * uTestOrderB.w;
+      float ringRadB = 0.07;
+      float ringBandB = (1.0 - smoothstep(0.0, cellV * 0.9, abs(ringDistB - ringRadB))) * uTestOrderB.w;
 
       if (max(ringBandA, ringBandB) > 0.12) {
         bool useA = ringBandA >= ringBandB;
@@ -809,10 +797,10 @@ void main() {
         bool isOrderBuy = (useA ? uTestOrderA.z : uTestOrderB.z) > 0.5;
         hasArt = true;
         artInk = isOrderBuy ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.58, 0.66);
-        artBrightness = 0.78 * ringPower;
-        artEnergy = 0.34;
+        artBrightness = 0.4 * ringPower;
+        artEnergy = 0.3;
         artFlow = vec2(-radial.y, radial.x);
-        artLevel = 1.05 * ringPower * orderReveal;
+        artLevel = 0.5 * ringPower * orderReveal;
       }
     }
 
@@ -852,28 +840,30 @@ void main() {
 
         if (barGate > 0.02 && testLocal.y >= bodyLow - cellV * 0.35 && testLocal.y <= bodyHigh + cellV * 0.35) {
           hasArt = true;
+          // Corpo: traço vertical grosso (brilho > 1 só engrossa o traço); pavio: traço fino.
+          // Backtest em verde e vermelho apagados; a Demo, viva, salta mais.
           if (!isDemo) {
-            artInk = isUp ? vec3(0.88, 0.92, 0.98) : vec3(0.58, 0.64, 0.74);
-            artBrightness = isUp ? 0.90 : 0.62;
-            artEnergy = isUp ? 0.84 : 0.60;
+            artInk = isUp ? vec3(0.62, 0.86, 0.74) : vec3(0.90, 0.60, 0.66);
+            artBrightness = 4.5;
+            artEnergy = 0.62;
             artFlow = vec2(0.0, 1.0);
-            artLevel = (isUp ? 1.32 : 0.86) * barGate;
+            artLevel = 1.0 * barGate;
           }
           else {
             artInk = isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.56, 0.64));
-            artBrightness = 0.98;
-            artEnergy = 0.85;
+            artBrightness = 4.5;
+            artEnergy = 0.62;
             artFlow = vec2(0.0, 1.0);
-            artLevel = 1.62 * barGate;
+            artLevel = 1.5 * barGate;
           }
         }
         else if (barGate > 0.02 && testLocal.y >= wickLow - cellV * 0.35 && testLocal.y <= wickHigh + cellV * 0.35) {
           hasArt = true;
-          artInk = !isDemo ? vec3(0.70, 0.75, 0.84) : (isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.90, 0.68) : vec3(1.0, 0.56, 0.64)));
-          artBrightness = isDemo ? 0.72 : 0.48;
+          artInk = !isDemo ? (isUp ? vec3(0.56, 0.74, 0.66) : vec3(0.78, 0.56, 0.62)) : (isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.90, 0.68) : vec3(1.0, 0.56, 0.64)));
+          artBrightness = 0.5;
           artEnergy = 0.56;
           artFlow = vec2(0.0, 1.0);
-          artLevel = (isDemo ? 1.02 : 0.62) * barGate;
+          artLevel = (isDemo ? 1.0 : 0.7) * barGate;
         }
 
         // Marcador * exato em 1 célula (sem blocos duplicados) para sinais de backtest e ordens Demo.

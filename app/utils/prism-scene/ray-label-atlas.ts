@@ -19,8 +19,8 @@ export const RAY_LABEL_SECONDARY_FONT_SIZE_PX = 10.5
 export const RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX = 12
 export const RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX = 5
 /** Dimensões em px CSS dos micro-rótulos retos gravados nas paradas #prisma e #teste. */
-export const STAGE_LABEL_FONT_SIZE_PX = 11.5
-export const STAGE_LABEL_CAPSULE_HEIGHT_PX = 15
+export const STAGE_LABEL_FONT_SIZE_PX = 13
+export const STAGE_LABEL_CAPSULE_HEIGHT_PX = 17
 export const STAGE_LABEL_HORIZONTAL_PADDING_PX = 6
 
 export const MAX_GLYPHS_PER_LABEL = 24
