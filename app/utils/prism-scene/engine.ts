@@ -34,8 +34,8 @@ import {
   composeRayLabelGlyphs, composeStageLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, getStageLabelInk, renderRayLabelAtlasCanvas,
 } from './ray-label-atlas'
 import {
-  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V, composeBeamAsciiRect, composePrismAsciiRect,
-  composeRuleAsciiData, composeTestTimelineAsciiData, getRulePlaybackFrame,
+  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V, composeBeamAsciiRect, composePrismAsciiRect,
+  composeRuleAsciiData, composeTestTimelineAsciiData, getRuleBurst, getRulePlaybackFrame,
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
 } from './stage-ascii'
 
@@ -47,7 +47,8 @@ const STILL_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, se
 const RULE_SELL_FLASH = [1.0, 0.36, 0.44] as const
 const RULE_BUY_FLASH = [0.70, 0.98, 0.36] as const
 const RULE_FLASH_DECAY_SECONDS = 0.6
-/** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
+/** Velocidade do anel de cor depois que a explosão termina (mesma da onda de choque). */
+const RULE_FLASH_RING_SPEED_PX = RULE_BURST_SPEED_PX/** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
 const RULE_SIGNAL_RISE_SECONDS = 0.18
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
@@ -610,6 +611,7 @@ export class PrismScene {
         uReturnRate: { value: Math.PI * 2 / SCATTER_RETURN_SECONDS },
         uDelta: { value: 0 },
         uTime: { value: 0 },
+        uBurst: { value: new Vector4() },
       },
       blending: NoBlending,
       depthWrite: false,
@@ -1708,6 +1710,7 @@ export class PrismScene {
     testMetrics.w = 0
     // Sair da parada zera o replay: ao voltar, a varredura recomeça do começo.
     if (focus?.stop !== PRISM_STOP) this.rulePlaybackStartTime = -1
+    ;(this.scatterSimulation.uniforms.uBurst!.value as Vector4).set(0, 0, 0, 0)
 
     if (!focus || this.narrowQuery.matches || focus.strength <= 0.001) return
     const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
@@ -1745,7 +1748,7 @@ export class PrismScene {
       ruleReveal.set(reveal.ruleChart, reveal.ruleRsi, reveal.ruleEma, reveal.ruleSignal)
       rulePulse.set(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, focus.strength)
       ruleMetrics.w = this.isReduced ? 0 : time
-      this.updateRulePlayback(rect, time)
+      this.updateRulePlayback(rect, time, pixelRatio)
       return
     }
 
@@ -1781,7 +1784,7 @@ export class PrismScene {
    * rótulo ao ser cruzado e a face frontal do prisma pisca em vermelho (venda) ou verde (compra),
    * com uma onda saindo do ponto do sinal. A compra ainda acende o leque, como o pulso de antes.
    */
-  private updateRulePlayback(rect: AsciiStageRect, time: number) {
+  private updateRulePlayback(rect: AsciiStageRect, time: number, pixelRatio: number) {
     const uniforms = this.asciiParticles.uniforms
     const isPlaying = !this.isReduced && this.stageReveal.rulePlayback > 0.5
     if (!isPlaying) this.rulePlaybackStartTime = -1
@@ -1811,7 +1814,12 @@ export class PrismScene {
       const [red, green, blue] = isBuyLatest ? RULE_BUY_FLASH : RULE_SELL_FLASH
       flash.set(red, green, blue, Math.exp(-latestAge / RULE_FLASH_DECAY_SECONDS))
       const priceV = RULE_PRICE_MIN_V + signal.priceNorm * (RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)
-      flashOrigin.set(rect.minX + signal.u * rect.width, rect.minY + priceV * rect.height, latestAge)
+      const originX = rect.minX + signal.u * rect.width
+      const originY = rect.minY + priceV * rect.height
+      // A explosão de grãos e o anel de cor saem juntos do ponto do sinal, com a mesma frente.
+      const burst = getRuleBurst(latestAge, pixelRatio)
+      flashOrigin.set(originX, originY, burst.radius > 0 ? burst.radius : latestAge * RULE_FLASH_RING_SPEED_PX * pixelRatio)
+      ;(this.scatterSimulation.uniforms.uBurst!.value as Vector4).set(originX, originY, burst.radius, burst.strength)
     }
     if (buyAge >= 0 && frame.cycleIndex !== this.lastBuyFlashCycle) {
       this.lastBuyFlashCycle = frame.cycleIndex

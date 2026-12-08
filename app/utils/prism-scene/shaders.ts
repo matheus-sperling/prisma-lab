@@ -104,6 +104,8 @@ uniform float uStrength;
 uniform float uReturnRate;
 uniform float uDelta;
 uniform float uTime;
+// Explosão de grãos do sinal de compra ou venda: origem xy, raio da frente da onda, aceleração (px do buffer).
+uniform vec4 uBurst;
 varying vec2 vUv;
 ${NOISE}
 ${CELL_HASH}
@@ -123,6 +125,17 @@ void main() {
   // Sopro: segue o cursor, abre um pouco para os lados; cada grão pega uma fração diferente.
   vec2 push = (uPointerVelocity * (0.55 + 0.9 * seed) + outward * speed * 0.45) * falloff * uStrength;
   velocity += push * uDelta;
+  // Onda de choque: na frente do anel, cada grão é arremessado para fora num ângulo e força um pouco
+  // diferentes, e vira areia solta em vez de um anel rígido.
+  if (uBurst.w > 0.0) {
+    vec2 fromBurst = position - uBurst.xy;
+    float burstReach = length(fromBurst);
+    float bandOffset = (burstReach - uBurst.z) / (uCell * 5.0);
+    float band = exp(-bandOffset * bandOffset);
+    vec2 burstDirection = burstReach > 0.001 ? fromBurst / burstReach : vec2(0.0);
+    vec2 swirl = vec2(-burstDirection.y, burstDirection.x) * (seed - 0.5) * 0.8;
+    velocity += (burstDirection + swirl) * uBurst.w * band * (0.6 + 0.8 * seed) * uDelta;
+  }
   // Redemoinho: o grão em movimento faz curva pelo ruído, e o bloco vira areia solta.
   float turn = (noise(position * 0.012 + uTime * 0.4) - 0.5) * 6.28318;
   vec2 drift = vec2(cos(turn), sin(turn)) * length(velocity) * 0.9;
@@ -459,14 +472,17 @@ void main() {
       vEnergy = mix(vEnergy, artEnergy, stageStrength);
       vFlow = normalize(mix(vFlow, artFlow, stageStrength) + vec2(0.0001, 0.0));
       vLevel = mix(vLevel, artLevel * (1.0 + 0.35 * vScatter), stageStrength);
+    } else {
+      // Dentro da janela do gráfico, a textura do cromo some: o fundo fica limpo para as curvas.
+      vLevel *= 1.0 - innerMask;
     }
 
     // 10. Flash da face a cada sinal: brilho em todo o cromo do prisma somado a uma onda em anel que
     // sai do ponto do sinal e corre até as bordas. Dentro da janela do gráfico fica mais fraco.
     float flashAmount = uRuleFlash.a * stageStrength;
     if (flashAmount > 0.002) {
-      // A onda cruza a largura do gráfico em ~0,6 s e segue até a borda do prisma.
-      float ringRadius = uRuleFlashOrigin.z * uRuleRect.z * 1.7;
+      // Raio da frente vindo do engine: o anel de cor anda junto com a onda de choque dos grãos.
+      float ringRadius = uRuleFlashOrigin.z;
       float ringOffset = (length(home - uRuleFlashOrigin.xy) - ringRadius) / (uCell * 2.6);
       float ring = exp(-ringOffset * ringOffset);
       float flash = clamp(flashAmount * (0.45 + 1.4 * ring) * mix(1.0, 0.4, innerMask), 0.0, 1.0);
@@ -979,7 +995,11 @@ void main() {
   float pulseBlock = smoothstep(0.0, 0.2, inBlock) * (1.0 - smoothstep(0.3, 0.5, inBlock)) * candle.a;
   float candleSurge = pulseBlock * (0.3 + 0.7 * candle.r) * hasRay;
   vec2 upAxis = vec2(-aAxis.y, aAxis.x);
-  vec2 corner = aHome + state.xy + aAxis * (position.x * aSize.x) + upAxis * (position.y * aSize.y);
+  // Rótulos das paradas (sem raio) só tremem: a explosão de grãos do sinal não desmonta o texto.
+  float drift = length(state.xy);
+  float maxDrift = mix(uCell * 1.2, 1.0e6, hasRay);
+  vec2 offset = drift > maxDrift ? state.xy * (maxDrift / drift) : state.xy;
+  vec2 corner = aHome + offset + aAxis * (position.x * aSize.x) + upAxis * (position.y * aSize.y);
   gl_Position = vec4(corner / max(uResolution, vec2(1.0)) * 2.0 - 1.0, 0.0, 1.0);
   vUv = aUvRect.xy + uv * aUvRect.zw;
   float highlight = aPulse.w;

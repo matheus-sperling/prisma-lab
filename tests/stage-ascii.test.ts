@@ -18,6 +18,8 @@ import {
   HIDDEN_RULE_REVEAL,
   HIDDEN_TEST_REVEAL,
   RULE_DATA_ROWS,
+  RULE_BURST_DURATION_SECONDS,
+  RULE_BURST_SPEED_PX,
   RULE_DATA_SAMPLES,
   RULE_PLAYBACK_CYCLE_SECONDS,
   RULE_PLAYBACK_FADE_SECONDS,
@@ -38,6 +40,7 @@ import {
   composePrismAsciiRect,
   composeRuleAsciiData,
   composeTestTimelineAsciiData,
+  getRuleBurst,
   getRulePlaybackFrame,
   type ScreenPoint,
 } from '../app/utils/prism-scene/stage-ascii'
@@ -214,6 +217,22 @@ describe('replay de compra e venda (#prisma)', () => {
 
     expect(getRulePlaybackFrame(Number.NaN, signals).headU).toBe(0)
     expect(getRulePlaybackFrame(-3, signals).cycleIndex).toBe(0)
+  })
+})
+
+describe('explosão de grãos a cada sinal (#prisma)', () => {
+  it('não empurra antes do sinal, com idade inválida nem depois do fim', () => {
+    expect(getRuleBurst(-0.1, 1).strength).toBe(0)
+    expect(getRuleBurst(Number.NaN, 1).strength).toBe(0)
+    expect(getRuleBurst(RULE_BURST_DURATION_SECONDS + 0.01, 1).strength).toBe(0)
+  })
+
+  it('abre a frente da onda na velocidade certa e enfraquece com o tempo', () => {
+    expect(getRuleBurst(0.5, 1).radius).toBeCloseTo(RULE_BURST_SPEED_PX * 0.5)
+    expect(getRuleBurst(0.5, 2).radius).toBeCloseTo(RULE_BURST_SPEED_PX)
+    expect(getRuleBurst(0.5, 2).strength).toBeCloseTo(getRuleBurst(0.5, 1).strength * 2)
+    expect(getRuleBurst(0, 1).strength).toBeGreaterThan(getRuleBurst(0.4, 1).strength)
+    expect(getRuleBurst(0.4, 1).strength).toBeGreaterThan(0)
   })
 })
 

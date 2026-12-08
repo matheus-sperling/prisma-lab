@@ -342,6 +342,29 @@ export const RULE_PLAYBACK_HOLD_SECONDS = 1.2
 export const RULE_PLAYBACK_FADE_SECONDS = 0.6
 export const RULE_PLAYBACK_CYCLE_SECONDS = RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS + RULE_PLAYBACK_FADE_SECONDS
 
+/** Explosão de grãos a cada sinal: frente da onda de choque e empurrão dos glifos (px CSS). */
+export const RULE_BURST_SPEED_PX = 900
+export const RULE_BURST_ACCELERATION = 9500
+export const RULE_BURST_DECAY_SECONDS = 0.6
+export const RULE_BURST_DURATION_SECONDS = 1.1
+
+export interface RuleBurst {
+  /** Raio da frente da onda em px do buffer. */
+  radius: number
+  /** Aceleração radial na frente da onda em px do buffer por s²; 0 sem explosão. */
+  strength: number
+}
+
+/** Onda de choque que sai do ponto do sinal e arremessa os glifos do prisma; a mola do sopro os traz de volta. */
+export function getRuleBurst(age: number, pixelRatio: number): RuleBurst {
+  if (!Number.isFinite(age) || age < 0 || age > RULE_BURST_DURATION_SECONDS) return { radius: 0, strength: 0 }
+  const ratio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1
+  return {
+    radius: age * RULE_BURST_SPEED_PX * ratio,
+    strength: RULE_BURST_ACCELERATION * ratio * Math.exp(-age / RULE_BURST_DECAY_SECONDS),
+  }
+}
+
 export interface RulePlaybackFrame {
   /** Posição do cursor do replay em [0..1] da largura do gráfico. */
   headU: number
