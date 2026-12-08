@@ -178,6 +178,9 @@ uniform vec4 uRuleSellMetrics;
 uniform vec4 uRulePlayback;
 uniform vec4 uRuleFlash;
 uniform vec4 uRuleFlashOrigin;
+// Centro (xy) e meia largura/altura (zw) das cápsulas de VENDA e COMPRA, em px do buffer.
+uniform vec4 uRuleSellLabel;
+uniform vec4 uRuleBuyLabel;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -194,6 +197,29 @@ const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 // Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
 float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
+// Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
+// elíptico que se abre atrás deles com células que piscam e, no começo, um clarão colado na palavra.
+float getLabelSpark(vec2 cellIndex, vec2 home, vec4 label, float age) {
+  if (age < 0.0 || age > 1.5 || label.z < 1.0) return 0.0;
+  vec2 relative = (home - label.xy) / label.zw;
+  float radial = length(relative);
+  float front = 1.0 + age * 5.5;
+  // Anel principal e um eco mais lento atrás dele.
+  float ringOffset = (radial - front) / 0.55;
+  float echoOffset = (radial - (1.0 + age * 3.0)) / 0.4;
+  float twinkle = step(0.3, cellHash(cellIndex + floor(age * 14.0) * 7.31));
+  float ring = max(exp(-ringOffset * ringOffset), 0.7 * exp(-echoOffset * echoOffset)) * twinkle;
+  // Raios: 14 fatias de ângulo com largura sorteada; cada um é um traço que vai da palavra até a frente.
+  float angle = atan(relative.y, relative.x) / 6.2832 * 14.0;
+  float spoke = floor(angle);
+  float spokeWidth = 0.12 + 0.18 * cellHash(vec2(spoke, 3.7));
+  float spokeReach = front * (0.75 + 0.35 * cellHash(vec2(spoke, 9.1)));
+  float ray = step(abs(fract(angle) - 0.5), spokeWidth)
+    * step(radial, spokeReach) * smoothstep(spokeReach * 0.35, spokeReach, radial);
+  float flashCore = (1.0 - smoothstep(0.05, 0.35, age)) * (1.0 - smoothstep(1.2, 2.4, radial));
+  float fade = 1.0 - smoothstep(0.8, 1.5, age);
+  return min(1.0, max(max(ring, ray), flashCore)) * fade * step(1.0, radial);
+}
 void main() {
   vec2 cellIndex = position.xy;
   vec2 home = (cellIndex + 0.5) * uCell;
@@ -470,6 +496,21 @@ void main() {
         artFlow = vec2(1.0, 0.0);
         artLevel = 1.65 * buyRsiMarker;
       }
+    }
+
+    // 9b. Faíscas em volta de VENDA (vermelho) e COMPRA (verde) quando o sinal acende, em traços radiais.
+    float sellSpark = getLabelSpark(cellIndex, home, uRuleSellLabel, uRulePlayback.y) * uRuleReveal.w;
+    float buySpark = getLabelSpark(cellIndex, home, uRuleBuyLabel, uRulePlayback.z) * uRuleReveal.w;
+    if (max(sellSpark, buySpark) > 0.02) {
+      bool isSellSpark = sellSpark >= buySpark;
+      vec4 sparkLabel = isSellSpark ? uRuleSellLabel : uRuleBuyLabel;
+      vec2 sparkDirection = normalize((home - sparkLabel.xy) / sparkLabel.zw + vec2(0.0001, 0.0));
+      hasMark = true;
+      artInk = isSellSpark ? vec3(1.0, 0.12, 0.2) : vec3(0.5, 1.0, 0.12);
+      artBrightness = 1.0;
+      artEnergy = 0.95;
+      artFlow = vec2(-sparkDirection.y, sparkDirection.x);
+      artLevel = max(artLevel, 1.6 * max(sellSpark, buySpark));
     }
 
     if (hasMark) {

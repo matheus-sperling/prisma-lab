@@ -551,6 +551,8 @@ export class PrismScene {
         uRulePlayback: { value: new Vector4(1, -1, -1, 1) },
         uRuleFlash: { value: new Vector4() },
         uRuleFlashOrigin: { value: new Vector4(0, 0, -1, 0) },
+        uRuleSellLabel: { value: new Vector4() },
+        uRuleBuyLabel: { value: new Vector4() },
       },
       transparent: true,
       depthWrite: false,
@@ -1799,6 +1801,7 @@ export class PrismScene {
       ? STILL_RULE_PLAYBACK
       : isPlaying ? getRulePlaybackFrame(time - this.rulePlaybackStartTime, this.ruleAscii.signals) : IDLE_RULE_PLAYBACK
     this.rulePlaybackFrame = { ...frame }
+    this.placeRuleLabelSparks(rect, pixelRatio)
     ;(uniforms.uRulePlayback!.value as Vector4).set(frame.headU, frame.sellAge, frame.buyAge, frame.fade)
 
     const flash = uniforms.uRuleFlash!.value as Vector4
@@ -1828,6 +1831,27 @@ export class PrismScene {
     if (buyAge >= 0 && frame.cycleIndex !== this.lastBuyFlashCycle) {
       this.lastBuyFlashCycle = frame.cycleIndex
       this.flashRays()
+    }
+  }
+
+  /** Centro e meio tamanho (px do buffer) das cápsulas de VENDA e COMPRA, de onde saem as faíscas. */
+  private placeRuleLabelSparks(rect: AsciiStageRect, pixelRatio: number) {
+    const advancePx = STAGE_LABEL_FONT_SIZE_PX * this.labelAdvanceRatio
+    const uniforms = this.asciiParticles.uniforms
+    for (const [revealKey, uniformName] of [['sell', 'uRuleSellLabel'], ['buy', 'uRuleBuyLabel']] as const) {
+      const label = this.ruleAscii.labels.find(item => item.revealKey === revealKey)
+      const target = uniforms[uniformName]!.value as Vector4
+      if (!label) {
+        target.set(0, 0, 0, 0)
+        continue
+      }
+      const composed = composeStageLabelGlyphs(label.text, advancePx, label.align)
+      target.set(
+        rect.minX + label.u * rect.width + composed.capsuleCenterOffsetPx * pixelRatio,
+        rect.minY + label.v * rect.height,
+        composed.capsuleWidthPx * 0.5 * pixelRatio,
+        STAGE_LABEL_CAPSULE_HEIGHT_PX * 0.5 * pixelRatio,
+      )
     }
   }
 
