@@ -48,7 +48,8 @@ const RULE_SELL_FLASH = [1.0, 0.36, 0.44] as const
 const RULE_BUY_FLASH = [0.70, 0.98, 0.36] as const
 const RULE_FLASH_DECAY_SECONDS = 0.6
 /** Velocidade do anel de cor depois que a explosão termina (mesma da onda de choque). */
-const RULE_FLASH_RING_SPEED_PX = RULE_BURST_SPEED_PX/** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
+const RULE_FLASH_RING_SPEED_PX = RULE_BURST_SPEED_PX
+/** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
 const RULE_SIGNAL_RISE_SECONDS = 0.18
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
