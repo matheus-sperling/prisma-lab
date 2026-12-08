@@ -96,14 +96,30 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     const overflow = composeRayLabelGlyphs('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 999999.99, advancePx)
     expect(overflow.glyphs).toHaveLength(MAX_GLYPHS_PER_LABEL)
 
-    // Moeda secundária mostra apenas a sigla, mais compacta que o destaque; destaque sem variação também cai só na sigla.
+    // Secundária com cotação válida inclui sigla + variação com cápsula mais estreita que destaque.
     const secondary = composeRayLabelGlyphs('DOGE', 7.19, 6.2, 'secondary')
-    expect(secondary.glyphs).toHaveLength(4)
-    expect(secondary.glyphs.every(item => item.tone === 'asset')).toBe(true)
+    expect(secondary.glyphs).toHaveLength(10)
+    expect(secondary.glyphs.slice(0, 4).every(item => item.tone === 'asset')).toBe(true)
+    expect(secondary.glyphs.slice(4).every(item => item.tone === 'up')).toBe(true)
     expect(secondary.capsuleWidthPx).toBeCloseTo(secondary.totalWidthPx + RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX * 2, 5)
     expect(secondary.capsuleWidthPx).toBeLessThan(result.capsuleWidthPx)
-    expect(composeRayLabelGlyphs('DOGE', null, advancePx, 'featured').glyphs).toHaveLength(4)
-    expect(MAX_LABEL_GLYPH_INSTANCES).toBeGreaterThanOrEqual(400)
+
+    // Cotação ausente ou não finita cai só na sigla nos dois tiers.
+    for (const tier of ['featured', 'secondary'] as const) {
+      for (const invalid of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const onlyAsset = composeRayLabelGlyphs('DOGE', invalid, advancePx, tier)
+        expect(onlyAsset.glyphs).toHaveLength(4)
+        expect(onlyAsset.glyphs.every(item => item.tone === 'asset')).toBe(true)
+      }
+    }
+
+    // Orçamento comporta todas as 40 moedas da carteira com variação de dois dígitos simultaneamente.
+    const totalPortfolioGlyphs = PORTFOLIO.reduce(
+      (sum, coin) => sum + composeRayLabelGlyphs(coin.asset, -99.99, 6.2, 'secondary').glyphs.length,
+      0,
+    )
+    expect(MAX_LABEL_GLYPH_INSTANCES).toBeGreaterThanOrEqual(600)
+    expect(totalPortfolioGlyphs).toBeLessThan(MAX_LABEL_GLYPH_INSTANCES)
   })
 
   it('tinge o ativo com a cor do raio (mais forte nas secundárias) e pinta variações em verde e vermelho luminosos', () => {
@@ -121,6 +137,13 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     const downInk = getRayLabelInk('down', [0.5, 0.5, 0.5])
     expect(upInk[1]).toBeGreaterThan(upInk[0])
     expect(downInk[0]).toBeGreaterThan(downInk[1])
+
+    const secondaryUpInk = getRayLabelInk('up', [0.5, 0.5, 0.5], 'secondary')
+    const secondaryDownInk = getRayLabelInk('down', [0.5, 0.5, 0.5], 'secondary')
+    expect(secondaryUpInk[1]).toBeGreaterThan(secondaryUpInk[0])
+    expect(secondaryUpInk[1]).toBeLessThan(upInk[1])
+    expect(secondaryDownInk[0]).toBeGreaterThan(secondaryDownInk[1])
+    expect(secondaryDownInk[0]).toBeLessThan(downInk[0])
   })
 
   it('mantém os destaques em brilho cheio e as secundárias mais sutis em repouso, acendendo apenas o raio sob o cursor', () => {
@@ -133,7 +156,7 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     expect(featuredResting.highlight).toBeGreaterThan(0)
     expect(featuredHovered.highlight).toBeGreaterThan(featuredResting.highlight)
 
-    expect(secondaryResting.opacityScale).toBeGreaterThan(0.45)
+    expect(secondaryResting.opacityScale).toBe(0.68)
     expect(secondaryResting.opacityScale).toBeLessThan(featuredResting.opacityScale)
     expect(secondaryHovered.opacityScale).toBe(1)
     expect(secondaryHovered.highlight).toBeGreaterThan(secondaryResting.highlight)

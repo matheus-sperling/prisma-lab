@@ -26,7 +26,7 @@ export const STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX = 14
 export const STAGE_LABEL_HORIZONTAL_PADDING_PX = 6
 
 export const MAX_GLYPHS_PER_LABEL = 32
-export const MAX_LABEL_GLYPH_INSTANCES = 400
+export const MAX_LABEL_GLYPH_INSTANCES = 600
 
 export type RayLabelGlyphWeight = 'semibold' | 'medium'
 export type RayLabelGlyphTone = 'asset' | 'up' | 'down'
@@ -107,8 +107,8 @@ function getCharacterAdvance(character: string, advancePx: number): number {
 }
 
 /**
- * Monta os glifos de uma etiqueta centrados no ponto zero ao longo do raio. Destaques exibem sigla +
- * variação de 24 h; moedas secundárias exibem apenas a sigla mais compacta para manter o feixe leve.
+ * Monta os glifos de uma etiqueta centrados no ponto zero ao longo do raio. Destaques e moedas
+ * secundárias exibem sigla + variação de 24 h quando há cotação finita; sem cotação, caem só na sigla.
  */
 export function composeRayLabelGlyphs(
   asset: string,
@@ -116,7 +116,7 @@ export function composeRayLabelGlyphs(
   advancePx: number,
   tier: RayLabelTier = 'featured',
 ): { glyphs: RayLabelGlyphPlacement[]; assetWidthPx: number; totalWidthPx: number; capsuleWidthPx: number } {
-  const shouldShowChange = tier === 'featured' && typeof changePercent === 'number'
+  const shouldShowChange = typeof changePercent === 'number' && Number.isFinite(changePercent)
   const formatted = shouldShowChange ? composeRayLabelText(asset, changePercent) : null
   const assetText = formatted ? formatted.assetText : asset.trim().toUpperCase()
   const rawGlyphs: { entry: RayLabelGlyphEntry; center: number; tone: RayLabelGlyphTone }[] = []
@@ -232,11 +232,11 @@ export function getStageLabelInk(tone: StageLabelTone): Color {
 /**
  * Cor luminosa de cada caractere dentro do feixe: o código da moeda nasce branco tingido pela cor
  * prismática do próprio raio (mais saturado nas secundárias, para se fundir à luz do espectro); a
- * variação acompanha o verde e o vermelho luminosos dos candles.
+ * variação acompanha o verde e o vermelho dos candles, mais contidos nas secundárias para preservar a hierarquia.
  */
 export function getRayLabelInk(tone: RayLabelGlyphTone, rayColor: Color, tier: RayLabelTier = 'featured'): Color {
-  if (tone === 'up') return [0.54, 0.99, 0.76]
-  if (tone === 'down') return [1.0, 0.56, 0.64]
+  if (tone === 'up') return tier === 'secondary' ? [0.58, 0.86, 0.72] : [0.54, 0.99, 0.76]
+  if (tone === 'down') return tier === 'secondary' ? [0.88, 0.56, 0.63] : [1.0, 0.56, 0.64]
   const tintAmount = tier === 'secondary' ? 0.56 : 0.28
   return [
     0.97 + (rayColor[0] - 0.97) * tintAmount,
@@ -255,7 +255,7 @@ export function getRayLabelEmphasis(
 ): { opacityScale: number; highlight: number; bridgeScale: number } {
   if (tier === 'secondary') {
     return {
-      opacityScale: isHovered ? 1 : 0.64,
+      opacityScale: isHovered ? 1 : 0.68,
       highlight: isHovered ? 1 : 0,
       bridgeScale: isHovered ? 0.9 : 0.28,
     }
