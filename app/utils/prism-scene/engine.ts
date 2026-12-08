@@ -2,9 +2,9 @@
 // correndo, os dados de mercado) desce até um prisma de metal líquido desenhado em ASCII e sai num
 // leque de luz, também em ASCII e colorido, um raio por moeda. No espectro o mercado move o leque:
 // cada raio brilha conforme a variação de 24 h da sua moeda (setRayChanges) e por ele correm os
-// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); todas as 40 moedas ganham
-// etiqueta dentro do próprio leque em WebGL — as 6 maiores altas/quedas completas e as demais 34 em
-// sigla mais sutil (com máscara O(1) na grade ASCII e sopro do cursor) — enquanto a página só mostra
+// candles das últimas 24 h dela, como os pulsos do feixe (setRayCandles); todas as 40 moedas exibem
+// sigla e variação de 24 h dentro do próprio leque em WebGL — com hierarquia visual entre as 6 maiores
+// altas/quedas em destaque e as demais 34 secundárias mais sutis (com máscara O(1) na grade ASCII e sopro do cursor) — enquanto a página só mostra
 // o cartão do raio sob o cursor (onMarks). A rolagem move a câmera (setProgress), o prisma gira para
 // os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho enquanto a aba está visível.
 // Este é o único arquivo que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
@@ -28,11 +28,12 @@ import {
   type CandleInput, type QualityTier, type RayLabelTier, type RayMarket,
 } from './model'
 import {
-  MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_QUAD_SCALE,
+  MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_HORIZONTAL_PADDING_PX, RAY_LABEL_QUAD_SCALE,
   RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, RAY_LABEL_SECONDARY_FONT_SIZE_PX, RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX,
   STAGE_LABEL_CAPSULE_HEIGHT_PX, STAGE_LABEL_FONT_SIZE_PX,
   STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, STAGE_LABEL_SECONDARY_FONT_SIZE_PX,
   composeRayLabelGlyphs, composeStageLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, getStageLabelInk, renderRayLabelAtlasCanvas,
+  type RayLabelGlyphTone,
 } from './ray-label-atlas'
 import {
   COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
@@ -1312,10 +1313,11 @@ export class PrismScene {
       }
 
       const change = this.rayChangeValues[index] ?? null
-      const shouldShowChange = blend > 0.02 && typeof change === 'number' && Number.isFinite(change)
-      const tierForText: RayLabelTier = shouldShowChange ? 'featured' : 'secondary'
+      const shouldShowChange = typeof change === 'number' && Number.isFinite(change)
+      const tierForText: RayLabelTier = blend >= 0.5 ? 'featured' : 'secondary'
       const fontSize = MathUtils.lerp(RAY_LABEL_SECONDARY_FONT_SIZE_PX, RAY_LABEL_FONT_SIZE_PX, blend)
       const capsuleHeight = MathUtils.lerp(RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, RAY_LABEL_CAPSULE_HEIGHT_PX, blend)
+      const horizontalPadding = MathUtils.lerp(RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX, RAY_LABEL_HORIZONTAL_PADDING_PX, blend)
       const advancePx = fontSize * this.labelAdvanceRatio
       const composed = composeRayLabelGlyphs(coin.asset, shouldShowChange ? change : null, advancePx, tierForText)
       if (glyphCount + composed.glyphs.length > MAX_LABEL_GLYPH_INSTANCES) continue
@@ -1328,11 +1330,7 @@ export class PrismScene {
       const bridgeScale = MathUtils.lerp(secondaryEmphasis.bridgeScale, featuredEmphasis.bridgeScale, blend)
       const quadSize = fontSize * RAY_LABEL_QUAD_SCALE * pixelRatio
 
-      // Evita salto lateral de 1 quadro quando a variação % entra/sai: o centro desliza suave junto com blend.
-      const assetCenterShift = shouldShowChange ? (1 - blend) * (composed.totalWidthPx - composed.assetWidthPx) * 0.5 : 0
-      const activeCapsuleWidth = shouldShowChange
-        ? MathUtils.lerp(composed.assetWidthPx + RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX * 2, composed.capsuleWidthPx, blend)
-        : composed.capsuleWidthPx
+      const activeCapsuleWidth = composed.totalWidthPx + horizontalPadding * 2
 
       const maskOffset2 = maskCount * 2
       const maskOffset4 = maskCount * 4
@@ -1346,32 +1344,29 @@ export class PrismScene {
       this.labelMaskMetricsData[maskOffset4 + 3] = bridgeScale
       maskCount++
 
-      const secondaryAssetInk = getRayLabelInk('asset', ray.color, 'secondary')
-      const featuredAssetInk = getRayLabelInk('asset', ray.color, 'featured')
+      const composeToneInk = (tone: RayLabelGlyphTone): [number, number, number] => {
+        const secondaryInk = getRayLabelInk(tone, ray.color, 'secondary')
+        const featuredInk = getRayLabelInk(tone, ray.color, 'featured')
+        return [
+          MathUtils.lerp(secondaryInk[0], featuredInk[0], blend),
+          MathUtils.lerp(secondaryInk[1], featuredInk[1], blend),
+          MathUtils.lerp(secondaryInk[2], featuredInk[2], blend),
+        ]
+      }
+      const inkByTone: Record<RayLabelGlyphTone, [number, number, number]> = {
+        asset: composeToneInk('asset'),
+        up: composeToneInk('up'),
+        down: composeToneInk('down'),
+      }
 
       for (const glyph of composed.glyphs) {
-        const offsetAlong = (glyph.offsetAlong + assetCenterShift) * pixelRatio
+        const offsetAlong = glyph.offsetAlong * pixelRatio
         const homeX = centerX + axisX * offsetAlong
         const homeY = centerY + axisY * offsetAlong
         // Revelação suave saindo do prisma ao longo do raio quando a parada do espectro entra.
         const rawReveal = MathUtils.clamp(opacity * 1.45 - glyph.revealOrder * 0.45, 0, 1)
-        const changeFade = glyph.tone === 'asset' ? 1 : blend * blend
-        const glyphOpacity = rawReveal * rawReveal * (3 - 2 * rawReveal) * opacityScale * changeFade
-
-        let inkRed: number
-        let inkGreen: number
-        let inkBlue: number
-        if (glyph.tone === 'asset') {
-          inkRed = MathUtils.lerp(secondaryAssetInk[0], featuredAssetInk[0], blend)
-          inkGreen = MathUtils.lerp(secondaryAssetInk[1], featuredAssetInk[1], blend)
-          inkBlue = MathUtils.lerp(secondaryAssetInk[2], featuredAssetInk[2], blend)
-        }
-        else {
-          const metricInk = getRayLabelInk(glyph.tone, ray.color, 'featured')
-          inkRed = metricInk[0]
-          inkGreen = metricInk[1]
-          inkBlue = metricInk[2]
-        }
+        const glyphOpacity = rawReveal * rawReveal * (3 - 2 * rawReveal) * opacityScale
+        const [inkRed, inkGreen, inkBlue] = inkByTone[glyph.tone]
 
         const offset2 = glyphCount * 2
         const offset3 = glyphCount * 3
