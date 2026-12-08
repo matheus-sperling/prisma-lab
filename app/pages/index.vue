@@ -325,9 +325,12 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
         const at = .4 + index * .22
         timeline.from(token, { opacity: 0, y: 8, duration: .6 }, at)
         timeline.to(token, { duration: .55, ease: 'none', scrambleText: { text: token.textContent ?? '', chars: PRISM_ALPHABET.chars, speed: .6 } }, at)
+        // O traço de cada regra se estende logo antes do sinal (compra ou venda) que ele liga.
+        const link = token.previousElementSibling
+        if (link?.matches('[data-rule-link]')) timeline.from(link, { scaleX: 0, transformOrigin: 'left center', duration: .5, ease: 'power2.inOut' }, at - .13)
       })
-      timeline.from(query('[data-rule-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .5, ease: 'power2.inOut' }, .4 + (tokens.length - 1.6) * .22)
-      // Gravação ASCII dentro do prisma sincronizada com os chips da regra; o pulso sai pela face direita e acende o leque.
+      // Gravação ASCII dentro do prisma sincronizada com os chips da regra; depois o gráfico toca em
+      // loop, acendendo a venda e a compra e piscando a face do prisma em vermelho e verde.
       const ruleState = { ...HIDDEN_RULE_REVEAL }
       const pushRuleReveal = () => sceneCanvas.value?.setStageReveal(ruleState)
       // Zera imediatamente no t = 0 ao entrar/reentrar na parada, evitando flash antes do início da curva.
@@ -339,9 +342,7 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
       timeline.to(ruleState, { ruleRsi: 1, duration: .5, onUpdate: pushRuleReveal }, .45)
       timeline.to(ruleState, { ruleEma: 1, duration: .5, onUpdate: pushRuleReveal }, .89)
       timeline.to(ruleState, { ruleSignal: 1, duration: .55, onUpdate: pushRuleReveal }, 1.1)
-      timeline.fromTo(ruleState, { rulePulse: 0 }, { rulePulse: 1, duration: .58, ease: 'power2.in', immediateRender: false, onUpdate: pushRuleReveal }, 1.28)
-      timeline.call(() => sceneCanvas.value?.flashRays(), undefined, 1.84)
-      timeline.set(ruleState, { rulePulse: 0, onComplete: pushRuleReveal }, 1.9)
+      timeline.set(ruleState, { rulePlayback: 1, onComplete: pushRuleReveal }, 1.7)
       break
     }
     case 'espectro': {
@@ -759,16 +760,18 @@ onBeforeUnmount(() => {
           <!-- Regras: uma condição de exemplo montada peça por peça. -->
           <div v-else-if="stop.id === 'prisma'" class="landing-detail" data-detail>
             <p class="sr-only">{{ RULE_EXAMPLE_LABEL }}</p>
-            <p class="landing-rule" aria-hidden="true">
-              <template v-for="token in RULE_EXAMPLE" :key="token.text">
-                <!-- O traço e o sinal quebram de linha juntos. -->
-                <span v-if="token.kind === 'signal'" class="landing-rule-outcome">
-                  <span class="landing-rule-link" data-rule-link />
-                  <span class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
-                </span>
-                <span v-else class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
-              </template>
-            </p>
+            <div class="landing-rules" aria-hidden="true">
+              <p v-for="rule in RULE_EXAMPLES" :key="rule.side" class="landing-rule" :data-side="rule.side">
+                <template v-for="token in rule.tokens" :key="token.text">
+                  <!-- O traço e o sinal quebram de linha juntos. -->
+                  <span v-if="token.kind === 'signal'" class="landing-rule-outcome">
+                    <span class="landing-rule-link" data-rule-link />
+                    <span class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
+                  </span>
+                  <span v-else class="landing-rule-token" :data-kind="token.kind" data-rule-token>{{ token.text }}</span>
+                </template>
+              </p>
+            </div>
           </div>
 
           <!-- Espectro: um traço por moeda, nas cores do prisma, e a contagem até 40. -->
@@ -1160,6 +1163,9 @@ onBeforeUnmount(() => {
 .landing-rule-token[data-kind="signal"] { color: var(--accent); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .landing-rule-outcome { display: inline-flex; align-items: center; gap: .6rem; }
 .landing-rule-link { width: 1.75rem; height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / .2), var(--accent)); }
+.landing-rules { display: grid; gap: .8rem; }
+.landing-rule[data-side="sell"] .landing-rule-token[data-kind="signal"] { color: var(--red); }
+.landing-rule[data-side="sell"] .landing-rule-link { background: linear-gradient(90deg, rgb(255 255 255 / .2), var(--red)); }
 
 .landing-spread { display: flex; align-items: center; gap: 1.1rem; }
 .landing-spread-count { min-width: 2ch; font-family: var(--font-mono); font-size: clamp(2.5rem, 4.6vw, 3.5rem); font-weight: 500; line-height: 1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }

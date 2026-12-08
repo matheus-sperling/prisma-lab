@@ -19,7 +19,14 @@ import {
   HIDDEN_TEST_REVEAL,
   RULE_DATA_ROWS,
   RULE_DATA_SAMPLES,
+  RULE_PLAYBACK_CYCLE_SECONDS,
+  RULE_PLAYBACK_FADE_SECONDS,
+  RULE_PLAYBACK_HOLD_SECONDS,
+  RULE_PLAYBACK_SWEEP_SECONDS,
+  RULE_RSI_OVERBOUGHT,
   RULE_RSI_THRESHOLD,
+  RULE_ZONE_OVERBOUGHT,
+  RULE_ZONE_OVERSOLD,
   TIMELINE_DATA_ROWS,
   TIMELINE_DEMO_BARS,
   TIMELINE_HISTORY_BARS,
@@ -31,6 +38,7 @@ import {
   composePrismAsciiRect,
   composeRuleAsciiData,
   composeTestTimelineAsciiData,
+  getRulePlaybackFrame,
   type ScreenPoint,
 } from '../app/utils/prism-scene/stage-ascii'
 
@@ -104,7 +112,38 @@ describe('dados ASCII da regra (#prisma)', () => {
     expect(rule.bandWidthRatio).toBeGreaterThan(1)
   })
 
-  it('codifica textura 64×2 RGBA8 válida com flag de sobrevenda coerente e 4 micro-rótulos dentro de [0..1]', () => {
+  it('mostra uma venda (RSI cruzando abaixo de 70) antes da compra, as duas confirmadas no motor real', () => {
+    const closes = composeExampleCloses()
+    const emaValues = ema(closes, 50)
+    const rsiValues = rsi(closes, 14)
+    const rule = composeRuleAsciiData()
+    const start = closes.length - 30
+
+    expect(rule.signals.map(signal => signal.side)).toEqual(['sell', 'buy'])
+    const [sell, buy] = rule.signals
+    expect(sell!.index).toBe(10)
+    expect(buy!.index).toBe(20)
+    expect(rsiValues[start + sell!.index - 1]!).toBeGreaterThanOrEqual(RULE_RSI_OVERBOUGHT)
+    expect(rsiValues[start + sell!.index]!).toBeLessThan(RULE_RSI_OVERBOUGHT)
+    expect(rsiValues[start + buy!.index]!).toBeLessThan(RULE_RSI_THRESHOLD)
+    expect(closes[start + buy!.index]!).toBeGreaterThan(emaValues[start + buy!.index]!)
+    expect(buy!.u).toBe(rule.signalU)
+    expect(sell!.u).toBeCloseTo(10 / 29)
+    expect(rule.overboughtNorm).toBe(0.7)
+  })
+
+  it('codifica a zona do RSI no canal A: sobrecompra no início da janela e sobrevenda na compra', () => {
+    const rule = composeRuleAsciiData()
+    const getZone = (u: number) => {
+      const column = Math.round(u * (RULE_DATA_SAMPLES - 1))
+      return rule.texels[(RULE_DATA_SAMPLES + column) * 4 + 3]
+    }
+    expect(getZone(0)).toBe(RULE_ZONE_OVERBOUGHT)
+    expect(getZone(rule.signalU)).toBe(RULE_ZONE_OVERSOLD)
+    expect(getZone(0.5)).toBe(0)
+  })
+
+  it('codifica textura 64×2 RGBA8 válida com flag de sobrevenda coerente e micro-rótulos dentro de [0..1]', () => {
     const rule = composeRuleAsciiData()
     expect(rule.width).toBe(RULE_DATA_SAMPLES)
     expect(rule.height).toBe(RULE_DATA_ROWS)
@@ -126,13 +165,55 @@ describe('dados ASCII da regra (#prisma)', () => {
     expect(rule.texels[row1Signal + 3]).toBe(255)
     expect(rule.texels[row1Signal]!).toBeLessThan(Math.round(rule.rsiThresholdNorm * 255))
 
-    expect(rule.labels.map(item => item.text)).toEqual(['EMA(50)', 'RSI(14)', '30', 'COMPRA'])
+    expect(rule.labels.map(item => item.text)).toEqual(['EMA(50)', 'RSI(14)', '30', '70', 'VENDA', 'COMPRA'])
+    expect(rule.labels.find(item => item.text === 'VENDA')).toMatchObject({ tone: 'red', revealKey: 'sell' })
+    expect(rule.labels.find(item => item.text === 'COMPRA')).toMatchObject({ revealKey: 'buy' })
     for (const label of rule.labels) {
       expect(label.u).toBeGreaterThanOrEqual(0)
       expect(label.u).toBeLessThanOrEqual(1)
       expect(label.v).toBeGreaterThanOrEqual(0)
       expect(label.v).toBeLessThanOrEqual(1)
     }
+  })
+})
+
+describe('replay de compra e venda (#prisma)', () => {
+  const { signals } = composeRuleAsciiData()
+  const [sell, buy] = signals
+
+  it('varre o gráfico, acende cada sinal ao ser cruzado e não acende antes', () => {
+    const start = getRulePlaybackFrame(0, signals)
+    expect(start).toMatchObject({ headU: 0, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: 0 })
+
+    const beforeSell = getRulePlaybackFrame(sell!.u * RULE_PLAYBACK_SWEEP_SECONDS - 0.01, signals)
+    expect(beforeSell.sellAge).toBe(-1)
+
+    const afterSell = getRulePlaybackFrame(sell!.u * RULE_PLAYBACK_SWEEP_SECONDS + 0.5, signals)
+    expect(afterSell.sellAge).toBeCloseTo(0.5)
+    expect(afterSell.buyAge).toBe(-1)
+
+    const afterBuy = getRulePlaybackFrame(buy!.u * RULE_PLAYBACK_SWEEP_SECONDS + 0.2, signals)
+    expect(afterBuy.buyAge).toBeCloseTo(0.2)
+    expect(afterBuy.sellAge).toBeGreaterThan(afterBuy.buyAge)
+    expect(afterBuy.headU).toBeCloseTo(buy!.u + 0.2 / RULE_PLAYBACK_SWEEP_SECONDS)
+  })
+
+  it('segura tudo aceso na pausa, apaga no fim e recomeça o ciclo', () => {
+    const hold = getRulePlaybackFrame(RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS * 0.5, signals)
+    expect(hold.headU).toBe(1)
+    expect(hold.fade).toBe(1)
+
+    const fading = getRulePlaybackFrame(RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS + RULE_PLAYBACK_FADE_SECONDS * 0.5, signals)
+    expect(fading.fade).toBeCloseTo(0.5)
+
+    const next = getRulePlaybackFrame(RULE_PLAYBACK_CYCLE_SECONDS + 0.1, signals)
+    expect(next.cycleIndex).toBe(1)
+    expect(next.fade).toBe(1)
+    expect(next.sellAge).toBe(-1)
+    expect(next.headU).toBeCloseTo(0.1 / RULE_PLAYBACK_SWEEP_SECONDS)
+
+    expect(getRulePlaybackFrame(Number.NaN, signals).headU).toBe(0)
+    expect(getRulePlaybackFrame(-3, signals).cycleIndex).toBe(0)
   })
 })
 
@@ -285,10 +366,10 @@ describe('retângulos estáveis no buffer WebGL', () => {
 
   it('evita flash inicial antes da entrada da parada com movimento e completa tudo em movimento reduzido ou parada já ultrapassada', () => {
     expect(DEFAULT_STAGE_REVEAL.ruleChart).toBe(1)
-    expect(COMPLETE_STAGE_REVEAL.rulePulse).toBe(0)
+    expect(COMPLETE_STAGE_REVEAL.rulePlayback).toBe(1)
     expect(COMPLETE_STAGE_REVEAL.testOrders).toBe(1)
 
-    expect(HIDDEN_RULE_REVEAL).toEqual({ ruleChart: 0, ruleRsi: 0, ruleEma: 0, ruleSignal: 0, rulePulse: 0 })
+    expect(HIDDEN_RULE_REVEAL).toEqual({ ruleChart: 0, ruleRsi: 0, ruleEma: 0, ruleSignal: 0, rulePlayback: 0 })
     expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testOrders: 0 })
 
     const freshMotion = composeInitialStageReveal({ isReduced: false, isRulePassed: false, isTestPassed: false })
@@ -297,7 +378,7 @@ describe('retângulos estáveis no buffer WebGL', () => {
     const passedRuleOnly = composeInitialStageReveal({ isReduced: false, isRulePassed: true, isTestPassed: false })
     expect(passedRuleOnly.ruleChart).toBe(1)
     expect(passedRuleOnly.ruleSignal).toBe(1)
-    expect(passedRuleOnly.rulePulse).toBe(0)
+    expect(passedRuleOnly.rulePlayback).toBe(1)
     expect(passedRuleOnly.testHistory).toBe(0)
     expect(passedRuleOnly.testDemo).toBe(0)
 

@@ -7,9 +7,9 @@ export interface ScreenPoint { x: number; y: number }
 /** Retângulo reto (0°) no espaço do buffer WebGL (px do buffer, y para cima). */
 export interface AsciiStageRect { minX: number; minY: number; width: number; height: number }
 
-export type StageLabelTone = 'accent' | 'cyan' | 'green' | 'white' | 'muted'
+export type StageLabelTone = 'accent' | 'cyan' | 'green' | 'red' | 'white' | 'muted'
 export type StageLabelAlign = 'left' | 'center' | 'right'
-export type StageRevealKey = 'chart' | 'signal' | 'history' | 'now' | 'demo'
+export type StageRevealKey = 'chart' | 'buy' | 'sell' | 'history' | 'now' | 'demo'
 
 export interface StageLabelSpec {
   text: string
@@ -25,7 +25,8 @@ export interface StageRevealState {
   ruleRsi: number
   ruleEma: number
   ruleSignal: number
-  rulePulse: number
+  /** 0 = replay parado; 1 = a GSAP liberou o loop de compra e venda no gráfico do prisma. */
+  rulePlayback: number
   testHistory: number
   testNow: number
   testDemo: number
@@ -40,7 +41,7 @@ export const DEFAULT_STAGE_REVEAL: Readonly<StageRevealState> = {
   ruleRsi: 1,
   ruleEma: 1,
   ruleSignal: 1,
-  rulePulse: 0,
+  rulePlayback: 1,
   testHistory: 1,
   testNow: 1,
   testDemo: 1,
@@ -49,12 +50,12 @@ export const DEFAULT_STAGE_REVEAL: Readonly<StageRevealState> = {
 
 export const COMPLETE_STAGE_REVEAL: Readonly<StageRevealState> = { ...DEFAULT_STAGE_REVEAL }
 
-export const HIDDEN_RULE_REVEAL: Readonly<Pick<StageRevealState, 'ruleChart' | 'ruleRsi' | 'ruleEma' | 'ruleSignal' | 'rulePulse'>> = {
+export const HIDDEN_RULE_REVEAL: Readonly<Pick<StageRevealState, 'ruleChart' | 'ruleRsi' | 'ruleEma' | 'ruleSignal' | 'rulePlayback'>> = {
   ruleChart: 0,
   ruleRsi: 0,
   ruleEma: 0,
   ruleSignal: 0,
-  rulePulse: 0,
+  rulePlayback: 0,
 }
 
 export const HIDDEN_TEST_REVEAL: Readonly<Pick<StageRevealState, 'testHistory' | 'testNow' | 'testDemo' | 'testOrders'>> = {
@@ -77,7 +78,7 @@ export function composeInitialStageReveal({
   if (isReduced) return { ...COMPLETE_STAGE_REVEAL }
   return {
     ...(isRulePassed
-      ? { ruleChart: 1, ruleRsi: 1, ruleEma: 1, ruleSignal: 1, rulePulse: 0 }
+      ? { ruleChart: 1, ruleRsi: 1, ruleEma: 1, ruleSignal: 1, rulePlayback: 1 }
       : HIDDEN_RULE_REVEAL),
     ...(isTestPassed
       ? { testHistory: 1, testNow: 1, testDemo: 1, testOrders: 1 }
@@ -88,6 +89,11 @@ export function composeInitialStageReveal({
 export const RULE_DATA_SAMPLES = 64
 export const RULE_DATA_ROWS = 2
 export const RULE_RSI_THRESHOLD = 30
+/** Sobrecompra: a venda de exemplo dispara quando o RSI(14) cruza para baixo deste nível. */
+export const RULE_RSI_OVERBOUGHT = 70
+/** Código de zona do RSI no canal A da linha 1 da textura da regra. */
+export const RULE_ZONE_OVERBOUGHT = 128
+export const RULE_ZONE_OVERSOLD = 255
 
 const RSI_PERIOD = 14
 const EMA_PERIOD = 50
@@ -165,6 +171,18 @@ function sampleCatmullRom(series: readonly number[], t: number): number {
   )
 }
 
+export type RuleSignalSide = 'buy' | 'sell'
+
+export interface RuleSignal {
+  side: RuleSignalSide
+  /** Barra dentro da janela visível de 30 barras. */
+  index: number
+  u: number
+  priceNorm: number
+  emaNorm: number
+  rsiNorm: number
+}
+
 export interface RuleAsciiData {
   texels: Uint8Array
   width: number
@@ -176,7 +194,10 @@ export interface RuleAsciiData {
   signalEmaNorm: number
   signalRsiNorm: number
   rsiThresholdNorm: number
+  overboughtNorm: number
   emaEndNorm: number
+  /** Sinais na ordem do tempo: a venda (RSI saindo da sobrecompra) e depois a compra. */
+  signals: RuleSignal[]
   labels: StageLabelSpec[]
 }
 
@@ -222,11 +243,24 @@ export function composeRuleAsciiData(): RuleAsciiData {
   const rsiNormSeries = rsiLine.map(value => clamp(value / 100, 0.02, 0.98))
 
   const signalIndex = rsiLine.findIndex((value, index) => value < RULE_RSI_THRESHOLD && price[index]! > emaLine[index]!)
-  const signalU = signalIndex / (VISIBLE_BARS - 1)
-  const signalPriceNorm = priceNormSeries[signalIndex]!
-  const signalEmaNorm = emaNormSeries[signalIndex]!
-  const signalRsiNorm = rsiNormSeries[signalIndex]!
+  const sellIndex = rsiLine.findIndex((value, index) => index > 0 && rsiLine[index - 1]! >= RULE_RSI_OVERBOUGHT && value < RULE_RSI_OVERBOUGHT)
+  const composeSignal = (side: RuleSignalSide, index: number): RuleSignal => ({
+    side,
+    index,
+    u: index / (VISIBLE_BARS - 1),
+    priceNorm: priceNormSeries[index]!,
+    emaNorm: emaNormSeries[index]!,
+    rsiNorm: rsiNormSeries[index]!,
+  })
+  const buySignal = composeSignal('buy', signalIndex)
+  const sellSignal = composeSignal('sell', sellIndex)
+  const signals = [sellSignal, buySignal].sort((first, second) => first.index - second.index)
+  const signalU = buySignal.u
+  const signalPriceNorm = buySignal.priceNorm
+  const signalEmaNorm = buySignal.emaNorm
+  const signalRsiNorm = buySignal.rsiNorm
   const rsiThresholdNorm = RULE_RSI_THRESHOLD / 100
+  const overboughtNorm = RULE_RSI_OVERBOUGHT / 100
   const emaEndNorm = emaNormSeries[VISIBLE_BARS - 1]!
 
   const sampledPrice: number[] = []
@@ -264,19 +298,24 @@ export function composeRuleAsciiData(): RuleAsciiData {
     texels[row1] = toByte(sampledRsi[column]!)
     texels[row1 + 1] = toByte(0.5 + clamp(priceSlope, -1, 1) * 0.5)
     texels[row1 + 2] = toByte(0.5 + clamp(emaSlope, -1, 1) * 0.5)
-    texels[row1 + 3] = sampledRsi[column]! < rsiThresholdNorm ? 255 : 0
+    const rsiSample = sampledRsi[column]!
+    texels[row1 + 3] = rsiSample < rsiThresholdNorm ? RULE_ZONE_OVERSOLD : rsiSample > overboughtNorm ? RULE_ZONE_OVERBOUGHT : 0
   }
 
   const toPriceV = (norm: number) => RULE_PRICE_MIN_V + norm * (RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)
   const toRsiV = (norm: number) => RULE_RSI_MIN_V + norm * (RULE_RSI_MAX_V - RULE_RSI_MIN_V)
   const emaLabelV = clamp(toPriceV(emaEndNorm) - 0.08, RULE_PRICE_MIN_V + 0.04, RULE_PRICE_MAX_V - 0.06)
   const buyLabelV = clamp(toPriceV(signalPriceNorm) + 0.14, RULE_PRICE_MIN_V + 0.16, RULE_PRICE_MAX_V - 0.02)
+  // A venda acontece logo após o topo: o rótulo fica abaixo da curva, à direita da mira, sobre a descida.
+  const sellLabelV = clamp(toPriceV(sellSignal.priceNorm) - 0.13, RULE_PRICE_MIN_V + 0.05, RULE_PRICE_MAX_V - 0.06)
 
   const labels: StageLabelSpec[] = [
     { text: 'EMA(50)', u: 0.99, v: emaLabelV, tone: 'cyan', revealKey: 'chart', align: 'right' },
     { text: 'RSI(14)', u: 0.01, v: RULE_RSI_MAX_V + 0.015, tone: 'muted', revealKey: 'chart', align: 'left' },
     { text: '30', u: 0.99, v: toRsiV(rsiThresholdNorm), tone: 'muted', revealKey: 'chart', align: 'right' },
-    { text: 'COMPRA', u: clamp(signalU + 0.02, 0.25, 0.72), v: buyLabelV, tone: 'accent', revealKey: 'signal', align: 'left' },
+    { text: '70', u: 0.99, v: toRsiV(overboughtNorm), tone: 'muted', revealKey: 'chart', align: 'right' },
+    { text: 'VENDA', u: clamp(sellSignal.u + 0.03, 0.06, 0.6), v: sellLabelV, tone: 'red', revealKey: 'sell', align: 'left' },
+    { text: 'COMPRA', u: clamp(signalU + 0.02, 0.25, 0.72), v: buyLabelV, tone: 'accent', revealKey: 'buy', align: 'left' },
   ]
 
   return {
@@ -290,9 +329,45 @@ export function composeRuleAsciiData(): RuleAsciiData {
     signalEmaNorm,
     signalRsiNorm,
     rsiThresholdNorm,
+    overboughtNorm,
     emaEndNorm,
+    signals,
     labels,
   }
+}
+
+/** Replay em loop do gráfico de #prisma: varredura, pausa com tudo aceso e apagamento. */
+export const RULE_PLAYBACK_SWEEP_SECONDS = 5
+export const RULE_PLAYBACK_HOLD_SECONDS = 1.2
+export const RULE_PLAYBACK_FADE_SECONDS = 0.6
+export const RULE_PLAYBACK_CYCLE_SECONDS = RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS + RULE_PLAYBACK_FADE_SECONDS
+
+export interface RulePlaybackFrame {
+  /** Posição do cursor do replay em [0..1] da largura do gráfico. */
+  headU: number
+  /** 1 durante a varredura e a pausa; cai a 0 no apagamento do fim do ciclo. */
+  fade: number
+  /** Segundos desde que o cursor cruzou cada sinal neste ciclo; -1 se ainda não cruzou. */
+  sellAge: number
+  buyAge: number
+  /** Número do ciclo atual, para disparar efeitos uma vez por volta. */
+  cycleIndex: number
+}
+
+export function getRulePlaybackFrame(elapsedSeconds: number, signals: readonly RuleSignal[]): RulePlaybackFrame {
+  const elapsed = Number.isFinite(elapsedSeconds) ? Math.max(0, elapsedSeconds) : 0
+  const cycleIndex = Math.floor(elapsed / RULE_PLAYBACK_CYCLE_SECONDS)
+  const cycleTime = elapsed - cycleIndex * RULE_PLAYBACK_CYCLE_SECONDS
+  const headU = Math.min(1, cycleTime / RULE_PLAYBACK_SWEEP_SECONDS)
+  const fadeStart = RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS
+  const fade = cycleTime <= fadeStart ? 1 : clamp(1 - (cycleTime - fadeStart) / RULE_PLAYBACK_FADE_SECONDS, 0, 1)
+  const getAge = (side: RuleSignalSide) => {
+    const signal = signals.find(item => item.side === side)
+    if (!signal) return -1
+    const crossTime = signal.u * RULE_PLAYBACK_SWEEP_SECONDS
+    return cycleTime >= crossTime ? cycleTime - crossTime : -1
+  }
+  return { headU, fade, sellAge: getAge('sell'), buyAge: getAge('buy'), cycleIndex }
 }
 
 export const TIMELINE_HISTORY_BARS = 22

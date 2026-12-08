@@ -46,14 +46,31 @@ export const LIVE_TICKER_SYMBOL = 'BTCUSDT'
 
 export type RuleTokenKind = 'condition' | 'operator' | 'signal'
 
-/** Regra de exemplo da parada das regras, montada peça por peça. É ilustração, não resultado. */
-export const RULE_EXAMPLE: readonly { text: string; kind: RuleTokenKind }[] = [
-  { text: 'RSI(14) < 30', kind: 'condition' },
-  { text: 'E', kind: 'operator' },
-  { text: 'preço > EMA(50)', kind: 'condition' },
-  { text: 'compra', kind: 'signal' },
+export type RuleSide = 'buy' | 'sell'
+
+/**
+ * Regras de exemplo da parada das regras, montadas peça por peça: a compra e a venda que o gráfico
+ * do prisma toca em replay. É ilustração, não resultado.
+ */
+export const RULE_EXAMPLES: readonly { side: RuleSide; tokens: readonly { text: string; kind: RuleTokenKind }[] }[] = [
+  {
+    side: 'buy',
+    tokens: [
+      { text: 'RSI(14) < 30', kind: 'condition' },
+      { text: 'E', kind: 'operator' },
+      { text: 'preço > EMA(50)', kind: 'condition' },
+      { text: 'compra', kind: 'signal' },
+    ],
+  },
+  {
+    side: 'sell',
+    tokens: [
+      { text: 'RSI(14) cruza abaixo de 70', kind: 'condition' },
+      { text: 'venda', kind: 'signal' },
+    ],
+  },
 ]
-export const RULE_EXAMPLE_LABEL = 'Exemplo de regra: RSI de 14 períodos abaixo de 30 e preço acima da média móvel exponencial de 50 períodos, então compra.'
+export const RULE_EXAMPLE_LABEL = 'Exemplos de regra: RSI de 14 períodos abaixo de 30 e preço acima da média móvel exponencial de 50 períodos, então compra; RSI de 14 períodos cruzando para baixo de 70, então venda.'
 
 /** Os dois passos da parada do teste: primeiro no histórico, depois na conta Demo. */
 export const TEST_STEPS: readonly { title: string; caption: string }[] = [

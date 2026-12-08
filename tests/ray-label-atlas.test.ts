@@ -144,7 +144,7 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
     expect(STAGE_LABEL_HORIZONTAL_PADDING_PX).toBeGreaterThan(0)
 
     const advancePx = 7.5
-    for (const text of ['EMA(50)', 'RSI(14)', '30', 'COMPRA', 'BACKTEST', 'AGORA', 'DEMO']) {
+    for (const text of ['EMA(50)', 'RSI(14)', '30', '70', 'COMPRA', 'VENDA', 'BACKTEST', 'AGORA', 'DEMO']) {
       const composed = composeStageLabelGlyphs(text, advancePx, 'center')
       expect(composed.glyphs.length, text).toBe(text.length)
       expect(composed.capsuleCenterOffsetPx, text).toBeCloseTo(0, 5)

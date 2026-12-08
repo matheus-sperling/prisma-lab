@@ -220,6 +220,7 @@ export function getStageLabelInk(tone: StageLabelTone): Color {
     case 'accent': return [0.76, 0.96, 0.45]
     case 'cyan': return [0.55, 0.87, 0.96]
     case 'green': return [0.50, 0.92, 0.72]
+    case 'red': return [1.0, 0.60, 0.65]
     case 'white': return [0.95, 0.96, 0.98]
     case 'muted': return [0.72, 0.76, 0.82]
   }

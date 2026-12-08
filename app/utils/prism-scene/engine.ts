@@ -34,9 +34,21 @@ import {
   composeRayLabelGlyphs, composeStageLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, getStageLabelInk, renderRayLabelAtlasCanvas,
 } from './ray-label-atlas'
 import {
-  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestTimelineAsciiData,
-  type AsciiStageRect, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
+  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V, composeBeamAsciiRect, composePrismAsciiRect,
+  composeRuleAsciiData, composeTestTimelineAsciiData, getRulePlaybackFrame,
+  type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
 } from './stage-ascii'
+
+/** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
+const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
+/** "Reduzir movimento": os dois sinais acesos e parados, sem cursor nem flash. */
+const STILL_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: 99, buyAge: 99, cycleIndex: -1 }
+/** Cor e decaimento do flash da face do prisma a cada sinal (venda vermelha, compra verde-limão). */
+const RULE_SELL_FLASH = [1.0, 0.36, 0.44] as const
+const RULE_BUY_FLASH = [0.70, 0.98, 0.36] as const
+const RULE_FLASH_DECAY_SECONDS = 0.6
+/** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
+const RULE_SIGNAL_RISE_SECONDS = 0.18
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
   LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
@@ -299,6 +311,9 @@ export class PrismScene {
   private ruleStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
   private testStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
   private activeStageStop = -1
+  private rulePlaybackStartTime = -1
+  private rulePlaybackFrame: RulePlaybackFrame = { ...IDLE_RULE_PLAYBACK }
+  private lastBuyFlashCycle = -1
   private activeStageStrength = 0
   private stagePoint = new Vector3()
   private rayFlash = 0
@@ -508,6 +523,8 @@ export class PrismScene {
       this.track(texture)
     }
     const [orderA, orderB] = this.testAscii.demoOrders
+    const sellSignal = this.getRuleSignal('sell')
+    const buySignal = this.getRuleSignal('buy')
     this.asciiParticles = this.track(new ShaderMaterial({
       vertexShader: ASCII_PARTICLE_VERTEX,
       fragmentShader: ASCII_PARTICLE_FRAGMENT,
@@ -525,6 +542,11 @@ export class PrismScene {
         uRuleReveal: { value: new Vector4(1, 1, 1, 1) },
         uRulePulse: { value: new Vector4(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, 0) },
         uRuleMetrics: { value: new Vector4(this.ruleAscii.signalEmaNorm, this.ruleAscii.signalRsiNorm, this.ruleAscii.rsiThresholdNorm, 0) },
+        uRuleSignals: { value: new Vector4(sellSignal.u, sellSignal.priceNorm, buySignal.u, buySignal.priceNorm) },
+        uRuleSellMetrics: { value: new Vector4(sellSignal.rsiNorm, this.ruleAscii.overboughtNorm, sellSignal.emaNorm, 0) },
+        uRulePlayback: { value: new Vector4(1, -1, -1, 1) },
+        uRuleFlash: { value: new Vector4() },
+        uRuleFlashOrigin: { value: new Vector3(0, 0, -1) },
       },
       transparent: true,
       depthWrite: false,
@@ -1370,7 +1392,8 @@ export class PrismScene {
     const getRevealAmount = (key: StageLabelSpec['revealKey']) => {
       switch (key) {
         case 'chart': return reveal.ruleChart
-        case 'signal': return reveal.ruleSignal
+        case 'buy': return reveal.ruleSignal * this.getRuleSignalOpacity(this.rulePlaybackFrame.buyAge)
+        case 'sell': return reveal.ruleSignal * this.getRuleSignalOpacity(this.rulePlaybackFrame.sellAge)
         case 'history': return reveal.testHistory
         case 'now': return reveal.testNow
         case 'demo': return reveal.testDemo
@@ -1683,6 +1706,8 @@ export class PrismScene {
     rulePulse.w = 0
     testMetrics.z = 0
     testMetrics.w = 0
+    // Sair da parada zera o replay: ao voltar, a varredura recomeça do começo.
+    if (focus?.stop !== PRISM_STOP) this.rulePlaybackStartTime = -1
 
     if (!focus || this.narrowQuery.matches || focus.strength <= 0.001) return
     const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
@@ -1718,8 +1743,9 @@ export class PrismScene {
       this.activeStageStrength = focus.strength
       ruleRect.set(rect.minX, rect.minY, rect.width, rect.height)
       ruleReveal.set(reveal.ruleChart, reveal.ruleRsi, reveal.ruleEma, reveal.ruleSignal)
-      rulePulse.set(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, this.isReduced ? 0 : reveal.rulePulse, focus.strength)
+      rulePulse.set(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, focus.strength)
       ruleMetrics.w = this.isReduced ? 0 : time
+      this.updateRulePlayback(rect, time)
       return
     }
 
@@ -1736,6 +1762,60 @@ export class PrismScene {
       testRect.set(rect.minX, rect.minY, rect.width, rect.height)
       testReveal.set(reveal.testHistory, reveal.testNow, reveal.testDemo, reveal.testOrders)
       testMetrics.set(this.testAscii.nowU, this.testAscii.width, focus.strength, !this.isReduced && focus.strength > 0.45 ? 1 : 0)
+    }
+  }
+
+  private getRuleSignal(side: 'buy' | 'sell') {
+    const signal = this.ruleAscii.signals.find(item => item.side === side)
+    if (!signal) throw new Error(`Sinal de ${side === 'buy' ? 'compra' : 'venda'} ausente na série de exemplo.`)
+    return signal
+  }
+
+  private getRuleSignalOpacity(age: number) {
+    if (age < 0) return 0
+    return Math.min(1, age / RULE_SIGNAL_RISE_SECONDS) * this.rulePlaybackFrame.fade
+  }
+
+  /**
+   * Replay em loop do gráfico de #prisma: o cursor varre as barras, cada sinal acende a mira e o
+   * rótulo ao ser cruzado e a face frontal do prisma pisca em vermelho (venda) ou verde (compra),
+   * com uma onda saindo do ponto do sinal. A compra ainda acende o leque, como o pulso de antes.
+   */
+  private updateRulePlayback(rect: AsciiStageRect, time: number) {
+    const uniforms = this.asciiParticles.uniforms
+    const isPlaying = !this.isReduced && this.stageReveal.rulePlayback > 0.5
+    if (!isPlaying) this.rulePlaybackStartTime = -1
+    else if (this.rulePlaybackStartTime < 0) {
+      this.rulePlaybackStartTime = time
+      this.lastBuyFlashCycle = -1
+    }
+    const frame = this.isReduced
+      ? STILL_RULE_PLAYBACK
+      : isPlaying ? getRulePlaybackFrame(time - this.rulePlaybackStartTime, this.ruleAscii.signals) : IDLE_RULE_PLAYBACK
+    this.rulePlaybackFrame = { ...frame }
+    ;(uniforms.uRulePlayback!.value as Vector4).set(frame.headU, frame.sellAge, frame.buyAge, frame.fade)
+
+    const flash = uniforms.uRuleFlash!.value as Vector4
+    const flashOrigin = uniforms.uRuleFlashOrigin!.value as Vector3
+    flash.set(0, 0, 0, 0)
+    flashOrigin.set(0, 0, -1)
+    if (!isPlaying) return
+
+    // O sinal mais recente já cruzado comanda a cor e a origem da onda.
+    const sellAge = frame.sellAge
+    const buyAge = frame.buyAge
+    const isBuyLatest = buyAge >= 0 && (sellAge < 0 || buyAge <= sellAge)
+    const latestAge = isBuyLatest ? buyAge : sellAge
+    if (latestAge >= 0) {
+      const signal = this.getRuleSignal(isBuyLatest ? 'buy' : 'sell')
+      const [red, green, blue] = isBuyLatest ? RULE_BUY_FLASH : RULE_SELL_FLASH
+      flash.set(red, green, blue, Math.exp(-latestAge / RULE_FLASH_DECAY_SECONDS))
+      const priceV = RULE_PRICE_MIN_V + signal.priceNorm * (RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)
+      flashOrigin.set(rect.minX + signal.u * rect.width, rect.minY + priceV * rect.height, latestAge)
+    }
+    if (buyAge >= 0 && frame.cycleIndex !== this.lastBuyFlashCycle) {
+      this.lastBuyFlashCycle = frame.cycleIndex
+      this.flashRays()
     }
   }
 

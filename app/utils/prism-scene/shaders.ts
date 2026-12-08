@@ -142,7 +142,9 @@ void main() {
  * Prisma em ASCII como partículas: o cromo líquido é renderizado numa textura à parte (uPrism) e
  * cada célula da grade vira um glifo com casa própria. Na parada #prisma (uRulePulse.w > 0), as
  * células internas da silhueta metálica se reorganizam em O(1) lendo uRuleData (64×2) para gravar
- * Preço, EMA(50), Bollinger(20, 2), RSI(14), mira do sinal COMPRA e pulso óptico na própria grade,
+ * Preço, EMA(50), Bollinger(20, 2) e RSI(14) com as faixas 30 e 70, tocadas em replay (uRulePlayback):
+ * um cursor varre as barras e, ao cruzar cada sinal, acende a mira de VENDA ou COMPRA e faz a face
+ * do prisma piscar em vermelho ou verde com uma onda saindo do sinal (uRuleFlash, uRuleFlashOrigin),
  * preservando a borda de cromo, o recorte das etiquetas (uLabelMask) e o sopro do cursor (uState).
  */
 export const ASCII_PARTICLE_VERTEX = /* glsl */ `
@@ -158,6 +160,11 @@ uniform vec4 uRuleRect;
 uniform vec4 uRuleReveal;
 uniform vec4 uRulePulse;
 uniform vec4 uRuleMetrics;
+uniform vec4 uRuleSignals;
+uniform vec4 uRuleSellMetrics;
+uniform vec4 uRulePlayback;
+uniform vec4 uRuleFlash;
+uniform vec3 uRuleFlashOrigin;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -172,6 +179,8 @@ const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
 const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
+// Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
+float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
 void main() {
   vec2 cellIndex = position.xy;
   vec2 home = (cellIndex + 0.5) * uCell;
@@ -223,6 +232,22 @@ void main() {
     float signalPriceCellY = floor((uRuleRect.y + signalPriceV * uRuleRect.w) / uCell);
     float signalRsiCellY = floor((uRuleRect.y + signalRsiV * uRuleRect.w) / uCell);
     bool isSignalColumn = abs(cellIndex.x - signalCellX) < 0.5;
+    float buyShown = getSignalShown(uRulePlayback.z);
+    float buyAge = max(uRulePlayback.z, 0.0);
+
+    float sellU = uRuleSignals.x;
+    float sellPriceV = RULE_PRICE_MIN + uRuleSignals.y * RULE_PRICE_SPAN;
+    float sellRsiV = RULE_RSI_MIN + uRuleSellMetrics.x * RULE_RSI_SPAN;
+    float overboughtV = RULE_RSI_MIN + uRuleSellMetrics.y * RULE_RSI_SPAN;
+    float sellCellX = floor((uRuleRect.x + sellU * uRuleRect.z) / uCell);
+    float sellPriceCellY = floor((uRuleRect.y + sellPriceV * uRuleRect.w) / uCell);
+    float sellRsiCellY = floor((uRuleRect.y + sellRsiV * uRuleRect.w) / uCell);
+    bool isSellColumn = abs(cellIndex.x - sellCellX) < 0.5;
+    float sellShown = getSignalShown(uRulePlayback.y);
+    float sellAge = max(uRulePlayback.y, 0.0);
+
+    float headU = uRulePlayback.x;
+    float headCellX = floor((uRuleRect.x + headU * uRuleRect.z) / uCell);
 
     bool hasMark = false;
     vec3 artInk = vInk;
@@ -245,11 +270,9 @@ void main() {
         texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.25)),
         blendU
       );
-      vec4 row1 = mix(
-        texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.75)),
-        texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.75)),
-        blendU
-      );
+      vec4 row1A = texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.75));
+      vec4 row1B = texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.75));
+      vec4 row1 = mix(row1A, row1B, blendU);
 
       float priceV = RULE_PRICE_MIN + row0.r * RULE_PRICE_SPAN;
       float emaV = RULE_PRICE_MIN + row0.g * RULE_PRICE_SPAN;
@@ -258,8 +281,13 @@ void main() {
       float rsiV = RULE_RSI_MIN + row1.r * RULE_RSI_SPAN;
       float priceSlope = (row1.g - 0.5) * 2.0;
       float emaSlope = (row1.b - 0.5) * 2.0;
-      float isRsiLow = row1.a;
-      float drawGate = step(local.x, chartReveal + 0.02) * smoothstep(0.0, 0.15, chartReveal);
+      // Zona do RSI pela coluna mais próxima (sem misturar os códigos 128 e 255).
+      float zone = blendU < 0.5 ? row1A.a : row1B.a;
+      float isRsiHigh = step(0.3, zone) * (1.0 - step(0.75, zone));
+      float isRsiLow = step(0.75, zone);
+      // À direita do cursor do replay, o dado ainda é "futuro": curvas a meio brilho.
+      float futureDim = cellIndex.x > headCellX + 0.5 ? 0.48 : 1.0;
+      float drawGate = step(local.x, chartReveal + 0.02) * smoothstep(0.0, 0.15, chartReveal) * futureDim;
 
       // 1. Nuvem de Bollinger em pontos lilases sutis (envelopa o preço sem competir com a curva principal).
       if (drawGate > 0.01 && local.y >= lowerV - cellV * 0.55 && local.y <= upperV + cellV * 0.55) {
@@ -285,7 +313,7 @@ void main() {
         artLevel = 0.40 * chartReveal;
       }
 
-      // 3. Limiar tracejado do RSI 30.
+      // 3. Limiares tracejados do RSI: 30 (sobrevenda, frio) e 70 (sobrecompra, puxando ao vermelho).
       if (chartReveal > 0.01 && abs(local.y - thresholdV) < cellV * 0.52 && mod(cellIndex.x, 2.0) < 0.5) {
         hasMark = true;
         artInk = vec3(0.72, 0.76, 0.84);
@@ -294,26 +322,56 @@ void main() {
         artFlow = vec2(1.0, 0.0);
         artLevel = 0.54 * chartReveal;
       }
+      if (chartReveal > 0.01 && abs(local.y - overboughtV) < cellV * 0.52 && mod(cellIndex.x, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.86, 0.72, 0.76);
+        artBrightness = 0.48;
+        artEnergy = 0.54;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 0.54 * chartReveal;
+      }
 
-      // 4. Coluna vertical pontilhada em 1 célula exata alinhando Preço e RSI na barra do sinal.
-      if (signalReveal > 0.01 && isSignalColumn && local.y >= signalRsiV && local.y <= signalPriceV && mod(cellIndex.y, 2.0) < 0.5) {
+      // 3b. Cursor do replay: coluna pontilhada fria de 1 célula, por baixo das curvas.
+      if (headU < 0.999 && chartReveal > 0.99 && abs(cellIndex.x - headCellX) < 0.5 && mod(cellIndex.y, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(0.60, 0.76, 0.92);
+        artBrightness = 0.52;
+        artEnergy = 0.5;
+        artFlow = vec2(0.0, 1.0);
+        artLevel = 0.62 * uRulePlayback.w;
+      }
+
+      // 4. Colunas verticais pontilhadas em 1 célula exata alinhando Preço e RSI na barra de cada sinal.
+      float buyColumnLevel = signalReveal * buyShown;
+      if (buyColumnLevel > 0.01 && isSignalColumn && local.y >= signalRsiV && local.y <= signalPriceV && mod(cellIndex.y, 2.0) < 0.5) {
         hasMark = true;
         artInk = vec3(0.74, 0.94, 0.46);
         artBrightness = 0.58;
         artEnergy = 0.56;
         artFlow = vec2(0.0, 1.0);
-        artLevel = 0.78 * signalReveal;
+        artLevel = 0.78 * buyColumnLevel;
+      }
+      float sellColumnLevel = signalReveal * sellShown;
+      if (sellColumnLevel > 0.01 && isSellColumn && local.y >= sellRsiV && local.y <= sellPriceV && mod(cellIndex.y, 2.0) < 0.5) {
+        hasMark = true;
+        artInk = vec3(1.0, 0.56, 0.62);
+        artBrightness = 0.58;
+        artEnergy = 0.56;
+        artFlow = vec2(0.0, 1.0);
+        artLevel = 0.78 * sellColumnLevel;
       }
 
-      // 5. Curva RSI(14): prata acima de 30, acendendo em verde-limão na faixa sobrevendida.
+      // 5. Curva RSI(14): prata no meio, verde-limão na sobrevenda (< 30) e vermelho na sobrecompra (> 70).
       if (drawGate > 0.01 && abs(local.y - rsiV) < cellV * 0.62) {
         float lowLit = isRsiLow * rsiReveal;
+        float highLit = isRsiHigh * rsiReveal;
+        float zoneLit = max(lowLit, highLit);
         hasMark = true;
-        artInk = mix(vec3(0.84, 0.87, 0.92), vec3(0.74, 0.95, 0.44), lowLit);
-        artBrightness = mix(0.66, 0.95, lowLit);
-        artEnergy = mix(0.58, 0.84, lowLit);
+        artInk = mix(mix(vec3(0.84, 0.87, 0.92), vec3(0.74, 0.95, 0.44), lowLit), vec3(1.0, 0.56, 0.62), highLit);
+        artBrightness = mix(0.66, 0.95, zoneLit);
+        artEnergy = mix(0.58, 0.84, zoneLit);
         artFlow = vec2(1.0, 0.0);
-        artLevel = mix(0.92, 1.40, lowLit) * drawGate;
+        artLevel = mix(0.92, 1.40, zoneLit) * drawGate;
       }
 
       // 6. EMA(50) em traços ciano orientados pelo declive real da média.
@@ -336,54 +394,62 @@ void main() {
         artLevel = 1.46 * drawGate;
       }
 
-      // 8. Destaque da condição Preço > EMA(50) na coluna exata do sinal.
-      if (emaReveal > 0.01 && isSignalColumn && local.y >= signalEmaV && local.y <= signalPriceV) {
+      // 8. Destaque da condição Preço > EMA(50) na coluna exata da compra.
+      float emaHighlight = emaReveal * buyShown;
+      if (emaHighlight > 0.01 && isSignalColumn && local.y >= signalEmaV && local.y <= signalPriceV) {
         hasMark = true;
         artInk = vec3(0.74, 0.95, 0.44);
         artBrightness = 0.88;
         artEnergy = 0.62;
         artFlow = vec2(0.0, 1.0);
-        artLevel = 1.32 * emaReveal;
+        artLevel = 1.32 * emaHighlight;
       }
 
-      // 9. Miras * exatas em 1 célula (com halo discreto em cruz) na barra de COMPRA.
+      // 9. Miras * exatas em 1 célula no preço e no RSI de cada sinal. Ao acender, o halo nasce
+      // largo e encolhe até a cruz de 1 célula em ~0,4 s (o "pop" do sinal).
+      float pulseBeat = 0.90 + 0.10 * sin(uRuleMetrics.w * 4.2);
+      float buyHalo = 1.15 + 2.4 * exp(-buyAge / 0.16);
+      float sellHalo = 1.15 + 2.4 * exp(-sellAge / 0.16);
       float distPriceSig = length(cellIndex - vec2(signalCellX, signalPriceCellY));
       float distRsiSig = length(cellIndex - vec2(signalCellX, signalRsiCellY));
-      float pulseBeat = 0.90 + 0.10 * sin(uRuleMetrics.w * 4.2);
-      if (signalReveal > 0.01 && distPriceSig < 1.15) {
+      float distPriceSell = length(cellIndex - vec2(sellCellX, sellPriceCellY));
+      float distRsiSell = length(cellIndex - vec2(sellCellX, sellRsiCellY));
+      float buyMarker = signalReveal * buyShown;
+      float sellMarker = signalReveal * sellShown;
+      if (sellMarker > 0.01 && distPriceSell < sellHalo) {
+        bool isCore = distPriceSell < 0.5;
+        hasMark = true;
+        artInk = isCore ? vec3(1.0, 0.72, 0.76) : vec3(1.0, 0.48, 0.56);
+        artBrightness = isCore ? 1.0 : 0.45;
+        artEnergy = isCore ? 0.95 : 0.28;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * sellMarker;
+      }
+      if (sellMarker > 0.01 && distRsiSell < 0.5) {
+        hasMark = true;
+        artInk = vec3(1.0, 0.62, 0.68);
+        artBrightness = 1.0;
+        artEnergy = 0.95;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 1.65 * sellMarker;
+      }
+      if (buyMarker > 0.01 && distPriceSig < buyHalo) {
         bool isCore = distPriceSig < 0.5;
         hasMark = true;
         artInk = isCore ? vec3(0.86, 1.0, 0.58) : vec3(0.72, 0.94, 0.42);
         artBrightness = isCore ? 1.0 : 0.45;
         artEnergy = isCore ? 0.95 : 0.28;
         artFlow = vec2(1.0, 0.0);
-        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * signalReveal;
+        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * buyMarker;
       }
-      if (rsiReveal > 0.01 && distRsiSig < 0.5) {
+      float buyRsiMarker = rsiReveal * buyShown;
+      if (buyRsiMarker > 0.01 && distRsiSig < 0.5) {
         hasMark = true;
         artInk = vec3(0.78, 0.98, 0.48);
         artBrightness = 1.0;
         artEnergy = 0.95;
         artFlow = vec2(1.0, 0.0);
-        artLevel = 1.65 * rsiReveal;
-      }
-    }
-
-    // 10. Pulso ASCII viajando do ponto de COMPRA até a face direita do prisma para acender o leque.
-    float pulseProgress = uRulePulse.z;
-    if (pulseProgress > 0.005 && pulseProgress < 0.995 && local.x >= signalU && local.x <= 1.55) {
-      float pulseHead = mix(signalU, 1.45, pulseProgress);
-      float rayV = signalPriceV - (local.x - signalU) * 0.12;
-      float distAlong = (pulseHead - local.x) / cellU;
-      float distAcross = abs(local.y - rayV) / cellV;
-      if (distAcross < 1.05 && distAlong > -1.0 && distAlong < 4.5) {
-        float trail = smoothstep(4.5, 0.0, distAlong) * (1.0 - smoothstep(0.0, 1.05, distAcross));
-        hasMark = true;
-        artInk = mix(vec3(0.74, 0.96, 0.44), vec3(1.0, 1.0, 0.92), smoothstep(2.0, 0.0, abs(distAlong)));
-        artBrightness = 1.0;
-        artEnergy = abs(distAlong) < 1.1 ? 0.95 : 0.62;
-        artFlow = vec2(1.0, -0.12);
-        artLevel = max(artLevel, 1.95 * trail);
+        artLevel = 1.65 * buyRsiMarker;
       }
     }
 
@@ -393,6 +459,20 @@ void main() {
       vEnergy = mix(vEnergy, artEnergy, stageStrength);
       vFlow = normalize(mix(vFlow, artFlow, stageStrength) + vec2(0.0001, 0.0));
       vLevel = mix(vLevel, artLevel * (1.0 + 0.35 * vScatter), stageStrength);
+    }
+
+    // 10. Flash da face a cada sinal: brilho em todo o cromo do prisma somado a uma onda em anel que
+    // sai do ponto do sinal e corre até as bordas. Dentro da janela do gráfico fica mais fraco.
+    float flashAmount = uRuleFlash.a * stageStrength;
+    if (flashAmount > 0.002) {
+      // A onda cruza a largura do gráfico em ~0,6 s e segue até a borda do prisma.
+      float ringRadius = uRuleFlashOrigin.z * uRuleRect.z * 1.7;
+      float ringOffset = (length(home - uRuleFlashOrigin.xy) - ringRadius) / (uCell * 2.6);
+      float ring = exp(-ringOffset * ringOffset);
+      float flash = clamp(flashAmount * (0.45 + 1.4 * ring) * mix(1.0, 0.4, innerMask), 0.0, 1.0);
+      vInk = mix(vInk, uRuleFlash.rgb, min(1.0, flash * 2.0));
+      vEnergy = max(vEnergy, flash * 0.9);
+      vLevel = vLevel * (1.0 + 1.5 * flash) + 0.5 * flash;
     }
 
     // Recorte O(1) das micro-etiquetas ópticas (EMA(50), RSI(14), 30, COMPRA).
