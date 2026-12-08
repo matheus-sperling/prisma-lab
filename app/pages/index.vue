@@ -12,7 +12,7 @@ import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
 import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
-import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch } from '~/utils/prism-scene/stage-ascii'
+import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
@@ -358,19 +358,19 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
       const [first, second] = query('[data-step]')
       timeline.from(first!, { opacity: 0, x: -10, duration: .6 }, .35)
       timeline.from(query('[data-step-link]'), { scaleX: 0, transformOrigin: 'left center', duration: .7, ease: 'power2.inOut' }, .55)
-      timeline.from(second!, { opacity: 0, x: -10, duration: .6 }, 1.05)
-      // Fenda temporal em ASCII no feixe: histórico com o primeiro passo, AGORA no elo, Demo e ordens com o segundo.
+      // O passo "Experimento na conta Demo" entra junto da abertura óptica da lente em AGORA (0,25 + 1,75 = 2,0 s).
+      timeline.from(second!, { opacity: 0, x: -10, duration: .6 }, 1.95)
       const testState = { ...HIDDEN_TEST_REVEAL }
       const pushTestReveal = () => sceneCanvas.value?.setStageReveal(testState)
-      // Zera imediatamente no t = 0 ao entrar/reentrar na parada, evitando flash de 300 ms antes dos candles.
+      // Zera imediatamente no t = 0 ao entrar/reentrar na parada, mantendo a lente fechada até o scanner iniciar.
       timeline.eventCallback('onStart', () => {
         Object.assign(testState, HIDDEN_TEST_REVEAL)
         pushTestReveal()
       })
-      timeline.fromTo(testState, { ...HIDDEN_TEST_REVEAL }, { testHistory: 1, duration: .85, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, .3)
-      timeline.to(testState, { testNow: 1, duration: .5, onUpdate: pushTestReveal }, .6)
-      timeline.to(testState, { testDemo: 1, duration: .75, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, 1.05)
-      timeline.to(testState, { testOrders: 1, duration: .6, onUpdate: pushTestReveal }, 1.35)
+      timeline.fromTo(testState, { testHistory: 0 }, { testHistory: 1, duration: .4, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, .25)
+      timeline.to(testState, { testNow: 1, duration: .35, onUpdate: pushTestReveal }, .25)
+      timeline.set(testState, { testPlayback: 1, onComplete: pushTestReveal }, .25)
+      timeline.set(testState, { testDemo: 1, testOrders: 1, onComplete: pushTestReveal }, 1.95)
       break
     }
     case 'autoria':
@@ -402,6 +402,8 @@ const rayChanges = computed(() => rayCoins.map(({ symbol }) => tickers.value.get
 const SPARKLINE_WIDTH = 196
 const SPARKLINE_HEIGHT = 38
 let narrowQuery: MediaQueryList | undefined
+const isNarrow = ref(false)
+function handleNarrowChange() { isNarrow.value = !!narrowQuery?.matches }
 const marksLayer = ref<HTMLElement | null>(null)
 const hoverCard = ref<HTMLElement | null>(null)
 let lastMarksOpacity = ''
@@ -435,7 +437,7 @@ const hoveredCoin = computed(() => {
 const isSpectrumNear = computed(() => activeStop.value >= 2 && activeStop.value <= 4)
 watch(isSpectrumNear, (isNear) => { if (isNear) void loadCandles(PORTFOLIO_SYMBOLS) }, { immediate: true })
 
-const sceneCanvas = ref<{ flashRays: () => void; setStageReveal: (patch: StageRevealPatch) => void } | null>(null)
+const sceneCanvas = ref<{ flashRays: () => void; setStageReveal: (patch: StageRevealPatch) => void; setTestMarket: (snapshot: TestLiveMarketSnapshot) => void } | null>(null)
 
 function handleSceneMarks(marks: SceneMarks) {
   const layer = marksLayer.value
@@ -483,6 +485,12 @@ watch(activeStop, (stop) => {
 // As cotações só ficam ligadas da parada do mercado até a do espectro.
 const isTickerNear = computed(() => activeStop.value <= 3)
 watch(isTickerNear, (isNear) => { if (isNear) startTicker(); else stopTicker() })
+
+// Feed de 1 min + negócios reais do BTC/USDT para a Lente do Presente (#teste), desligado em movimento reduzido e no celular.
+const { snapshot: testMarketSnapshot, start: startTestMarket, stop: stopTestMarket } = useLiveTestMarket()
+const isTestFeedNear = computed(() => activeStop.value >= 3 && activeStop.value <= 5 && !isReduced.value && !isNarrow.value)
+watch(isTestFeedNear, (isNear) => { if (isNear) startTestMarket(); else stopTestMarket() })
+watch(testMarketSnapshot, (snapshot) => { sceneCanvas.value?.setTestMarket(snapshot) })
 
 /** Entrada da abertura: o letreiro acende em pontos, o texto sobe palavra por palavra, os botões depois. */
 function enterOpening(root: HTMLElement) {
@@ -570,6 +578,8 @@ onMounted(() => {
   gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin)
   if (isTickerNear.value) startTicker()
   narrowQuery = matchMedia('(max-width: 720px)')
+  isNarrow.value = narrowQuery.matches
+  narrowQuery.addEventListener('change', handleNarrowChange)
   // Recarregar começa o voo do início, mesmo parado na porta: sem isso o navegador devolve a rolagem
   // do meio, a cena abre no meio e o login do fim aparece sem a entrada. Quem chega por âncora
   // (#porta ao sair do laboratório) vai direto a ela.
@@ -588,6 +598,7 @@ onMounted(() => {
   reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
   isReduced.value = reducedQuery.matches
   reducedQuery.addEventListener('change', handleReducedChange)
+  if (isTestFeedNear.value) startTestMarket()
   root?.addEventListener('click', handleAnchorClick, { capture: true })
   setupSmoothScroll()
   setupScroll()
@@ -622,6 +633,8 @@ onBeforeUnmount(() => {
   if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
   unlockScroll()
   reducedQuery?.removeEventListener('change', handleReducedChange)
+  narrowQuery?.removeEventListener('change', handleNarrowChange)
+  stopTestMarket()
   for (const split of readingSplits) split.revert()
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()

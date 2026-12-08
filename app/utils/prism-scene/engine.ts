@@ -31,12 +31,16 @@ import {
   MAX_LABEL_GLYPH_INSTANCES, RAY_LABEL_CAPSULE_HEIGHT_PX, RAY_LABEL_FONT_SIZE_PX, RAY_LABEL_QUAD_SCALE,
   RAY_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, RAY_LABEL_SECONDARY_FONT_SIZE_PX, RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX,
   STAGE_LABEL_CAPSULE_HEIGHT_PX, STAGE_LABEL_FONT_SIZE_PX,
+  STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX, STAGE_LABEL_SECONDARY_FONT_SIZE_PX,
   composeRayLabelGlyphs, composeStageLabelGlyphs, getRayLabelEmphasis, getRayLabelInk, getStageLabelInk, renderRayLabelAtlasCanvas,
 } from './ray-label-atlas'
 import {
-  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V, composeBeamAsciiRect, composePrismAsciiRect,
-  composeRuleAsciiData, composeTestTimelineAsciiData, getRuleBurst, getRulePlaybackFrame,
+  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
+  STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX, TEST_ORDER_DURATION_SECONDS,
+  composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestLensAsciiData, composeTestLensLabels,
+  getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame,
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
+  type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
 
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
@@ -313,17 +317,23 @@ export class PrismScene {
   private labelMaskAxisAttribute!: InstancedBufferAttribute
   private labelMaskMetricsAttribute!: InstancedBufferAttribute
   private marks: SceneMarks = { opacity: 0, hover: null }
-  /** Dados e texturas das ilustrações ASCII nativas (#prisma e #teste), gerados uma única vez. */
+  /** Dados e texturas das ilustrações ASCII nativas (#prisma e #teste). */
   private readonly ruleAscii = composeRuleAsciiData()
-  private readonly testAscii = composeTestTimelineAsciiData()
+  private testLens: TestLensAsciiData = composeTestLensAsciiData()
   private ruleDataTexture = new DataTexture(this.ruleAscii.texels, this.ruleAscii.width, this.ruleAscii.height, RGBAFormat)
-  private testDataTexture = new DataTexture(this.testAscii.texels, this.testAscii.width, this.testAscii.height, RGBAFormat)
+  private testDataTexture = new DataTexture(this.testLens.historyTexels, this.testLens.historyWidth, this.testLens.historyHeight, RGBAFormat)
+  private testTicksTexture = new DataTexture(this.testLens.tickTexels, this.testLens.tickWidth, 1, RGBAFormat)
   private stageReveal: StageRevealState = { ...DEFAULT_STAGE_REVEAL }
   private ruleStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
   private testStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
   private activeStageStop = -1
   private rulePlaybackStartTime = -1
   private rulePlaybackFrame: RulePlaybackFrame = { ...IDLE_RULE_PLAYBACK }
+  private testPlaybackStartTime = -1
+  private testPlaybackFrame: TestLensPlaybackFrame = { ...IDLE_TEST_PLAYBACK }
+  private testTickFlashSigned = 0
+  private testLastTickTime = 0
+  private testLastTickSceneTime = -10
   private lastBuyFlashCycle = -1
   private activeStageStrength = 0
   private stagePoint = new Vector3()
@@ -527,13 +537,12 @@ export class PrismScene {
   private buildScatter() {
     const extensions = this.renderer.extensions
     this.hasScatter = extensions.has('EXT_color_buffer_float') || extensions.has('EXT_color_buffer_half_float')
-    for (const texture of [this.ruleDataTexture, this.testDataTexture]) {
+    for (const texture of [this.ruleDataTexture, this.testDataTexture, this.testTicksTexture]) {
       texture.magFilter = NearestFilter
       texture.minFilter = NearestFilter
       texture.needsUpdate = true
       this.track(texture)
     }
-    const [orderA, orderB] = this.testAscii.demoOrders
     const sellSignal = this.getRuleSignal('sell')
     const buySignal = this.getRuleSignal('buy')
     this.asciiParticles = this.track(new ShaderMaterial({
@@ -592,11 +601,13 @@ export class PrismScene {
         uExitDirection: { value: new Vector2(1, 0) },
         uLabelMask: { value: this.labelMaskTarget.texture },
         uTestData: { value: this.testDataTexture },
+        uTestTicks: { value: this.testTicksTexture },
         uTestRect: { value: new Vector4() },
         uTestReveal: { value: new Vector4(1, 1, 1, 1) },
-        uTestMetrics: { value: new Vector4(this.testAscii.nowU, this.testAscii.width, 0, 0) },
-        uTestOrderA: { value: new Vector4(orderA?.u ?? 0, orderA?.v ?? 0, orderA?.isBuy ? 1 : 0, orderA ? 1 : 0) },
-        uTestOrderB: { value: new Vector4(orderB?.u ?? 0, orderB?.v ?? 0, orderB?.isBuy ? 1 : 0, orderB ? 1 : 0) },
+        uTestMetrics: { value: new Vector4(this.testLens.splitU, this.testLens.historyWidth, 0, 0) },
+        uTestLens: { value: new Vector4(0, 0, this.testLens.lastHistoryCloseV, 0) },
+        uTestLiveCandle: { value: new Vector4(this.testLens.liveCandleNorm.openV, this.testLens.liveCandleNorm.closeV, this.testLens.liveCandleNorm.lowV, this.testLens.liveCandleNorm.highV) },
+        uTestLivePulse: { value: new Vector4(0, -1, -1, 1) },
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -1418,11 +1429,24 @@ export class PrismScene {
       this.labelGeometry.instanceCount = 0
       return
     }
-    const labels: readonly StageLabelSpec[] = stop === PRISM_STOP ? this.ruleAscii.labels : this.testAscii.labels
-    const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
     const pixelRatio = this.renderer.getPixelRatio()
-    const advancePx = STAGE_LABEL_FONT_SIZE_PX * this.labelAdvanceRatio
-    const quadSize = STAGE_LABEL_FONT_SIZE_PX * RAY_LABEL_QUAD_SCALE * pixelRatio
+    const isCompactTest = (rect.width / Math.max(pixelRatio, 1)) < TEST_COMPACT_WIDTH_PX
+    const labels: readonly StageLabelSpec[] = stop === PRISM_STOP
+      ? this.ruleAscii.labels
+      : composeTestLensLabels({
+          isLiveConnected: this.testLens.isLiveConnected,
+          isReduced: this.isReduced,
+          isCompact: isCompactTest,
+          livePrice: this.testLens.livePrice,
+          liveCloseTime: this.testLens.liveCloseTime,
+          nowMs: Date.now(),
+          tickFlashSigned: this.isReduced ? 0 : this.testTickFlashSigned,
+          openEase: this.testPlaybackFrame.openEase,
+          orderAge: this.testPlaybackFrame.orderAge,
+          orderSide: this.testPlaybackFrame.orderSide,
+          liveCloseV: this.testLens.liveCandleNorm.closeV,
+        })
+    const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
 
     const getRevealAmount = (key: StageLabelSpec['revealKey']) => {
       switch (key) {
@@ -1431,7 +1455,8 @@ export class PrismScene {
         case 'sell': return reveal.ruleSignal * this.getRuleSignalOpacity(this.rulePlaybackFrame.sellAge)
         case 'history': return reveal.testHistory
         case 'now': return reveal.testNow
-        case 'demo': return reveal.testDemo
+        case 'demo': return reveal.testDemo * this.testPlaybackFrame.openEase
+        case 'order': return reveal.testOrders * this.testPlaybackFrame.openEase * this.getTestOrderOpacity(this.testPlaybackFrame.orderAge)
       }
     }
 
@@ -1441,6 +1466,11 @@ export class PrismScene {
     for (const label of labels) {
       const opacity = stageStrength * getRevealAmount(label.revealKey)
       if (opacity <= 0.01 || maskCount >= MAX_RAY_LABELS) continue
+      const isSecondary = label.size === 'secondary'
+      const fontSize = isSecondary ? STAGE_LABEL_SECONDARY_FONT_SIZE_PX : STAGE_LABEL_FONT_SIZE_PX
+      const capsuleHeight = isSecondary ? STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX : STAGE_LABEL_CAPSULE_HEIGHT_PX
+      const advancePx = fontSize * this.labelAdvanceRatio
+      const quadSize = fontSize * RAY_LABEL_QUAD_SCALE * pixelRatio
       const composed = composeStageLabelGlyphs(label.text, advancePx, label.align)
       if (composed.glyphs.length === 0 || glyphCount + composed.glyphs.length > MAX_LABEL_GLYPH_INSTANCES) continue
 
@@ -1456,7 +1486,7 @@ export class PrismScene {
       this.labelMaskAxisData[maskOffset2] = 1
       this.labelMaskAxisData[maskOffset2 + 1] = 0
       this.labelMaskMetricsData[maskOffset4] = composed.capsuleWidthPx * 0.5 * pixelRatio
-      this.labelMaskMetricsData[maskOffset4 + 1] = STAGE_LABEL_CAPSULE_HEIGHT_PX * 0.5 * pixelRatio
+      this.labelMaskMetricsData[maskOffset4 + 1] = capsuleHeight * 0.5 * pixelRatio
       this.labelMaskMetricsData[maskOffset4 + 2] = opacity
       // Sem filamento de raio lateral nos micro-rótulos das paradas.
       this.labelMaskMetricsData[maskOffset4 + 3] = 0
@@ -1669,7 +1699,7 @@ export class PrismScene {
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     this.placeExitImpact(lightAmount)
-    this.updateStageEngravings(focus, time, pixelRatio)
+    this.updateStageEngravings(focus, time, deltaSeconds, pixelRatio)
     // Cursor parado para de soprar logo; com "reduzir movimento" os glifos ficam em casa.
     if (now - this.lastPointerMoveTime > 40) this.pointerVelocity.multiplyScalar(Math.exp(-deltaSeconds * POINTER_VELOCITY_DECAY))
     const isScattering = isAnimated && !!this.scatterTargets
@@ -1725,7 +1755,7 @@ export class PrismScene {
    * Atualiza os uniforms das ilustrações gravadas em ASCII (#prisma no triângulo do metal e #teste
    * na faixa do leque). No celular (uIsNarrow), ficam desligadas para o texto ler sobre a cena.
    */
-  private updateStageEngravings(focus: { stop: number; strength: number } | null, time: number, pixelRatio: number) {
+  private updateStageEngravings(focus: { stop: number; strength: number } | null, time: number, deltaSeconds: number, pixelRatio: number) {
     const ruleUniforms = this.asciiParticles.uniforms
     const spectrumUniforms = this.spectrumParticles.uniforms
     const rulePulse = ruleUniforms.uRulePulse!.value as Vector4
@@ -1735,14 +1765,21 @@ export class PrismScene {
     const testMetrics = spectrumUniforms.uTestMetrics!.value as Vector4
     const testReveal = spectrumUniforms.uTestReveal!.value as Vector4
     const testRect = spectrumUniforms.uTestRect!.value as Vector4
+    const testLensUniform = spectrumUniforms.uTestLens!.value as Vector4
+    const testLiveCandle = spectrumUniforms.uTestLiveCandle!.value as Vector4
+    const testLivePulse = spectrumUniforms.uTestLivePulse!.value as Vector4
 
     this.activeStageStop = -1
     this.activeStageStrength = 0
     rulePulse.w = 0
     testMetrics.z = 0
     testMetrics.w = 0
-    // Sair da parada zera o replay: ao voltar, a varredura recomeça do começo.
+    // Sair da parada zera o replay: ao voltar, a varredura e a abertura da lente recomeçam limpas.
     if (focus?.stop !== PRISM_STOP) this.rulePlaybackStartTime = -1
+    if (focus?.stop !== TEST_STOP) {
+      this.testPlaybackStartTime = -1
+      this.testPlaybackFrame = { ...IDLE_TEST_PLAYBACK }
+    }
     this.ruleBurst.set(0, 0, 0, 0)
 
     if (!focus || this.narrowQuery.matches || focus.strength <= 0.001) return
@@ -1795,10 +1832,53 @@ export class PrismScene {
       this.testStageRect = rect
       this.activeStageStop = TEST_STOP
       this.activeStageStrength = focus.strength
+      const isPlaying = !this.isReduced && this.stageReveal.testPlayback > 0.5
+      if (!isPlaying) this.testPlaybackStartTime = -1
+      else if (this.testPlaybackStartTime < 0) this.testPlaybackStartTime = time
+      const frame = this.isReduced
+        ? STILL_TEST_PLAYBACK
+        : isPlaying ? getTestLensPlaybackFrame(time - this.testPlaybackStartTime) : IDLE_TEST_PLAYBACK
+      this.testPlaybackFrame = { ...frame }
+      if (!this.isReduced && deltaSeconds > 0) {
+        this.testTickFlashSigned *= Math.exp(-deltaSeconds * 4.5)
+        if (Math.abs(this.testTickFlashSigned) < 0.01) this.testTickFlashSigned = 0
+      }
+      const tickWaveAge = !this.isReduced && this.testLastTickSceneTime >= 0 ? Math.max(0, time - this.testLastTickSceneTime) : -1
+      const { openV, closeV, lowV, highV } = this.testLens.liveCandleNorm
       testRect.set(rect.minX, rect.minY, rect.width, rect.height)
       testReveal.set(reveal.testHistory, reveal.testNow, reveal.testDemo, reveal.testOrders)
-      testMetrics.set(this.testAscii.nowU, this.testAscii.width, focus.strength, !this.isReduced && focus.strength > 0.45 ? 1 : 0)
+      testMetrics.set(this.testLens.splitU, this.testLens.historyWidth, focus.strength, !this.isReduced && focus.strength > 0.45 ? 1 : 0)
+      testLensUniform.set(frame.scanU, frame.openEase, this.testLens.lastHistoryCloseV, frame.isScanning ? 1 : 0)
+      testLiveCandle.set(openV, closeV, lowV, highV)
+      testLivePulse.set(this.isReduced ? 0 : this.testTickFlashSigned, tickWaveAge, frame.orderAge, frame.orderSide === 'buy' ? 1 : 0)
     }
+  }
+
+  private getTestOrderOpacity(age: number): number {
+    if (age < 0 || age >= TEST_ORDER_DURATION_SECONDS) return 0
+    if (this.isReduced) return 1
+    const smoothstep = (edge0: number, edge1: number, value: number) => {
+      const progress = MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1)
+      return progress * progress * (3 - 2 * progress)
+    }
+    return smoothstep(0, 0.18, age) * (1 - smoothstep(1.9, TEST_ORDER_DURATION_SECONDS, age))
+  }
+
+  /** Atualiza in-place as duas DataTexture da Lente do Presente (#teste) quando chega dado novo da Binance. */
+  setTestMarket(snapshot: TestLiveMarketSnapshot) {
+    const next = composeTestLensAsciiData(snapshot)
+    ;(this.testDataTexture.image.data as Uint8Array).set(next.historyTexels)
+    this.testDataTexture.needsUpdate = true
+    ;(this.testTicksTexture.image.data as Uint8Array).set(next.tickTexels)
+    this.testTicksTexture.needsUpdate = true
+    if (snapshot.isLiveConnected && snapshot.lastTickTime > this.testLastTickTime) {
+      this.testLastTickTime = snapshot.lastTickTime
+      this.testLastTickSceneTime = (performance.now() - this.startTime) / 1000
+      if (snapshot.lastTickDirection !== 0) this.testTickFlashSigned = snapshot.lastTickDirection
+    }
+    this.testLens = next
+    this.needsRender = true
+    this.requestFrame()
   }
 
   private getRuleSignal(side: 'buy' | 'sell') {

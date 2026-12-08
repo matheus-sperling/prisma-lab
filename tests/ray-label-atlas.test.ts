@@ -10,6 +10,8 @@ import {
   STAGE_LABEL_CAPSULE_HEIGHT_PX,
   STAGE_LABEL_FONT_SIZE_PX,
   STAGE_LABEL_HORIZONTAL_PADDING_PX,
+  STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX,
+  STAGE_LABEL_SECONDARY_FONT_SIZE_PX,
   composeRayLabelGlyphs,
   composeRayLabelText,
   composeStageLabelGlyphs,
@@ -47,7 +49,7 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
         usedCells.add(`semibold:${character}:${entry!.column},${entry!.row}`)
       }
     }
-    const metricCharacters = '0123456789↑↓,%+-·.()'
+    const metricCharacters = '0123456789↑↓,%+-·.():/•'
     const allCells = new Set<string>()
     for (const character of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
       const entry = getRayLabelGlyphEntry(character, 'semibold')!
@@ -141,7 +143,10 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
   it('compõe micro-rótulos retos para #prisma e #teste cobrindo parênteses e alinhamentos left/center/right', () => {
     expect(STAGE_LABEL_FONT_SIZE_PX).toBeGreaterThan(8)
     expect(STAGE_LABEL_CAPSULE_HEIGHT_PX).toBeGreaterThan(STAGE_LABEL_FONT_SIZE_PX)
+    expect(STAGE_LABEL_SECONDARY_FONT_SIZE_PX).toBe(10.5)
+    expect(STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX).toBe(14)
     expect(STAGE_LABEL_HORIZONTAL_PADDING_PX).toBeGreaterThan(0)
+    expect(MAX_GLYPHS_PER_LABEL).toBeGreaterThanOrEqual(32)
 
     const advancePx = 7.5
     for (const text of ['EMA(50)', 'RSI(14)', '30', '70', 'COMPRA', 'VENDA', 'BACKTEST', 'AGORA', 'DEMO']) {
@@ -152,6 +157,13 @@ describe('formatação e atlas óptico das etiquetas dos raios', () => {
       for (let index = 1; index < composed.glyphs.length; index++) {
         expect(composed.glyphs[index]!.offsetAlong).toBeGreaterThan(composed.glyphs[index - 1]!.offsetAlong)
       }
+    }
+
+    for (const text of ['• DEMO · AO VIVO', 'BTC 100.000,00 · 00:42', 'CONECTANDO BINANCE', 'COMPRA · DEMO', 'BTC/USDT']) {
+      const expectedGlyphCount = text.replaceAll(' ', '').length
+      const composed = composeStageLabelGlyphs(text, advancePx, 'right')
+      expect(composed.glyphs.length, text).toBe(expectedGlyphCount)
+      expect(composed.capsuleCenterOffsetPx, text).toBeCloseTo(-composed.totalWidthPx * 0.5, 5)
     }
 
     const left = composeStageLabelGlyphs('RSI(14)', advancePx, 'left')

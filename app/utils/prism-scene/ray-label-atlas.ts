@@ -21,9 +21,11 @@ export const RAY_LABEL_SECONDARY_HORIZONTAL_PADDING_PX = 5
 /** Dimensões em px CSS dos micro-rótulos retos gravados nas paradas #prisma e #teste. */
 export const STAGE_LABEL_FONT_SIZE_PX = 13
 export const STAGE_LABEL_CAPSULE_HEIGHT_PX = 17
+export const STAGE_LABEL_SECONDARY_FONT_SIZE_PX = 10.5
+export const STAGE_LABEL_SECONDARY_CAPSULE_HEIGHT_PX = 14
 export const STAGE_LABEL_HORIZONTAL_PADDING_PX = 6
 
-export const MAX_GLYPHS_PER_LABEL = 24
+export const MAX_GLYPHS_PER_LABEL = 32
 export const MAX_LABEL_GLYPH_INSTANCES = 400
 
 export type RayLabelGlyphWeight = 'semibold' | 'medium'
@@ -48,7 +50,7 @@ export interface RayLabelGlyphPlacement {
 }
 
 const SEMIBOLD_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-const MEDIUM_CHARACTERS = '0123456789↑↓,%+-·.()'
+const MEDIUM_CHARACTERS = '0123456789↑↓,%+-·.():/•'
 
 const PERCENT_FORMAT = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
@@ -97,9 +99,10 @@ export function composeRayLabelText(asset: string, changePercent: number): { ass
 }
 
 function getCharacterAdvance(character: string, advancePx: number): number {
-  if (character === ',' || character === '.') return advancePx * 0.74
+  if (character === ',' || character === '.' || character === ':') return advancePx * 0.74
   if (character === '(' || character === ')') return advancePx * 0.84
-  if (character === '↑' || character === '↓') return advancePx * 0.96
+  if (character === '/') return advancePx * 0.9
+  if (character === '↑' || character === '↓' || character === '•') return advancePx * 0.96
   return advancePx * 1.05
 }
 

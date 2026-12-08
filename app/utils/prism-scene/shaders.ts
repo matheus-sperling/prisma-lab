@@ -9,7 +9,15 @@ import {
   RULE_PRICE_MIN_V,
   RULE_RSI_MAX_V,
   RULE_RSI_MIN_V,
-  TIMELINE_SLOTS,
+  TEST_HISTORY_BARS,
+  TEST_HISTORY_MAX_U,
+  TEST_HISTORY_MIN_U,
+  TEST_LIVE_CANDLE_U,
+  TEST_LIVE_MAX_U,
+  TEST_LIVE_MIN_U,
+  TEST_LIVE_TRAIL_MAX_U,
+  TEST_ORDER_U,
+  TEST_TICK_SAMPLES,
 } from './stage-ascii'
 
 const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
@@ -604,13 +612,15 @@ uniform float uExitImpactWorldRadius;
 uniform vec2 uExitDirection;
 // Máscara O(1) das etiquetas no feixe: R = recorte da cápsula, G = filamento do raio, BA = eixo codificado.
 uniform sampler2D uLabelMask;
-// Parada do teste (#teste): linha do tempo em ASCII esculpida no leque (DataTexture 30×2 RGBA8).
+// Parada do teste (#teste): Lente do Presente em ASCII no leque (histórico 18×2 + ticks ao vivo 36×1).
 uniform sampler2D uTestData;
+uniform sampler2D uTestTicks;
 uniform vec4 uTestRect;
 uniform vec4 uTestReveal;
 uniform vec4 uTestMetrics;
-uniform vec4 uTestOrderA;
-uniform vec4 uTestOrderB;
+uniform vec4 uTestLens;
+uniform vec4 uTestLiveCandle;
+uniform vec4 uTestLivePulse;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -622,7 +632,15 @@ ${IRIDESCENCE}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
-const float TEST_TIMELINE_SLOTS = ${glslFloat(TIMELINE_SLOTS)};
+const float TEST_HISTORY_COUNT = ${glslFloat(TEST_HISTORY_BARS)};
+const float TEST_TICK_COUNT = ${glslFloat(TEST_TICK_SAMPLES)};
+const float TEST_HISTORY_LEFT_U = ${glslFloat(TEST_HISTORY_MIN_U)};
+const float TEST_HISTORY_RIGHT_U = ${glslFloat(TEST_HISTORY_MAX_U)};
+const float TEST_DEMO_MIN_U = ${glslFloat(TEST_LIVE_MIN_U)};
+const float TEST_DEMO_TRAIL_MAX_U = ${glslFloat(TEST_LIVE_TRAIL_MAX_U)};
+const float TEST_DEMO_CANDLE_U = ${glslFloat(TEST_LIVE_CANDLE_U)};
+const float TEST_DEMO_MAX_U = ${glslFloat(TEST_LIVE_MAX_U)};
+const float TEST_DEMO_ORDER_U = ${glslFloat(TEST_ORDER_U)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
@@ -748,29 +766,67 @@ void main() {
     vLevel = spectrumLevel + labelBridge * labelClear * 0.45;
   }
 
-  // Parada #teste: esculpe a fenda AGORA, os candles de backtest (prata) e os candles vivos da Demo
-  // com anéis de ordem concêntricos diretamente nas células do feixe em O(1).
+  // Parada #teste: Lente do Presente em ASCII O(1) — histórico frio varrido à esquerda, abertura
+  // óptica na fenda AGORA, onda cromática silenciosa em todo o leque e micro-zoom ao vivo à direita.
+  float chartHold = 0.0;
   if (inTestZone) {
-    float nowU = uTestMetrics.x;
-    float slotCount = max(uTestMetrics.y, TEST_TIMELINE_SLOTS);
+    float splitU = uTestMetrics.x;
+    float historyCount = max(uTestMetrics.y, TEST_HISTORY_COUNT);
     float isLive = uTestMetrics.w;
     float historyReveal = uTestReveal.x;
     float nowReveal = uTestReveal.y;
     float demoReveal = uTestReveal.z;
     float orderReveal = uTestReveal.w;
+    float scanU = uTestLens.x;
+    float openEase = uTestLens.y;
+    float lastHistoryCloseV = uTestLens.z;
+    float isScanning = uTestLens.w;
+    float liveOpenV = uTestLiveCandle.x;
+    float liveCloseV = uTestLiveCandle.y;
+    float liveLowV = uTestLiveCandle.z;
+    float liveHighV = uTestLiveCandle.w;
+    float tickFlashSigned = uTestLivePulse.x;
+    float tickWaveAge = uTestLivePulse.y;
+    float orderAge = uTestLivePulse.z;
+    float orderSide = uTestLivePulse.w;
     float cellU = uCell / uTestRect.z;
     float cellV = uCell / uTestRect.w;
 
-    // À esquerda de AGORA, o fundo colorido do feixe acalma para prata/grafite técnico (memória).
-    float bandFadeY = smoothstep(-0.18, 0.08, testLocal.y) * (1.0 - smoothstep(0.92, 1.18, testLocal.y));
-    float pastSide = (1.0 - smoothstep(nowU - 0.03, nowU + 0.01, testLocal.x)) * smoothstep(-0.08, 0.02, testLocal.x);
-    float pastMix = pastSide * bandFadeY * testStrength * historyReveal;
-    float fanLuma = getLuminance(vInk);
-    vInk = mix(vInk, mix(vec3(fanLuma), vec3(0.66, 0.70, 0.78), 0.45), pastMix * 0.84);
-    vLevel *= mix(1.0, 0.07, pastMix);
-    // À direita de AGORA, apaga o miolo do fundo dentro da faixa dos candles para os verdes/vermelhos saltarem.
-    float demoSide = smoothstep(nowU + 0.01, nowU + 0.04, testLocal.x) * (1.0 - smoothstep(0.98, 1.06, testLocal.x));
-    vLevel *= mix(1.0, 0.07, demoSide * bandFadeY * testStrength * demoReveal);
+    // 1. Limpeza interna do retângulo do gráfico (separada da cor do leque ao redor) e proteção ao sopro.
+    float inRectX = smoothstep(-cellU * 3.5, cellU * 1.5, testLocal.x) * (1.0 - smoothstep(1.0 - cellU * 1.5, 1.0 + cellU * 3.5, testLocal.x));
+    float inRectY = smoothstep(-cellV * 3.5, cellV * 1.5, testLocal.y) * (1.0 - smoothstep(1.0 - cellV * 1.5, 1.0 + cellV * 3.5, testLocal.y));
+    float inRectClear = inRectX * inRectY;
+    chartHold = inRectClear * testStrength;
+
+    // 2. Cor do leque inteiro em volta: dessaturada à esquerda de AGORA; à direita, onda cromática
+    // silenciosa começa em 0 quando openEase == 0 e devolve o arco-íris pleno em openEase == 1.
+    float splitScreenX = uTestRect.x + splitU * uTestRect.z;
+    float isRightFan = smoothstep(splitScreenX - uCell * 2.0, splitScreenX + uCell * 2.0, home.x);
+    float rightFraction = clamp((home.x - splitScreenX) / max(1.0, uResolution.x - splitScreenX), 0.0, 1.0);
+    float chromaticWave = smoothstep(rightFraction, rightFraction + 0.22, openEase * 1.22);
+    float desaturationAmount = 0.88 * (1.0 - isRightFan * chromaticWave) * testStrength;
+    float fanLuminance = getLuminance(vInk);
+    vInk = mix(vInk, vec3(fanLuminance * 0.88, fanLuminance * 0.92, fanLuminance), desaturationAmount);
+
+    // Leve clarão na própria frente cromática enquanto a lente abre (só fora do miolo escuro).
+    if (openEase > 0.001 && openEase < 0.995 && isRightFan > 0.01) {
+      float frontOffset = (rightFraction - (openEase * 1.22 - 0.11)) / 0.09;
+      float frontGlow = exp(-frontOffset * frontOffset) * (1.0 - openEase * 0.65) * 0.45 * isRightFan * testStrength * (1.0 - inRectClear);
+      vLevel += frontGlow;
+      vEnergy = clamp(vEnergy + frontGlow * 0.35, 0.0, 1.0);
+    }
+
+    // Cintilar discreto na borda direita do leque a cada negócio real da Binance.
+    if (tickWaveAge >= 0.0 && tickWaveAge < 0.7 && isRightFan > 0.5 && openEase > 0.5) {
+      float rimFactor = smoothstep(0.52, 0.98, rightFraction) * (1.0 - inRectClear);
+      float tickShimmer = exp(-tickWaveAge * 5.2) * rimFactor * testStrength;
+      vec3 shimmerInk = tickFlashSigned >= 0.0 ? vec3(0.48, 0.98, 0.74) : vec3(1.0, 0.50, 0.60);
+      vInk = mix(vInk, shimmerInk, tickShimmer * 0.65);
+      vLevel += tickShimmer * 0.38;
+    }
+
+    // Limpa o miolo atrás da Lente do Presente para as velas e a curva de ticks saltarem nítidas.
+    vLevel *= mix(1.0, 0.06, inRectClear * testStrength);
 
     bool hasArt = false;
     vec3 artInk = vInk;
@@ -779,109 +835,264 @@ void main() {
     vec2 artFlow = vFlow;
     float artLevel = 0.0;
 
-    // 1. Anéis concêntricos ASCII expandindo-se das 2 ordens da conta Demo (cálculo O(1)).
-    if (orderReveal > 0.01 && testLocal.x > nowU && testLocal.x < 1.06 && testLocal.y > -0.04 && testLocal.y < 1.04) {
-      float aspectTest = uTestRect.z / max(uTestRect.w, 1.0);
-      vec2 ringDiffA = (testLocal - uTestOrderA.xy) * vec2(aspectTest, 1.0);
-      float ringDistA = length(ringDiffA);
-      // Anel fixo e discreto em volta de cada ordem: o * no centro é o destaque.
-      float ringRadA = 0.07;
-      float ringBandA = (1.0 - smoothstep(0.0, cellV * 0.9, abs(ringDistA - ringRadA))) * uTestOrderA.w;
+    float apertureTopV = mix(lastHistoryCloseV, 0.88, openEase);
+    float apertureBottomV = mix(lastHistoryCloseV, 0.12, openEase);
 
-      vec2 ringDiffB = (testLocal - uTestOrderB.xy) * vec2(aspectTest, 1.0);
-      float ringDistB = length(ringDiffB);
-      float ringRadB = 0.07;
-      float ringBandB = (1.0 - smoothstep(0.0, cellV * 0.9, abs(ringDistB - ringRadB))) * uTestOrderB.w;
+    // 3. Lado esquerdo (BACKTEST): grade discreta, 18 candles frios monocromáticos, marcas + e scanner.
+    if (historyReveal > 0.01 && testLocal.x >= TEST_HISTORY_LEFT_U - cellU * 0.6 && testLocal.x <= TEST_HISTORY_RIGHT_U + cellU * 0.6 && testLocal.y >= 0.06 && testLocal.y <= 0.94) {
+      float scanLocalU = mix(TEST_HISTORY_LEFT_U, TEST_HISTORY_RIGHT_U, scanU);
+      float scanCellX = floor((uTestRect.x + scanLocalU * uTestRect.z) / uCell);
 
-      if (max(ringBandA, ringBandB) > 0.12) {
-        bool useA = ringBandA >= ringBandB;
-        float ringPower = useA ? ringBandA : ringBandB;
-        vec2 radial = normalize((useA ? ringDiffA : ringDiffB) + vec2(0.0001, 0.0));
-        bool isOrderBuy = (useA ? uTestOrderA.z : uTestOrderB.z) > 0.5;
+      // Grade técnica sutil de pontos em 4 níveis horizontais no lado do histórico.
+      if (mod(cellIndex.x, 3.0) < 0.5 && (
+        abs(testLocal.y - 0.24) < cellV * 0.52
+        || abs(testLocal.y - 0.42) < cellV * 0.52
+        || abs(testLocal.y - 0.60) < cellV * 0.52
+        || abs(testLocal.y - 0.78) < cellV * 0.52
+      )) {
         hasArt = true;
-        artInk = isOrderBuy ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.58, 0.66);
-        artBrightness = 0.4 * ringPower;
-        artEnergy = 0.3;
-        artFlow = vec2(-radial.y, radial.x);
-        artLevel = 0.5 * ringPower * orderReveal;
+        artInk = vec3(0.52, 0.59, 0.70);
+        artBrightness = 0.26;
+        artEnergy = 0.22;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = 0.24 * historyReveal;
+      }
+
+      // Rastro tênue atrás do feixe do scanner enquanto varre o histórico.
+      if (isScanning > 0.5 && testLocal.y >= 0.10 && testLocal.y <= 0.90) {
+        float behindScan = scanLocalU - testLocal.x;
+        if (behindScan > 0.0 && behindScan < 0.075 && mod(cellIndex.x + cellIndex.y, 2.0) < 0.5) {
+          float trailStrength = (1.0 - behindScan / 0.075);
+          hasArt = true;
+          artInk = vec3(0.55, 0.85, 0.96);
+          artBrightness = 0.32;
+          artEnergy = 0.26;
+          artFlow = vec2(0.0, 1.0);
+          artLevel = 0.34 * trailStrength * historyReveal;
+        }
+      }
+
+      // 18 velas históricas fechadas em 1 coluna exata cada (leitura O(1) em uTestData).
+      float historyFraction = clamp((testLocal.x - TEST_HISTORY_LEFT_U) / max(TEST_HISTORY_RIGHT_U - TEST_HISTORY_LEFT_U, 0.001), 0.0, 0.9999);
+      float barIndex = clamp(floor(historyFraction * historyCount), 0.0, historyCount - 1.0);
+      float barTexU = (barIndex + 0.5) / historyCount;
+      float barLocalU = mix(TEST_HISTORY_LEFT_U, TEST_HISTORY_RIGHT_U, barTexU);
+      float barCellX = floor((uTestRect.x + barLocalU * uTestRect.z) / uCell);
+      if (abs(cellIndex.x - barCellX) < 0.5) {
+        vec4 barGeometry = texture2D(uTestData, vec2(barTexU, 0.25));
+        vec4 barMetadata = texture2D(uTestData, vec2(barTexU, 0.75));
+        if (barMetadata.r > 0.5) {
+          bool isFirstScan = openEase < 0.001;
+          bool isScanned = !isFirstScan || (barLocalU <= scanLocalU + cellU * 0.8);
+          bool isNearScan = isScanning > 0.5 && abs(barLocalU - scanLocalU) < 0.04;
+          float bodyLow = barGeometry.r;
+          float bodyHigh = barGeometry.g;
+          float bodyCenter = (bodyLow + bodyHigh) * 0.5;
+          float bodyHalf = max((bodyHigh - bodyLow) * 0.5 + cellV * 0.32, cellV * 0.52);
+          float wickLow = barGeometry.b;
+          float wickHigh = barGeometry.a;
+
+          if (abs(testLocal.y - bodyCenter) <= bodyHalf) {
+            hasArt = true;
+            artInk = isNearScan ? vec3(0.80, 0.94, 1.0) : (isScanned ? vec3(0.68, 0.76, 0.86) : vec3(0.46, 0.52, 0.62));
+            artBrightness = isNearScan ? 2.6 : 1.5;
+            artEnergy = 0.58;
+            artFlow = vec2(0.0, 1.0);
+            artLevel = (isNearScan ? 1.42 : (isScanned ? 0.94 : 0.30)) * historyReveal;
+          }
+          else if (testLocal.y >= wickLow - cellV * 0.35 && testLocal.y <= wickHigh + cellV * 0.35) {
+            hasArt = true;
+            artInk = isNearScan ? vec3(0.72, 0.88, 0.98) : (isScanned ? vec3(0.56, 0.64, 0.74) : vec3(0.42, 0.47, 0.55));
+            artBrightness = 0.40;
+            artEnergy = 0.54;
+            artFlow = vec2(0.0, 1.0);
+            artLevel = (isNearScan ? 0.92 : (isScanned ? 0.54 : 0.20)) * historyReveal;
+          }
+
+          // Marcas históricas + em ciano/lilás (reveladas assim que o scanner cruza a vela).
+          if (barMetadata.a > 0.25 && isScanned) {
+            bool isBuyMark = barMetadata.a < 0.75;
+            float markY = isBuyMark ? clamp(wickLow - 0.07, 0.09, 0.90) : clamp(wickHigh + 0.07, 0.09, 0.90);
+            float markCellY = floor((uTestRect.y + markY * uTestRect.w) / uCell);
+            if (abs(cellIndex.y - markCellY) < 0.5) {
+              hasArt = true;
+              artInk = isBuyMark ? vec3(0.52, 0.85, 0.95) : vec3(0.78, 0.66, 0.90);
+              artBrightness = 0.92;
+              artEnergy = 0.84;
+              artFlow = vec2(1.0, 0.0);
+              artLevel = (isNearScan ? 1.48 : 0.76) * historyReveal;
+            }
+          }
+        }
+      }
+
+      // Feixe vertical do scanner (por cima das velas históricas enquanto varre).
+      if (isScanning > 0.5 && abs(cellIndex.x - scanCellX) < 0.5 && testLocal.y >= 0.10 && testLocal.y <= 0.90) {
+        hasArt = true;
+        artInk = vec3(0.70, 0.91, 1.0);
+        artBrightness = 1.05;
+        artEnergy = 0.60;
+        artFlow = vec2(0.0, 1.0);
+        artLevel = 1.25 * historyReveal;
       }
     }
 
-    // 2. Fenda vertical luminosa AGORA cravada em exatamente 1 coluna de células.
-    float nowCellX = floor((uTestRect.x + nowU * uTestRect.z) / uCell);
-    if (nowReveal > 0.01 && abs(cellIndex.x - nowCellX) < 0.5 && testLocal.y >= 0.08 && testLocal.y <= 0.94) {
+    // 4. Fenda vertical AGORA cravada em 1 coluna exata + nó óptico na altura do último fechamento.
+    float nowCellX = floor((uTestRect.x + splitU * uTestRect.z) / uCell);
+    float lastCloseCellY = floor((uTestRect.y + lastHistoryCloseV * uTestRect.w) / uCell);
+    if (nowReveal > 0.01 && abs(cellIndex.x - nowCellX) < 0.5 && testLocal.y >= 0.09 && testLocal.y <= 0.92) {
+      bool isOriginNode = openEase > 0.05 && abs(cellIndex.y - lastCloseCellY) < 1.2;
       bool isDash = mod(cellIndex.y, 2.0) < 0.5;
       hasArt = true;
-      artInk = vec3(0.96, 0.98, 1.0);
-      artBrightness = isDash ? 0.95 : 0.58;
-      artEnergy = isDash ? 0.62 : 0.32;
-      artFlow = vec2(0.0, 1.0);
-      artLevel = (isDash ? 1.48 : 0.78) * nowReveal;
+      artInk = isOriginNode ? vec3(0.74, 0.95, 0.44) : vec3(0.93, 0.96, 1.0);
+      artBrightness = isOriginNode ? 1.0 : (isDash ? 0.92 : 0.50);
+      artEnergy = isOriginNode ? 0.84 : (isDash ? 0.60 : 0.30);
+      artFlow = isOriginNode ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+      float openLift = mix(0.45, 1.0, openEase);
+      artLevel = (isOriginNode ? 1.55 : (isDash ? 1.28 : 0.58) * openLift) * nowReveal;
     }
 
-    // 3. Candles ASCII alinhados a 1 coluna exata por vela e marcadores * nítidos (sem blocos 2×2).
-    if (testLocal.x >= 0.0 && testLocal.x < 1.0 && testLocal.y >= 0.02 && testLocal.y <= 0.96) {
-      float slotPos = testLocal.x * slotCount;
-      float slotIndex = clamp(floor(slotPos), 0.0, slotCount - 1.0);
-      float slotU = (slotIndex + 0.5) / slotCount;
-      float slotCenterCellX = floor((uTestRect.x + slotU * uTestRect.z) / uCell);
-      float dxCell = abs(cellIndex.x - slotCenterCellX);
-      vec4 barGeo = texture2D(uTestData, vec2(slotU, 0.25));
-      vec4 barMeta = texture2D(uTestData, vec2(slotU, 0.75));
-      if (barMeta.r > 0.5 && dxCell < 0.5) {
-        bool isUp = barMeta.g > 0.5;
-        bool isDemo = barMeta.b > 0.5;
-        bool isForming = isDemo && slotIndex >= slotCount - 1.5;
-        float barGate = isDemo
-          ? smoothstep(0.0, 0.35, demoReveal * 1.35 - (slotIndex - (slotCount - 6.0)) / 6.0 * 0.55)
-          : smoothstep(0.0, 0.35, historyReveal * 1.35 - (slotIndex / max(slotCount - 8.0, 1.0)) * 0.55);
+    // 5. Hastes ópticas contínuas (/ e \) abrindo a lente a partir do último preço histórico em AGORA
+    // (distância euclidiana real até cada segmento em px do buffer para nunca abrir buracos em inclinações íngremes).
+    float demoGate = demoReveal * openEase;
+    if (demoGate > 0.01 && testLocal.x > splitU + cellU * 0.4 && testLocal.x <= TEST_DEMO_MIN_U + cellU * 0.5) {
+      vec2 rayOriginPx = uTestRect.xy + vec2(splitU, lastHistoryCloseV) * uTestRect.zw;
+      vec2 upperEndPx = uTestRect.xy + vec2(TEST_DEMO_MIN_U, apertureTopV) * uTestRect.zw;
+      vec2 lowerEndPx = uTestRect.xy + vec2(TEST_DEMO_MIN_U, apertureBottomV) * uTestRect.zw;
+      vec2 upperSegment = upperEndPx - rayOriginPx;
+      vec2 lowerSegment = lowerEndPx - rayOriginPx;
+      float upperFraction = clamp(dot(home - rayOriginPx, upperSegment) / max(dot(upperSegment, upperSegment), 1.0), 0.0, 1.0);
+      float lowerFraction = clamp(dot(home - rayOriginPx, lowerSegment) / max(dot(lowerSegment, lowerSegment), 1.0), 0.0, 1.0);
+      float upperDistance = length((home - rayOriginPx) - upperSegment * upperFraction);
+      float lowerDistance = length((home - rayOriginPx) - lowerSegment * lowerFraction);
+      if (upperFraction <= openEase * 1.15 && upperDistance < uCell * 0.62) {
+        hasArt = true;
+        artInk = vec3(0.72, 0.92, 0.44);
+        artBrightness = 0.95;
+        artEnergy = 0.60;
+        artFlow = normalize(upperSegment + vec2(0.0001, 0.0));
+        artLevel = 0.92 * demoGate;
+      }
+      else if (lowerFraction <= openEase * 1.15 && lowerDistance < uCell * 0.62) {
+        hasArt = true;
+        artInk = vec3(0.72, 0.92, 0.44);
+        artBrightness = 0.95;
+        artEnergy = 0.60;
+        artFlow = normalize(lowerSegment + vec2(0.0001, 0.0));
+        artLevel = 0.92 * demoGate;
+      }
+    }
 
-        float bodyLow = barGeo.r;
-        float bodyHigh = barGeo.g + (isForming && isLive > 0.5 ? sin(uTime * 2.6) * 0.042 : 0.0);
-        float wickLow = barGeo.b;
-        float wickHigh = max(barGeo.a, bodyHigh + 0.02);
+    // 6. Câmara ampliada ao vivo (DEMO): recortada verticalmente pelo diafragma [apertureBottomV..apertureTopV].
+    if (
+      demoGate > 0.01
+      && testLocal.x >= TEST_DEMO_MIN_U - cellU * 0.5
+      && testLocal.x <= TEST_DEMO_MAX_U + cellU * 0.5
+      && testLocal.y >= apertureBottomV
+      && testLocal.y <= apertureTopV
+    ) {
+      float headCellX = floor((uTestRect.x + TEST_DEMO_TRAIL_MAX_U * uTestRect.z) / uCell);
+      float headCellY = floor((uTestRect.y + liveCloseV * uTestRect.w) / uCell);
 
-        if (barGate > 0.02 && testLocal.y >= bodyLow - cellV * 0.35 && testLocal.y <= bodyHigh + cellV * 0.35) {
+      // 6a. Laser horizontal vivo alinhado à linha exata da mira * (nunca some entre linhas da grade).
+      if (abs(cellIndex.y - headCellY) < 0.5 && mod(cellIndex.x, 2.0) < 0.5) {
+        hasArt = true;
+        artInk = tickFlashSigned > 0.12
+          ? vec3(0.49, 0.98, 0.72)
+          : (tickFlashSigned < -0.12 ? vec3(1.0, 0.52, 0.60) : vec3(0.72, 0.90, 0.42));
+        artBrightness = 0.36;
+        artEnergy = 0.28;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = (abs(tickFlashSigned) > 0.12 ? 0.68 : 0.42) * demoGate;
+      }
+
+      // 6b. Curva contínua dos 36 negócios/ticks reais em O(1) (interpolação horizontal de 2 texels).
+      if (testLocal.x >= TEST_DEMO_MIN_U && testLocal.x <= TEST_DEMO_TRAIL_MAX_U) {
+        float trailU = clamp((testLocal.x - TEST_DEMO_MIN_U) / max(TEST_DEMO_TRAIL_MAX_U - TEST_DEMO_MIN_U, 0.001), 0.0, 1.0);
+        float tickPosition = trailU * (TEST_TICK_COUNT - 1.0);
+        float tickColumnA = floor(tickPosition);
+        float tickColumnB = min(tickColumnA + 1.0, TEST_TICK_COUNT - 1.0);
+        float tickBlend = tickPosition - tickColumnA;
+        vec4 tickDataA = texture2D(uTestTicks, vec2((tickColumnA + 0.5) / TEST_TICK_COUNT, 0.5));
+        vec4 tickDataB = texture2D(uTestTicks, vec2((tickColumnB + 0.5) / TEST_TICK_COUNT, 0.5));
+        vec4 tickData = mix(tickDataA, tickDataB, tickBlend);
+        float tickV = tickData.r;
+        float tickSlope = (tickData.g - 0.5) * 2.0;
+        float isAboveOpen = tickData.b;
+        if (abs(testLocal.y - tickV) < cellV * (0.64 + abs(tickSlope) * 0.42)) {
           hasArt = true;
-          // Corpo: traço vertical grosso (brilho > 1 só engrossa o traço); pavio: traço fino.
-          // Backtest em verde e vermelho apagados; a Demo, viva, salta mais.
-          if (!isDemo) {
-            artInk = isUp ? vec3(0.62, 0.86, 0.74) : vec3(0.90, 0.60, 0.66);
-            artBrightness = 4.5;
-            artEnergy = 0.62;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = 1.0 * barGate;
-          }
-          else {
-            artInk = isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.94, 0.72) : vec3(1.0, 0.56, 0.64));
-            artBrightness = 4.5;
-            artEnergy = 0.62;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = 1.5 * barGate;
-          }
+          artInk = mix(vec3(1.0, 0.52, 0.60), vec3(0.45, 0.96, 0.70), isAboveOpen);
+          artBrightness = 1.65;
+          artEnergy = 0.64;
+          artFlow = normalize(vec2(1.0, tickSlope));
+          artLevel = (0.58 + 0.92 * trailU) * demoGate;
         }
-        else if (barGate > 0.02 && testLocal.y >= wickLow - cellV * 0.35 && testLocal.y <= wickHigh + cellV * 0.35) {
+      }
+
+      // 6c. Mira pulsante * na ponta viva dos ticks.
+      if (abs(cellIndex.x - headCellX) < 0.5 && abs(cellIndex.y - headCellY) < 0.5) {
+        hasArt = true;
+        artInk = vec3(0.86, 1.0, 0.56);
+        artBrightness = 1.0;
+        artEnergy = 0.95;
+        artFlow = vec2(1.0, 0.0);
+        artLevel = (1.52 + 0.30 * sin(uTime * 5.0) * isLive) * demoGate;
+      }
+
+      // 6d. Candle real de 1 minuto em formação (corpo largo de 3 colunas com altura mínima de 1 linha mesmo em doji).
+      float candleCellX = floor((uTestRect.x + TEST_DEMO_CANDLE_U * uTestRect.z) / uCell);
+      float dxCandle = abs(cellIndex.x - candleCellX);
+      if (dxCandle <= 1.2) {
+        float liveBodyLow = min(liveOpenV, liveCloseV);
+        float liveBodyHigh = max(liveOpenV, liveCloseV);
+        float liveBodyCenter = (liveBodyLow + liveBodyHigh) * 0.5;
+        float liveBodyHalf = max((liveBodyHigh - liveBodyLow) * 0.5 + cellV * 0.35, cellV * 0.55);
+        bool isLiveUp = liveCloseV >= liveOpenV;
+        if (abs(testLocal.y - liveBodyCenter) <= liveBodyHalf) {
           hasArt = true;
-          artInk = !isDemo ? (isUp ? vec3(0.56, 0.74, 0.66) : vec3(0.78, 0.56, 0.62)) : (isForming ? vec3(0.76, 0.97, 0.46) : (isUp ? vec3(0.47, 0.90, 0.68) : vec3(1.0, 0.56, 0.64)));
-          artBrightness = 0.5;
-          artEnergy = 0.56;
+          artInk = isLiveUp ? vec3(0.56, 0.98, 0.64) : vec3(1.0, 0.50, 0.58);
+          artBrightness = 4.5;
+          artEnergy = 0.62;
           artFlow = vec2(0.0, 1.0);
-          artLevel = (isDemo ? 1.0 : 0.7) * barGate;
+          artLevel = (dxCandle < 0.5 ? 1.62 : 1.32) * demoGate;
         }
+        else if (dxCandle < 0.5 && testLocal.y >= liveLowV - cellV * 0.35 && testLocal.y <= liveHighV + cellV * 0.35) {
+          hasArt = true;
+          artInk = isLiveUp ? vec3(0.46, 0.94, 0.70) : vec3(1.0, 0.52, 0.60);
+          artBrightness = 0.62;
+          artEnergy = 0.58;
+          artFlow = vec2(0.0, 1.0);
+          artLevel = 1.08 * demoGate;
+        }
+      }
 
-        // Marcador * exato em 1 célula (sem blocos duplicados) para sinais de backtest e ordens Demo.
-        if (barMeta.a > 0.25) {
-          bool isBuyMark = barMeta.a < 0.75;
-          float markY = isBuyMark ? clamp(wickLow - 0.075, 0.08, 0.90) : clamp(wickHigh + 0.075, 0.08, 0.90);
-          float markCellY = floor((uTestRect.y + markY * uTestRect.w) / uCell);
-          float markGate = isDemo ? orderReveal : historyReveal;
-          if (markGate > 0.02 && abs(cellIndex.y - markCellY) < 0.5) {
+      // 6e. Retículo limpo de confirmação de ordem Demo (| * | fechando em foco, sem explosão).
+      if (orderAge >= 0.0 && orderAge < 2.6 && orderReveal > 0.01) {
+        float orderFade = smoothstep(0.0, 0.18, orderAge) * (1.0 - smoothstep(1.9, 2.6, orderAge)) * orderReveal * demoGate;
+        if (orderFade > 0.01) {
+          bool isOrderBuy = orderSide > 0.5;
+          float orderV = clamp(isOrderBuy ? liveCloseV - 0.14 : liveCloseV + 0.14, 0.28, 0.72);
+          float orderCellX = floor((uTestRect.x + TEST_DEMO_ORDER_U * uTestRect.z) / uCell);
+          float orderCellY = floor((uTestRect.y + orderV * uTestRect.w) / uCell);
+          vec3 orderInk = isOrderBuy ? vec3(0.48, 0.98, 0.74) : vec3(1.0, 0.54, 0.64);
+          float dxOrder = abs(cellIndex.x - orderCellX);
+          float dyOrder = abs(cellIndex.y - orderCellY);
+          float pinchCells = 1.6 + 2.2 * exp(-orderAge / 0.14);
+          if (dxOrder < 0.5 && dyOrder < 0.5) {
             hasArt = true;
-            artInk = isBuyMark ? vec3(0.48, 0.98, 0.74) : vec3(1.0, 0.56, 0.66);
+            artInk = orderInk;
             artBrightness = 1.0;
             artEnergy = 0.95;
             artFlow = vec2(1.0, 0.0);
-            artLevel = 1.78 * markGate;
+            artLevel = 1.78 * orderFade;
+          }
+          else if (abs(dxOrder - pinchCells) < 0.55 && dyOrder < 0.5) {
+            hasArt = true;
+            artInk = orderInk;
+            artBrightness = 1.15;
+            artEnergy = 0.60;
+            artFlow = vec2(0.0, 1.0);
+            artLevel = 1.32 * orderFade;
           }
         }
       }
@@ -903,8 +1114,8 @@ void main() {
   }
 
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
-  vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
-  vec2 screen = home + state.xy;
+  vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0) * (1.0 - chartHold);
+  vec2 screen = home + state.xy * (1.0 - chartHold);
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }

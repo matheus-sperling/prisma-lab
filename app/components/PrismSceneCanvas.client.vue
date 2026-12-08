@@ -4,7 +4,7 @@
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene, SceneMarks } from '~/utils/prism-scene/engine'
 import type { CandleInput } from '~/utils/prism-scene/model'
-import type { StageRevealPatch } from '~/utils/prism-scene/stage-ascii'
+import type { StageRevealPatch, TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
 
 // rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
 // rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
@@ -14,6 +14,7 @@ const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
 let pendingStageReveal: StageRevealPatch | null = null
+let pendingTestMarket: TestLiveMarketSnapshot | null = null
 let isUnmounted = false
 
 function hasWebgl2() {
@@ -33,6 +34,7 @@ onMounted(async () => {
     scene.setRayChanges(props.rayChanges)
     scene.setRayCandles(props.rayCandles)
     if (pendingStageReveal) scene.setStageReveal(pendingStageReveal)
+    if (pendingTestMarket) scene.setTestMarket(pendingTestMarket)
     scene.attach(host.value)
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
     document.documentElement.addEventListener('pointerleave', handlePointerLeave)
@@ -57,6 +59,10 @@ defineExpose({
   setStageReveal: (patch: StageRevealPatch) => {
     pendingStageReveal = pendingStageReveal ? { ...pendingStageReveal, ...patch } : { ...patch }
     scene?.setStageReveal(patch)
+  },
+  setTestMarket: (snapshot: TestLiveMarketSnapshot) => {
+    pendingTestMarket = snapshot
+    scene?.setTestMarket(snapshot)
   },
 })
 

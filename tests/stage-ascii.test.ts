@@ -17,6 +17,7 @@ import {
   DEFAULT_STAGE_REVEAL,
   HIDDEN_RULE_REVEAL,
   HIDDEN_TEST_REVEAL,
+  IDLE_TEST_PLAYBACK,
   RULE_DATA_ROWS,
   RULE_BURST_DURATION_SECONDS,
   RULE_BURST_SPEED_PX,
@@ -29,21 +30,37 @@ import {
   RULE_RSI_THRESHOLD,
   RULE_ZONE_OVERBOUGHT,
   RULE_ZONE_OVERSOLD,
-  TIMELINE_DATA_ROWS,
-  TIMELINE_DEMO_BARS,
-  TIMELINE_HISTORY_BARS,
-  TIMELINE_NOW_U,
-  TIMELINE_SLOTS,
+  STILL_TEST_PLAYBACK,
+  TEST_HISTORY_BARS,
+  TEST_HISTORY_ROWS,
+  TEST_LENS_OPEN_SECONDS,
+  TEST_LENS_RESWEEP_START_SECONDS,
+  TEST_LENS_SCAN_SECONDS,
+  TEST_ORDER_DURATION_SECONDS,
+  TEST_ORDER_FIRST_DELAY_SECONDS,
+  TEST_ORDER_PERIOD_SECONDS,
+  TEST_SPLIT_U,
+  TEST_TICK_SAMPLES,
   composeBeamAsciiRect,
   composeExampleCloses,
+  composeFallbackTestMarket,
   composeInitialStageReveal,
   composePrismAsciiRect,
   composeRuleAsciiData,
-  composeTestTimelineAsciiData,
+  composeTestLensAsciiData,
+  composeTestLensLabels,
+  formatTestLivePriceLabel,
   getRuleBurst,
   getRulePlaybackFrame,
+  getTestLensPlaybackFrame,
   type ScreenPoint,
+  type TestLiveMarketSnapshot,
 } from '../app/utils/prism-scene/stage-ascii'
+import {
+  STAGE_LABEL_FONT_SIZE_PX,
+  STAGE_LABEL_SECONDARY_FONT_SIZE_PX,
+  composeStageLabelGlyphs,
+} from '../app/utils/prism-scene/ray-label-atlas'
 
 function projectPoint(point: Vector3, pose: CameraPose, width: number, height: number): ScreenPoint {
   const aspect = width / height
@@ -236,44 +253,224 @@ describe('explosão de grãos a cada sinal (#prisma)', () => {
   })
 })
 
-describe('dados ASCII da linha do tempo (#teste)', () => {
-  it('codifica 22 candles históricos, 2 slots de vão no AGORA e 6 candles Demo em textura 30×2 RGBA8', () => {
-    const timeline = composeTestTimelineAsciiData()
-    expect(timeline.width).toBe(TIMELINE_SLOTS)
-    expect(timeline.height).toBe(TIMELINE_DATA_ROWS)
-    expect(timeline.texels.length).toBe(TIMELINE_SLOTS * TIMELINE_DATA_ROWS * 4)
-    expect(timeline.nowU).toBeCloseTo(TIMELINE_NOW_U, 6)
+describe('dados ASCII da Lente do Presente (#teste)', () => {
+  it('gera fallback determinístico com 18 candles históricos, 36 ticks e sem preço inventado', () => {
+    const fallback = composeFallbackTestMarket()
+    expect(fallback.isLiveConnected).toBe(false)
+    expect(fallback.historyCandles).toHaveLength(TEST_HISTORY_BARS)
+    expect(fallback.ticks).toHaveLength(TEST_TICK_SAMPLES)
+    expect(fallback).toEqual(composeFallbackTestMarket())
 
-    for (let slot = 0; slot < TIMELINE_SLOTS; slot++) {
+    const lens = composeTestLensAsciiData()
+    expect(lens.historyWidth).toBe(TEST_HISTORY_BARS)
+    expect(lens.historyHeight).toBe(TEST_HISTORY_ROWS)
+    expect(lens.historyTexels.length).toBe(TEST_HISTORY_BARS * TEST_HISTORY_ROWS * 4)
+    expect(lens.tickWidth).toBe(TEST_TICK_SAMPLES)
+    expect(lens.tickTexels.length).toBe(TEST_TICK_SAMPLES * 4)
+    expect(lens.splitU).toBeCloseTo(TEST_SPLIT_U, 6)
+    expect(lens.isLiveConnected).toBe(false)
+    expect(lens.livePrice).toBeNull()
+    expect(lens.lastHistoryCloseV).toBeGreaterThanOrEqual(0.14)
+    expect(lens.lastHistoryCloseV).toBeLessThanOrEqual(0.86)
+
+    let markCount = 0
+    for (let slot = 0; slot < TEST_HISTORY_BARS; slot++) {
       const row0 = slot * 4
-      const row1 = (TIMELINE_SLOTS + slot) * 4
-      const isGap = slot >= TIMELINE_HISTORY_BARS && slot < TIMELINE_SLOTS - TIMELINE_DEMO_BARS
-      if (isGap) {
-        expect(Array.from(timeline.texels.slice(row0, row0 + 4))).toEqual([0, 0, 0, 0])
-        expect(Array.from(timeline.texels.slice(row1, row1 + 4))).toEqual([0, 0, 0, 0])
-        continue
-      }
-      const bodyBottom = timeline.texels[row0]! / 255
-      const bodyTop = timeline.texels[row0 + 1]! / 255
-      const wickBottom = timeline.texels[row0 + 2]! / 255
-      const wickTop = timeline.texels[row0 + 3]! / 255
-      expect(timeline.texels[row1]).toBe(255)
-      expect(timeline.texels[row1 + 2]).toBe(slot >= TIMELINE_SLOTS - TIMELINE_DEMO_BARS ? 255 : 0)
-      expect(wickBottom).toBeGreaterThanOrEqual(0.08)
-      expect(wickTop).toBeLessThanOrEqual(0.92)
+      const row1 = (TEST_HISTORY_BARS + slot) * 4
+      const bodyBottom = lens.historyTexels[row0]! / 255
+      const bodyTop = lens.historyTexels[row0 + 1]! / 255
+      const wickBottom = lens.historyTexels[row0 + 2]! / 255
+      const wickTop = lens.historyTexels[row0 + 3]! / 255
+      expect(lens.historyTexels[row1]).toBe(255)
+      expect(wickBottom).toBeGreaterThanOrEqual(0.10)
+      expect(wickTop).toBeLessThanOrEqual(0.90)
       expect(bodyBottom).toBeGreaterThanOrEqual(wickBottom - 0.01)
       expect(bodyTop).toBeLessThanOrEqual(wickTop + 0.01)
       expect(bodyTop).toBeGreaterThan(bodyBottom)
+      const markCode = lens.historyTexels[row1 + 3]!
+      expect([0, 128, 255]).toContain(markCode)
+      if (markCode > 0) markCount++
     }
+    expect(markCount).toBeGreaterThanOrEqual(2)
+    expect(markCount).toBeLessThanOrEqual(4)
 
-    expect(timeline.demoOrders).toHaveLength(2)
-    for (const order of timeline.demoOrders) {
-      expect(order.u).toBeGreaterThan(timeline.nowU)
-      expect(order.u).toBeLessThan(1)
-      expect(order.v).toBeGreaterThanOrEqual(0.08)
-      expect(order.v).toBeLessThanOrEqual(0.90)
+    for (let tick = 0; tick < TEST_TICK_SAMPLES; tick++) {
+      const offset = tick * 4
+      const tickNorm = lens.tickTexels[offset]! / 255
+      expect(tickNorm).toBeGreaterThanOrEqual(0.14)
+      expect(tickNorm).toBeLessThanOrEqual(0.86)
+      expect(lens.tickTexels[offset + 3]).toBe(255)
     }
-    expect(timeline.labels.map(item => item.text)).toEqual(['BACKTEST', 'AGORA', 'DEMO'])
+  })
+
+  it('mantém micro-escala estável e centrada quando todos os 36 ticks e o candle atual estão parados no mesmo preço', () => {
+    const fallback = composeFallbackTestMarket()
+    const flatPrice = 96000
+    const flatSnapshot: TestLiveMarketSnapshot = {
+      isLiveConnected: true,
+      historyCandles: fallback.historyCandles,
+      liveCandle: {
+        open: flatPrice,
+        high: flatPrice,
+        low: flatPrice,
+        close: flatPrice,
+        openTime: 1_700_000_000_000,
+        closeTime: 1_700_000_059_999,
+      },
+      ticks: Array.from({ length: TEST_TICK_SAMPLES }, () => flatPrice),
+      lastTickDirection: 0,
+      lastTickTime: 1_700_000_010_000,
+    }
+    const lens = composeTestLensAsciiData(flatSnapshot)
+    expect(lens.isLiveConnected).toBe(true)
+    expect(lens.livePrice).toBe(flatPrice)
+    expect(Number.isFinite(lens.liveCandleNorm.closeV)).toBe(true)
+    expect(lens.liveCandleNorm.closeV).toBeCloseTo(0.5, 1)
+    expect(lens.liveCandleNorm.highV).toBeGreaterThan(lens.liveCandleNorm.lowV)
+    for (let tick = 0; tick < TEST_TICK_SAMPLES; tick++) {
+      const tickNorm = lens.tickTexels[tick * 4]! / 255
+      expect(tickNorm).toBeCloseTo(0.5, 1)
+    }
+  })
+
+  it('desacelera o scanner até AGORA, abre a lente sem apagar a direita no re-sweep e alterna ordens Demo', () => {
+    expect(IDLE_TEST_PLAYBACK).toMatchObject({ scanU: 0, isScanning: false, openEase: 0, orderAge: -1 })
+    expect(STILL_TEST_PLAYBACK.openEase).toBe(1)
+    expect(STILL_TEST_PLAYBACK.isScanning).toBe(false)
+    expect(STILL_TEST_PLAYBACK.orderAge).toBeGreaterThan(0)
+
+    const start = getTestLensPlaybackFrame(0)
+    expect(start).toMatchObject({ scanU: 0, isScanning: true, isFirstScan: true, openEase: 0, chromaticFront: 0, orderAge: -1 })
+
+    const halfScan = getTestLensPlaybackFrame(TEST_LENS_SCAN_SECONDS * 0.5)
+    expect(halfScan.isScanning).toBe(true)
+    expect(halfScan.isFirstScan).toBe(true)
+    // easeOutCubic(0.5) = 0.875: avança rápido no início e freia perto de AGORA.
+    expect(halfScan.scanU).toBeCloseTo(0.875, 4)
+    expect(halfScan.openEase).toBe(0)
+
+    const midOpen = getTestLensPlaybackFrame(TEST_LENS_SCAN_SECONDS + TEST_LENS_OPEN_SECONDS * 0.5)
+    expect(midOpen.isScanning).toBe(false)
+    expect(midOpen.openEase).toBeGreaterThan(0.9)
+    expect(midOpen.chromaticFront).toBeGreaterThan(1.0)
+
+    const duringResweep = getTestLensPlaybackFrame(TEST_LENS_RESWEEP_START_SECONDS + 0.5)
+    expect(duringResweep.isScanning).toBe(true)
+    expect(duringResweep.isFirstScan).toBe(false)
+    expect(duringResweep.openEase).toBe(1)
+
+    const firstOrderStart = TEST_LENS_SCAN_SECONDS + TEST_ORDER_FIRST_DELAY_SECONDS
+    const firstOrder = getTestLensPlaybackFrame(firstOrderStart + 0.25)
+    expect(firstOrder.orderAge).toBeCloseTo(0.25, 4)
+    expect(firstOrder.orderSide).toBe('buy')
+
+    const afterFirstOrder = getTestLensPlaybackFrame(firstOrderStart + TEST_ORDER_DURATION_SECONDS + 0.1)
+    expect(afterFirstOrder.orderAge).toBe(-1)
+
+    const secondOrder = getTestLensPlaybackFrame(firstOrderStart + TEST_ORDER_PERIOD_SECONDS + 0.25)
+    expect(secondOrder.orderAge).toBeCloseTo(0.25, 4)
+    expect(secondOrder.orderSide).toBe('sell')
+
+    expect(getTestLensPlaybackFrame(Number.NaN).scanU).toBe(0)
+    expect(getTestLensPlaybackFrame(-4).openEase).toBe(0)
+  })
+
+  it('formata o preço ao vivo, omite CONECTANDO em movimento reduzido e cabe sem colisão em 1024×768', () => {
+    const closeTime = 1_700_000_042_000
+    const nowTime = 1_700_000_000_000
+    expect(formatTestLivePriceLabel(96418.2, closeTime, nowTime, false)).toBe('BTC 96.418,20 · 00:42')
+    expect(formatTestLivePriceLabel(96418.2, closeTime, nowTime, true)).toBe('BTC 96.418,20')
+    expect(formatTestLivePriceLabel(96418.2, nowTime - 5000, nowTime, false)).toBe('BTC 96.418,20 · 00:00')
+    expect(formatTestLivePriceLabel(96418.2, nowTime + 95_000, nowTime, false)).toBe('BTC 96.418,20 · 00:59')
+
+    const reducedLabels = composeTestLensLabels({
+      isLiveConnected: false,
+      isReduced: true,
+      isCompact: false,
+      livePrice: null,
+      liveCloseTime: closeTime,
+      nowMs: nowTime,
+      tickFlashSigned: 0,
+      openEase: 1,
+      orderAge: STILL_TEST_PLAYBACK.orderAge,
+      orderSide: STILL_TEST_PLAYBACK.orderSide,
+      liveCloseV: 0.52,
+    })
+    expect(reducedLabels.map(item => item.text)).toEqual(['BACKTEST', 'AGORA', 'DEMO', 'COMPRA · DEMO'])
+
+    const offlineLabels = composeTestLensLabels({
+      isLiveConnected: false,
+      isReduced: false,
+      isCompact: false,
+      livePrice: null,
+      liveCloseTime: closeTime,
+      nowMs: nowTime,
+      tickFlashSigned: 0,
+      openEase: 1,
+      orderAge: -1,
+      orderSide: 'buy',
+      liveCloseV: 0.5,
+    })
+    expect(offlineLabels.some(item => item.text === 'CONECTANDO BINANCE')).toBe(true)
+    expect(offlineLabels.every(item => !/\d/.test(item.text))).toBe(true)
+
+    const liveLabels = composeTestLensLabels({
+      isLiveConnected: true,
+      isReduced: false,
+      isCompact: false,
+      livePrice: 96418.2,
+      liveCloseTime: closeTime,
+      nowMs: nowTime,
+      tickFlashSigned: 0.8,
+      openEase: 1,
+      orderAge: 0.4,
+      orderSide: 'sell',
+      liveCloseV: 0.45,
+    })
+    expect(liveLabels.map(item => item.text)).toEqual([
+      'BACKTEST',
+      'AGORA',
+      '• DEMO · AO VIVO',
+      'BTC 96.418,20 · 00:42',
+      'VENDA · DEMO',
+    ])
+    const priceSpec = liveLabels.find(item => item.text.startsWith('BTC'))!
+    expect(priceSpec.size).toBe('secondary')
+    expect(priceSpec.tone).toBe('green')
+    const orderSpec = liveLabels.find(item => item.text === 'VENDA · DEMO')!
+    expect(orderSpec.size).toBe('secondary')
+    expect(orderSpec.revealKey).toBe('order')
+
+    // Orçamento horizontal em 1024×768 (palco ~460,8 px): BTC ... nunca encosta em AGORA.
+    const stageWidthPx = 460.8
+    const advanceRatio = 0.62
+    const agoraBox = composeStageLabelGlyphs('AGORA', STAGE_LABEL_FONT_SIZE_PX * advanceRatio, 'center')
+    const priceBox = composeStageLabelGlyphs(priceSpec.text, STAGE_LABEL_SECONDARY_FONT_SIZE_PX * advanceRatio, 'right')
+    const agoraRightPx = TEST_SPLIT_U * stageWidthPx + agoraBox.capsuleWidthPx * 0.5
+    const priceLeftPx = priceSpec.u * stageWidthPx - priceBox.capsuleWidthPx
+    expect(priceLeftPx - agoraRightPx).toBeGreaterThan(30)
+
+    // Modo compacto (768 px, palco ~345,6 px): rótulo desconectado encurta para CONECTANDO e mantém folga contra AGORA.
+    const compactOfflineLabels = composeTestLensLabels({
+      isLiveConnected: false,
+      isReduced: false,
+      isCompact: true,
+      livePrice: null,
+      liveCloseTime: closeTime,
+      nowMs: nowTime,
+      tickFlashSigned: 0,
+      openEase: 1,
+      orderAge: -1,
+      orderSide: 'buy',
+      liveCloseV: 0.5,
+    })
+    const compactOffline = compactOfflineLabels.find(item => item.v === 0.02 && item.align === 'right')!
+    expect(compactOffline.text).toBe('CONECTANDO')
+    const compactWidthPx = 345.6
+    const compactBox = composeStageLabelGlyphs(compactOffline.text, STAGE_LABEL_SECONDARY_FONT_SIZE_PX * advanceRatio, 'right')
+    const compactAgoraRightPx = TEST_SPLIT_U * compactWidthPx + agoraBox.capsuleWidthPx * 0.5
+    const compactLeftPx = compactOffline.u * compactWidthPx - compactBox.capsuleWidthPx
+    expect(compactLeftPx - compactAgoraRightPx).toBeGreaterThan(35)
   })
 })
 
@@ -385,11 +582,13 @@ describe('retângulos estáveis no buffer WebGL', () => {
 
   it('evita flash inicial antes da entrada da parada com movimento e completa tudo em movimento reduzido ou parada já ultrapassada', () => {
     expect(DEFAULT_STAGE_REVEAL.ruleChart).toBe(1)
+    expect(DEFAULT_STAGE_REVEAL.testPlayback).toBe(1)
     expect(COMPLETE_STAGE_REVEAL.rulePlayback).toBe(1)
     expect(COMPLETE_STAGE_REVEAL.testOrders).toBe(1)
+    expect(COMPLETE_STAGE_REVEAL.testPlayback).toBe(1)
 
     expect(HIDDEN_RULE_REVEAL).toEqual({ ruleChart: 0, ruleRsi: 0, ruleEma: 0, ruleSignal: 0, rulePlayback: 0 })
-    expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testOrders: 0 })
+    expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testOrders: 0, testPlayback: 0 })
 
     const freshMotion = composeInitialStageReveal({ isReduced: false, isRulePassed: false, isTestPassed: false })
     expect(freshMotion).toEqual({ ...HIDDEN_RULE_REVEAL, ...HIDDEN_TEST_REVEAL })
@@ -400,6 +599,7 @@ describe('retângulos estáveis no buffer WebGL', () => {
     expect(passedRuleOnly.rulePlayback).toBe(1)
     expect(passedRuleOnly.testHistory).toBe(0)
     expect(passedRuleOnly.testDemo).toBe(0)
+    expect(passedRuleOnly.testPlayback).toBe(0)
 
     const reduced = composeInitialStageReveal({ isReduced: true, isRulePassed: false, isTestPassed: false })
     expect(reduced).toEqual(COMPLETE_STAGE_REVEAL)

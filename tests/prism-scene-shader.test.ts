@@ -88,8 +88,11 @@ describe('leque do espectro em ASCII colorido', () => {
       'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
       'uExitImpactWorldRadius', 'uExitDirection', 'uLabelMask',
-      'uTestData', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestOrderA', 'uTestOrderB',
+      'uTestData', 'uTestTicks', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestLens', 'uTestLiveCandle', 'uTestLivePulse',
     ]))
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestOrderA')
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestOrderB')
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uBurstState')
     expect(getUniforms(SPECTRUM_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell']))
     for (const source of [SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT]) {
       expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
@@ -124,10 +127,16 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelBridge')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelRects')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelMetrics')
-    // Gravação da linha do tempo em O(1): sem laço sobre slots e limites verticais consistentes para marcas.
-    expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/for\s*\([^)]*slot/i)
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('testLocal.y >= 0.02 && testLocal.y <= 0.96')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('clamp(wickLow - 0.075, 0.08, 0.90)')
+    // Lente do Presente em O(1): sem laço por vela ou tick, onda cromática zerada em openEase = 0, laser alinhado à grade e corpo mínimo no doji.
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/for\s*\([^)]*(?:slot|tick|bar|candle)/i)
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestTicks')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLens')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLiveCandle')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLivePulse')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('chartHold')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('smoothstep(rightFraction, rightFraction + 0.22, openEase * 1.22)')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('abs(cellIndex.y - headCellY) < 0.5')
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('liveBodyHalf')
   })
 })
 
