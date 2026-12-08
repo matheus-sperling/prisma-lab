@@ -734,6 +734,37 @@ export const squareRectangleCorners = (coverage: Float32Array, columns: number, 
   return squared
 }
 
+/**
+ * Quando a borda reta de uma haste cai no meio de uma coluna, essa coluna inteira fica com cobertura
+ * parcial (ex.: 0,45 ao longo da haste do B) e vira uma fileira de glifos translúcidos colada à letra,
+ * que não acompanha o brilho do cromo do resto. Aqui a borda reta escolhe um lado: com metade ou mais
+ * de tinta a célula fica cheia, com menos fica vazia. Só vale para bordas retas (a vizinha de um lado
+ * cheia, a do outro vazia e a de cima ou de baixo com a mesma cobertura), para não mexer em curvas e diagonais.
+ */
+export const snapStraightEdges = (coverage: Float32Array, columns: number, rows: number): Float32Array => {
+  const snapped = new Float32Array(coverage)
+  const isInside = (column: number, row: number) => column >= 0 && row >= 0 && column < columns && row < rows
+  const getOriginal = (column: number, row: number) => (isInside(column, row) ? coverage[row * columns + column]! : 0)
+  const getCurrent = (column: number, row: number) => (isInside(column, row) ? snapped[row * columns + column]! : 0)
+  const isSameRun = (value: number, neighbor: number) => Math.abs(value - neighbor) <= 0.06
+  // Duas passadas: depois que as bordas se decidem, os cantos entre elas também ficam com vizinhas cheias ou vazias.
+  for (let pass = 0; pass < 2; pass++) {
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        const index = row * columns + column
+        const value = coverage[index]!
+        if (value <= 0.02 || value >= 0.98 || snapped[index]! === 0 || snapped[index]! === 1) continue
+        const isVerticalEdge = [-1, 1].some(step => getCurrent(column + step, row) >= 0.9 && getCurrent(column - step, row) <= 0.1)
+          && (isSameRun(value, getOriginal(column, row - 1)) || isSameRun(value, getOriginal(column, row + 1)))
+        const isHorizontalEdge = [-1, 1].some(step => getCurrent(column, row + step) >= 0.9 && getCurrent(column, row - step) <= 0.1)
+          && (isSameRun(value, getOriginal(column - 1, row)) || isSameRun(value, getOriginal(column + 1, row)))
+        if (isVerticalEdge || isHorizontalEdge) snapped[index] = value >= 0.5 ? 1 : 0
+      }
+    }
+  }
+  return snapped
+}
+
 type ContourEdge = 'top' | 'right' | 'bottom' | 'left'
 
 /** Pares de arestas cortadas por caso do marching squares (cantos: sup. esq. 8, sup. dir. 4, inf. dir. 2, inf. esq. 1). */
@@ -884,7 +915,7 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
         cellCoverage[row * columns + column] = getFieldCoverage(field.inkIntegral, left, top, left + cellWidth, top + cellHeight)
       }
     }
-    const coverage = squareRectangleCorners(cellCoverage, columns, rows)
+    const coverage = snapStraightEdges(squareRectangleCorners(cellCoverage, columns, rows), columns, rows)
 
     for (let row = 0; row < rows; row++) {
       const v = getCellV(row)

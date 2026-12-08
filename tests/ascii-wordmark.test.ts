@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ASCII_WORDMARK } from '../app/utils/ascii-wordmark'
-import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeContourSegments, composeGridLayout, composeIntegralTable, getAreaCoverage, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
+import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeContourSegments, composeGridLayout, composeIntegralTable, getAreaCoverage, snapStraightEdges, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
 
 describe('getPrismGlyphSpec', () => {
   it('desenha ponto quando a energia está abaixo do limiar dos traços', () => {
@@ -48,6 +48,31 @@ describe('ondas líquidas e cromo do letreiro', () => {
     expect(lowColor).toMatch(/^rgb\(/)
     expect(highColor).toMatch(/^rgb\(/)
     expect(lowColor).not.toBe(highColor)
+  })
+})
+
+describe('snapStraightEdges', () => {
+  it('decide a coluna da borda reta de uma haste em cheia ou vazia, sem fileira translúcida', () => {
+    // Haste de x 0.4..3.6 em 4 linhas: coluna 0 com 0,6 e coluna 3 com 0,4; miolo cheio.
+    const columns = 5
+    const rows = 4
+    const coverage = new Float32Array(columns * rows)
+    for (let row = 0; row < rows; row++) coverage.set([0.6, 1, 1, 0.4, 0], row * columns)
+    const snapped = snapStraightEdges(coverage, columns, rows)
+    for (let row = 0; row < rows; row++) {
+      expect(snapped[row * columns]).toBe(1)
+      expect(snapped[row * columns + 3]).toBe(0)
+    }
+  })
+
+  it('não mexe em células de diagonal, que não formam uma borda reta', () => {
+    const columns = 4
+    const rows = 4
+    const coverage = new Float32Array(columns * rows)
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) coverage[row * columns + column] = column < row ? 1 : column === row ? 0.5 : 0
+    }
+    expect(Array.from(snapStraightEdges(coverage, columns, rows))).toEqual(Array.from(coverage))
   })
 })
 
