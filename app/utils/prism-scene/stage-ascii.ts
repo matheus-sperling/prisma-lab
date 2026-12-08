@@ -452,8 +452,8 @@ export function composePrismAsciiRect(
   if (triangleHeight < 80) return { ...EMPTY_RECT }
 
   // Faixa média-inferior onde o triângulo equilátero oferece maior largura útil mantendo o ápice livre.
-  const topFraction = 0.49
-  const bottomFraction = 0.89
+  const topFraction = 0.50
+  const bottomFraction = 0.90
   const rectTop = apex.y + triangleHeight * topFraction
   const rectBottom = apex.y + triangleHeight * bottomFraction
 
@@ -465,8 +465,8 @@ export function composePrismAsciiRect(
   const innerLeftBound = Math.max(leftAtTop, leftAtBottom)
   const innerRightBound = Math.min(rightAtTop, rightAtBottom)
   const rawSpan = innerRightBound - innerLeftBound
-  // Folga horizontal para manter pelo menos ~15 px perpendiculares de cromo brilhante nas arestas inclinadas.
-  const sideInset = Math.max(22, rawSpan * 0.065)
+  // Folga horizontal proporcional (mínimo 16 px) para preservar borda metálica visível mesmo em telas menores sob inclinação máxima.
+  const sideInset = Math.max(16, rawSpan * 0.065)
   const rectLeft = innerLeftBound + sideInset
   const rectRight = innerRightBound - sideInset
   const cssWidth = rectRight - rectLeft

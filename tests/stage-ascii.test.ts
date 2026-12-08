@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ema, rsi } from '../shared/engine/indicators'
 import {
+  POINTER_TILT,
+  PRISM_DEPTH,
   PRISM_FACE_CORNERS,
   STOP_COUNT,
   getCameraPose,
@@ -52,6 +56,15 @@ function projectPoint(point: Vector3, pose: CameraPose, width: number, height: n
   const ndcX = dot(offset, right) / depth / (halfHeight * aspect)
   const ndcY = dot(offset, up) / depth / halfHeight
   return { x: (ndcX * 0.5 + 0.5) * width, y: (0.5 - ndcY * 0.5) * height }
+}
+
+function rotateEulerXYZ([x, y, z]: Vector3, rotationX: number, rotationY: number): Vector3 {
+  // Mesma ordem intrínseca 'XYZ' do Three.js (M = Rx * Ry): aplica Ry primeiro, depois Rx.
+  const cosineY = Math.cos(rotationY), sineY = Math.sin(rotationY)
+  const rotatedX = x * cosineY + z * sineY
+  const rotatedZ = -x * sineY + z * cosineY
+  const cosineX = Math.cos(rotationX), sineX = Math.sin(rotationX)
+  return [rotatedX, y * cosineX - rotatedZ * sineX, y * sineX + rotatedZ * cosineX]
 }
 
 /** Distância assinada (positiva para dentro) de um ponto até as três arestas do triângulo projetado. */
@@ -175,7 +188,7 @@ describe('retângulos estáveis no buffer WebGL', () => {
     for (const [width, height, pixelRatio] of viewports) {
       const pose = getCameraPose(2 / (STOP_COUNT - 1), width / height)
       const [apex, bottomLeft, bottomRight] = PRISM_FACE_CORNERS.map(
-        ([x, y]) => projectPoint([x, y, 0], pose, width, height),
+        ([x, y]) => projectPoint([x, y, PRISM_DEPTH / 2], pose, width, height),
       ) as [ScreenPoint, ScreenPoint, ScreenPoint]
 
       const rect = composePrismAsciiRect(apex, bottomLeft, bottomRight, height, pixelRatio)
@@ -201,6 +214,45 @@ describe('retângulos estáveis no buffer WebGL', () => {
     // Projeção degenerada ou NaN devolve retângulo vazio seguro sem NaN.
     const invalid = composePrismAsciiRect({ x: Number.NaN, y: 0 }, { x: 0, y: 100 }, { x: 100, y: 100 }, 900, 1)
     expect(invalid).toEqual({ minX: 0, minY: 0, width: 0, height: 0 })
+  })
+
+  it('mantém o gráfico inscrito na face frontal girada do prisma em todos os extremos de POINTER_TILT e sem travar o movimento', () => {
+    const engineSource = readFileSync(resolve(import.meta.dirname, '../app/utils/prism-scene/engine.ts'), 'utf8')
+    expect(engineSource).not.toContain('tiltScale')
+    expect(engineSource).not.toContain('swayScale')
+    expect(engineSource).toContain('applyMatrix4(this.prism.matrixWorld)')
+
+    const maxRotationX = POINTER_TILT.x + 0.03
+    const maxRotationY = POINTER_TILT.y + 0.06
+    const tilts: readonly [number, number][] = [
+      [0, 0],
+      [-maxRotationX, -maxRotationY],
+      [-maxRotationX, maxRotationY],
+      [maxRotationX, -maxRotationY],
+      [maxRotationX, maxRotationY],
+    ]
+    const viewports: readonly [number, number][] = [[1440, 900], [1280, 720], [1024, 768]]
+    for (const [width, height] of viewports) {
+      const pose = getCameraPose(2 / (STOP_COUNT - 1), width / height)
+      for (const [rotationX, rotationY] of tilts) {
+        const [apex, bottomLeft, bottomRight] = PRISM_FACE_CORNERS.map(
+          ([x, y]) => projectPoint(rotateEulerXYZ([x, y, PRISM_DEPTH / 2], rotationX, rotationY), pose, width, height),
+        ) as [ScreenPoint, ScreenPoint, ScreenPoint]
+        const rect = composePrismAsciiRect(apex, bottomLeft, bottomRight, height, 1)
+        expect(rect.width, `${width}×${height} tilt(${rotationX},${rotationY})`).toBeGreaterThan(105)
+        expect(rect.height, `${width}×${height} tilt(${rotationX},${rotationY})`).toBeGreaterThan(105)
+
+        const corners: ScreenPoint[] = [
+          { x: rect.minX, y: height - (rect.minY + rect.height) },
+          { x: rect.minX + rect.width, y: height - (rect.minY + rect.height) },
+          { x: rect.minX, y: height - rect.minY },
+          { x: rect.minX + rect.width, y: height - rect.minY },
+        ]
+        for (const corner of corners) {
+          expect(getTriangleClearance(corner, apex, bottomLeft, bottomRight), `${width}×${height} tilt(${rotationX},${rotationY})`).toBeGreaterThanOrEqual(12)
+        }
+      }
+    }
   })
 
   it('posiciona a faixa de #teste reta no buffer, longe do texto, topbar e trilho direito sem NaN', () => {

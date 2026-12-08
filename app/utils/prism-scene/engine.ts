@@ -1576,18 +1576,17 @@ export class PrismScene {
     this.camera.updateProjectionMatrix()
     // A luz e o véu acendem só no fim da saída da abertura, quando a câmera já está chegando.
     const lightAmount = Math.min(1, Math.max(0, (this.intro - 0.55) / 0.45))
-    const stopAnchor = getStopAnchor(this.progress)
-    const prismFocus = stopAnchor?.stop === PRISM_STOP && !this.narrowQuery.matches ? stopAnchor.strength * lightAmount : 0
-    // Com "reduzir movimento" o prisma não segue o cursor: fica na pose da parada.
-    // Em #prisma, o giro pelo cursor amortece para o triângulo não fatiar o gráfico ASCII inscrito
-    // (enquanto a superfície líquida e o sopro das partículas seguem 100% vivos).
-    const pointerGoal = isAnimated && this.hasPointer ? this.pointerTarget : POINTER_REST
-    this.pointerCurrent.lerp(pointerGoal, 1 - Math.exp(-deltaSeconds * POINTER_FOLLOW_RATE))
-    const swayScale = 1 - prismFocus * 0.72
-    const tiltScale = 1 - prismFocus
+    // Com "reduzir movimento" o prisma não segue o cursor: volta de imediato à pose da parada.
+    if (isAnimated) {
+      const pointerGoal = this.hasPointer ? this.pointerTarget : POINTER_REST
+      this.pointerCurrent.lerp(pointerGoal, 1 - Math.exp(-deltaSeconds * POINTER_FOLLOW_RATE))
+    }
+    else {
+      this.pointerCurrent.copy(POINTER_REST)
+    }
     // Na abertura o prisma fica reto: o balanço e o giro para o cursor entram junto com a cena.
-    this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 * swayScale + this.pointerCurrent.x * POINTER_TILT.y * tiltScale) * this.intro
-    this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 * swayScale - this.pointerCurrent.y * POINTER_TILT.x * tiltScale) * this.intro
+    this.prism.rotation.y = (Math.sin(time * 0.35) * 0.06 + this.pointerCurrent.x * POINTER_TILT.y) * this.intro
+    this.prism.rotation.x = (Math.sin(time * 0.23) * 0.03 - this.pointerCurrent.y * POINTER_TILT.x) * this.intro
     this.spectrumDepth.rotation.copy(this.prism.rotation)
     for (const material of this.animated) material.uniforms.uTime!.value = time
     this.liquidTime.value = time
@@ -1699,7 +1698,17 @@ export class PrismScene {
     }
 
     if (focus.stop === PRISM_STOP) {
-      const projectedCorners = PRISM_FACE_CORNERS.map(([x, y]) => projectWorldToCss(x, y, 0))
+      // Projeta a face frontal girada do prisma a cada quadro: o prisma gira livre com o cursor
+      // enquanto o gráfico ASCII inscrito acompanha a face em paralaxe 3D sem jamais sair da silhueta.
+      this.prism.updateMatrixWorld()
+      const projectedCorners = PRISM_FACE_CORNERS.map(([x, y]) => {
+        this.stagePoint.set(x, y, PRISM_DEPTH / 2).applyMatrix4(this.prism.matrixWorld).project(this.camera)
+        if (Math.abs(this.stagePoint.z) > 1) return null
+        return {
+          x: (this.stagePoint.x * 0.5 + 0.5) * this.cssSize.x,
+          y: (0.5 - this.stagePoint.y * 0.5) * this.cssSize.y,
+        }
+      })
       const [apex, bottomLeft, bottomRight] = projectedCorners
       if (!apex || !bottomLeft || !bottomRight) return
       const rect = composePrismAsciiRect(apex, bottomLeft, bottomRight, this.cssSize.y, pixelRatio)
