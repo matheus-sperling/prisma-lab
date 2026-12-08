@@ -222,6 +222,9 @@ void main() {
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
 
   float stageStrength = uRulePulse.w;
+  // Quanto a célula está dentro da janela do gráfico: ali os glifos não voam com o sopro nem com a
+  // explosão do sinal, para as curvas, as miras e os rótulos ficarem legíveis.
+  float chartHold = 0.0;
   if (stageStrength > 0.001 && uRuleRect.z > 1.0 && uRuleRect.w > 1.0) {
     float labelClear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);
     vec2 local = (home - uRuleRect.xy) / uRuleRect.zw;
@@ -230,6 +233,7 @@ void main() {
     float inHorizontal = smoothstep(-cellU * 5.0, cellU * 4.0, local.x) * (1.0 - smoothstep(1.0 - cellU * 4.0, 1.0 + cellU * 5.0, local.x));
     float inVertical = smoothstep(-cellV * 5.0, cellV * 4.0, local.y) * (1.0 - smoothstep(1.0 - cellV * 4.0, 1.0 + cellV * 5.0, local.y));
     float innerMask = inHorizontal * inVertical * stageStrength;
+    chartHold = innerMask;
 
     // Acalma o cromo suavemente atrás da janela gravada (sem borda retangular dura) para o gráfico brilhar.
     vLevel *= mix(1.0, 0.22, innerMask);
@@ -500,7 +504,7 @@ void main() {
     }
   }
 
-  vec2 screen = home + state.xy;
+  vec2 screen = home + state.xy * (1.0 - chartHold);
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }
@@ -995,10 +999,9 @@ void main() {
   float pulseBlock = smoothstep(0.0, 0.2, inBlock) * (1.0 - smoothstep(0.3, 0.5, inBlock)) * candle.a;
   float candleSurge = pulseBlock * (0.3 + 0.7 * candle.r) * hasRay;
   vec2 upAxis = vec2(-aAxis.y, aAxis.x);
-  // Rótulos das paradas (sem raio) só tremem: a explosão de grãos do sinal não desmonta o texto.
-  float drift = length(state.xy);
-  float maxDrift = mix(uCell * 1.2, 1.0e6, hasRay);
-  vec2 offset = drift > maxDrift ? state.xy * (maxDrift / drift) : state.xy;
+  // Rótulos das paradas (sem raio) ficam parados: nem o sopro nem a explosão do sinal os movem.
+  vec2 offset = state.xy * hasRay;
+  scatter *= hasRay;
   vec2 corner = aHome + offset + aAxis * (position.x * aSize.x) + upAxis * (position.y * aSize.y);
   gl_Position = vec4(corner / max(uResolution, vec2(1.0)) * 2.0 - 1.0, 0.0, 1.0);
   vUv = aUvRect.xy + uv * aUvRect.zw;
