@@ -343,10 +343,10 @@ export const RULE_PLAYBACK_FADE_SECONDS = 0.6
 export const RULE_PLAYBACK_CYCLE_SECONDS = RULE_PLAYBACK_SWEEP_SECONDS + RULE_PLAYBACK_HOLD_SECONDS + RULE_PLAYBACK_FADE_SECONDS
 
 /** Explosão de grãos a cada sinal: frente da onda de choque e empurrão dos glifos (px CSS). */
-export const RULE_BURST_SPEED_PX = 900
-export const RULE_BURST_ACCELERATION = 9500
-export const RULE_BURST_DECAY_SECONDS = 0.6
-export const RULE_BURST_DURATION_SECONDS = 1.1
+export const RULE_BURST_SPEED_PX = 1100
+export const RULE_BURST_ACCELERATION = 19000
+export const RULE_BURST_DECAY_SECONDS = 0.75
+export const RULE_BURST_DURATION_SECONDS = 1.3
 
 export interface RuleBurst {
   /** Raio da frente da onda em px do buffer. */

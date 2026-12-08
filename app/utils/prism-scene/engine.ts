@@ -44,8 +44,10 @@ const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sel
 /** "Reduzir movimento": os dois sinais acesos e parados, sem cursor nem flash. */
 const STILL_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: 99, buyAge: 99, cycleIndex: -1 }
 /** Cor e decaimento do flash da face do prisma a cada sinal (venda vermelha, compra verde-limão). */
-const RULE_SELL_FLASH = [1.0, 0.36, 0.44] as const
-const RULE_BUY_FLASH = [0.70, 0.98, 0.36] as const
+const RULE_SELL_FLASH = [1.0, 0.06, 0.14] as const
+const RULE_BUY_FLASH = [0.36, 1.0, 0.06] as const
+/** Quanto tempo os grãos arremessados guardam a cor do sinal enquanto voltam para casa. */
+const RULE_GRAIN_TINT_SECONDS = 2.2
 const RULE_FLASH_DECAY_SECONDS = 0.6
 /** Velocidade do anel de cor depois que a explosão termina (mesma da onda de choque). */
 const RULE_FLASH_RING_SPEED_PX = RULE_BURST_SPEED_PX
@@ -548,7 +550,7 @@ export class PrismScene {
         uRuleSellMetrics: { value: new Vector4(sellSignal.rsiNorm, this.ruleAscii.overboughtNorm, sellSignal.emaNorm, 0) },
         uRulePlayback: { value: new Vector4(1, -1, -1, 1) },
         uRuleFlash: { value: new Vector4() },
-        uRuleFlashOrigin: { value: new Vector3(0, 0, -1) },
+        uRuleFlashOrigin: { value: new Vector4(0, 0, -1, 0) },
       },
       transparent: true,
       depthWrite: false,
@@ -1800,9 +1802,9 @@ export class PrismScene {
     ;(uniforms.uRulePlayback!.value as Vector4).set(frame.headU, frame.sellAge, frame.buyAge, frame.fade)
 
     const flash = uniforms.uRuleFlash!.value as Vector4
-    const flashOrigin = uniforms.uRuleFlashOrigin!.value as Vector3
+    const flashOrigin = uniforms.uRuleFlashOrigin!.value as Vector4
     flash.set(0, 0, 0, 0)
-    flashOrigin.set(0, 0, -1)
+    flashOrigin.set(0, 0, -1, 0)
     if (!isPlaying) return
 
     // O sinal mais recente já cruzado comanda a cor e a origem da onda.
@@ -1819,7 +1821,8 @@ export class PrismScene {
       const originY = rect.minY + priceV * rect.height
       // A explosão de grãos e o anel de cor saem juntos do ponto do sinal, com a mesma frente.
       const burst = getRuleBurst(latestAge, pixelRatio)
-      flashOrigin.set(originX, originY, burst.radius > 0 ? burst.radius : latestAge * RULE_FLASH_RING_SPEED_PX * pixelRatio)
+      const ringRadius = burst.radius > 0 ? burst.radius : latestAge * RULE_FLASH_RING_SPEED_PX * pixelRatio
+      flashOrigin.set(originX, originY, ringRadius, Math.exp(-latestAge / RULE_GRAIN_TINT_SECONDS))
       ;(this.scatterSimulation.uniforms.uBurst!.value as Vector4).set(originX, originY, burst.radius, burst.strength)
     }
     if (buyAge >= 0 && frame.cycleIndex !== this.lastBuyFlashCycle) {

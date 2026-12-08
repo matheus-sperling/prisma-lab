@@ -177,7 +177,7 @@ uniform vec4 uRuleSignals;
 uniform vec4 uRuleSellMetrics;
 uniform vec4 uRulePlayback;
 uniform vec4 uRuleFlash;
-uniform vec3 uRuleFlashOrigin;
+uniform vec4 uRuleFlashOrigin;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -225,6 +225,8 @@ void main() {
   // Quanto a célula está dentro da janela do gráfico: ali os glifos não voam com o sopro nem com a
   // explosão do sinal, para as curvas, as miras e os rótulos ficarem legíveis.
   float chartHold = 0.0;
+  // Tremor do cromo no impacto de cada sinal (px do buffer), fora da janela do gráfico.
+  vec2 tremor = vec2(0.0);
   if (stageStrength > 0.001 && uRuleRect.z > 1.0 && uRuleRect.w > 1.0) {
     float labelClear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);
     vec2 local = (home - uRuleRect.xy) / uRuleRect.zw;
@@ -484,15 +486,25 @@ void main() {
     // 10. Flash da face a cada sinal: brilho em todo o cromo do prisma somado a uma onda em anel que
     // sai do ponto do sinal e corre até as bordas. Dentro da janela do gráfico fica mais fraco.
     float flashAmount = uRuleFlash.a * stageStrength;
-    if (flashAmount > 0.002) {
+    // Tom que acompanha os grãos arremessados enquanto voam e voltam (some mais devagar que o flash).
+    float grainTint = uRuleFlashOrigin.w * stageStrength * vScatter * (1.0 - innerMask);
+    if (flashAmount > 0.002 || grainTint > 0.002) {
       // Raio da frente vindo do engine: o anel de cor anda junto com a onda de choque dos grãos.
       float ringRadius = uRuleFlashOrigin.z;
       float ringOffset = (length(home - uRuleFlashOrigin.xy) - ringRadius) / (uCell * 2.6);
       float ring = exp(-ringOffset * ringOffset);
-      float flash = clamp(flashAmount * (0.45 + 1.4 * ring) * mix(1.0, 0.4, innerMask), 0.0, 1.0);
-      vInk = mix(vInk, uRuleFlash.rgb, min(1.0, flash * 2.0));
-      vEnergy = max(vEnergy, flash * 0.9);
-      vLevel = vLevel * (1.0 + 1.5 * flash) + 0.5 * flash;
+      float flash = clamp(flashAmount * (0.6 + 1.8 * ring) * mix(1.0, 0.4, innerMask), 0.0, 1.0);
+      float colorAmount = min(1.0, max(flash * 2.4, grainTint * 3.0));
+      vInk = mix(vInk, uRuleFlash.rgb, colorAmount);
+      vEnergy = max(vEnergy, max(flash, grainTint) * 0.95);
+      vLevel = vLevel * (1.0 + 2.2 * flash + 1.4 * grainTint) + 0.7 * flash;
+      // Acima de 1 o canal forte satura e os outros sobem, desbotando o vermelho em rosa:
+      // o brilho dos glifos tingidos fica perto de 1.25 para a cor sair pura.
+      vLevel = mix(vLevel, min(vLevel, 1.25), colorAmount);
+      // Vibração: cada glifo do cromo treme numa fase própria, forte no impacto e sumindo rápido.
+      float shake = uCell * 0.9 * flashAmount * flashAmount * (1.0 - innerMask);
+      float phase = cellHash(cellIndex) * 6.28318;
+      tremor = vec2(sin(uRuleMetrics.w * 71.0 + phase), cos(uRuleMetrics.w * 63.0 + phase * 1.7)) * shake;
     }
 
     // Recorte O(1) das micro-etiquetas ópticas (EMA(50), RSI(14), 30, COMPRA).
@@ -504,7 +516,7 @@ void main() {
     }
   }
 
-  vec2 screen = home + state.xy * (1.0 - chartHold);
+  vec2 screen = home + state.xy * (1.0 - chartHold) + tremor;
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }
