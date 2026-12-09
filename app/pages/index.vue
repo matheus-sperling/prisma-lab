@@ -13,7 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
-import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS } from '~/utils/ascii-loader'
+import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS, getNextAssembleElapsedMs } from '~/utils/ascii-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
@@ -579,7 +579,7 @@ function handleSceneReady() {
   else void playIntro()
 }
 
-let assembleTween: gsap.core.Tween | undefined
+let assembleFrame = 0
 
 /** Quando o círculo começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
 function getSpinnerStartTime() {
@@ -600,21 +600,27 @@ async function assembleFromLoader() {
   if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
   if (!isLoaderActive.value) return
   isLoaderAssembling.value = true
-  const state = { assemble: 0 }
-  assembleTween = gsap.to(state, {
-    assemble: 1,
-    duration: LOADER_ASSEMBLE_SECONDS,
-    ease: 'none',
-    onUpdate: () => { assemble.value = state.assemble },
-    onComplete: () => {
-      stopLoader()
-      void playIntro()
-    },
-  })
+  // Relógio próprio, e não um tween: o voo começa com o 3D ainda travando o navegador, e um tween
+  // contaria esse tempo parado e chegaria ao fim sem mostrar o voo.
+  let elapsedMs = 0
+  let previousTime: number | undefined
+  const step = (time: number) => {
+    if (previousTime !== undefined) elapsedMs = getNextAssembleElapsedMs(elapsedMs, time - previousTime)
+    previousTime = time
+    assemble.value = Math.min(elapsedMs / (LOADER_ASSEMBLE_SECONDS * 1000), 1)
+    if (assemble.value < 1) {
+      assembleFrame = requestAnimationFrame(step)
+      return
+    }
+    assembleFrame = 0
+    stopLoader()
+    void playIntro()
+  }
+  assembleFrame = requestAnimationFrame(step)
 }
 
 function stopLoader() {
-  assembleTween?.kill()
+  cancelAnimationFrame(assembleFrame)
   assemble.value = 1
   isLoaderActive.value = false
   isLoaderAssembling.value = false
@@ -697,7 +703,7 @@ onBeforeUnmount(() => {
   for (const unbind of unbindHoverScrambles) unbind()
   clearTimeout(introTimer)
   introTween?.kill()
-  assembleTween?.kill()
+  cancelAnimationFrame(assembleFrame)
   openingContext?.revert()
   context?.revert()
 })

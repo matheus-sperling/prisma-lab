@@ -14,6 +14,11 @@ export const LOADER_TURN_SECONDS = 1
 export const LOADER_MIN_SPIN_MS = 1000
 /** Duração do voo dos glifos do círculo até o prisma. */
 export const LOADER_ASSEMBLE_SECONDS = 1.1
+/**
+ * O voo começa enquanto o 3D ainda termina de montar e o navegador perde quadros. Cada quadro
+ * avança o voo no máximo isto, para um quadro atrasado não pular a transformação inteira.
+ */
+export const LOADER_MAX_FRAME_STEP_MS = 1000 / 30
 /** Raio do círculo em fração da altura do triângulo da abertura. */
 export const LOADER_RADIUS_RATIO = 0.3
 /** Lado da célula dos glifos do círculo em CSS (a cena usa de 7 a 10 px). */
@@ -108,4 +113,9 @@ export function composeSpinnerKeyframes(size: SpinnerDotSize): string {
   const lastOpacity = getDotSize(lastWeight) === size ? getDotLevel(lastWeight) / getDotLevel(1) : 0
   stops.push(`100% { opacity: ${lastOpacity.toFixed(3)} }`)
   return stops.join(' ')
+}
+
+/** Tempo do voo depois de um quadro de deltaMs, com o passo limitado a LOADER_MAX_FRAME_STEP_MS. */
+export function getNextAssembleElapsedMs(elapsedMs: number, deltaMs: number) {
+  return elapsedMs + Math.min(Math.max(deltaMs, 0), LOADER_MAX_FRAME_STEP_MS)
 }

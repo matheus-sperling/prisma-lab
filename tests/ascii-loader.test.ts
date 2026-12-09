@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
   LOADER_DOT_COUNT,
+  LOADER_MAX_FRAME_STEP_MS,
   SPINNER_DOT_RADIUS_CELLS,
   composeIntroTriangleHeightCss,
   composeSpinnerCluster,
@@ -9,6 +10,7 @@ import {
   getDotSize,
   getDotWeight,
   getIntroTriangleHeight,
+  getNextAssembleElapsedMs,
   getSpinnerHead,
 } from '../app/utils/ascii-loader'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
@@ -96,5 +98,22 @@ describe('loading em ASCII da abertura: o círculo de pontos', () => {
     expect(ASCII_PARTICLE_VERTEX).toContain('uniform vec4 uAssemble;')
     expect(ASCII_PARTICLE_VERTEX).toContain(`const float DOT_COUNT = ${LOADER_DOT_COUNT.toFixed(1)}`)
     expect(ASCII_PARTICLE_VERTEX).toContain('+ assembleOffset')
+  })
+})
+
+describe('relógio do voo dos glifos', () => {
+  it('um quadro atrasado pelo 3D avança só um passo curto, e o voo não é pulado', () => {
+    expect(getNextAssembleElapsedMs(0, 877)).toBe(LOADER_MAX_FRAME_STEP_MS)
+    expect(getNextAssembleElapsedMs(100, 16)).toBe(116)
+  })
+
+  it('mesmo com o navegador travado o voo leva vários quadros', () => {
+    let elapsed = 0
+    let frameCount = 0
+    while (elapsed < 1100) {
+      elapsed = getNextAssembleElapsedMs(elapsed, 600)
+      frameCount++
+    }
+    expect(frameCount).toBeGreaterThanOrEqual(20)
   })
 })
