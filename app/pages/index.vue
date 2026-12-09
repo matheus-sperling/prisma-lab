@@ -5,7 +5,7 @@ import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SplitText } from 'gsap/SplitText'
 import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin'
-import Lenis from 'lenis'
+import Lenis, { type VirtualScrollData } from 'lenis'
 import 'lenis/dist/lenis.css'
 import { releaseChoreography } from '~/composables/choreography'
 import { bindHoverScramble, scrambleTitle } from '~/composables/scramble-text'
@@ -15,6 +15,7 @@ import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
 import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS, getNextAssembleElapsedMs } from '~/utils/ascii-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
+import { getScrollFriction } from '~/utils/scroll-friction'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
 
@@ -131,11 +132,31 @@ function handleTick(time: number) {
   lenis?.raf(time * 1000)
 }
 
+/** Posições (px) em que cada parada do meio está no ponto ideal: topo da seção no topo da tela. */
+let frictionAnchors: number[] = []
+function updateFrictionAnchors() {
+  frictionAnchors = gsap.utils.toArray<HTMLElement>('.landing-stop:not(.landing-hero, .landing-door)', page.value)
+    .map(section => section.getBoundingClientRect().top + window.scrollY)
+}
+
+/**
+ * Freia a roda perto do ponto ideal das paradas. Pelo gancho do Lenis: o `wheelMultiplier` é copiado
+ * na criação e mudá-lo depois não tem efeito. O toque segue nativo (sem `syncTouch`).
+ */
+function handleVirtualScroll(data: VirtualScrollData) {
+  if (lenis && data.event.type === 'wheel') {
+    const friction = getScrollFriction(lenis.scroll, frictionAnchors, innerHeight)
+    data.deltaX *= friction
+    data.deltaY *= friction
+  }
+  return true
+}
+
 /** Rolagem suave na landing (Lenis), ligada ao relógio do GSAP. "Reduzir movimento" fica sem ela. */
 function setupSmoothScroll() {
   stopSmoothScroll()
   if (isReduced.value) return
-  lenis = new Lenis({ lerp: .1, anchors: false })
+  lenis = new Lenis({ lerp: .1, anchors: false, virtualScroll: handleVirtualScroll })
   lenis.on('scroll', ScrollTrigger.update)
   if (isScrollLocked.value) lenis.stop()
   gsap.ticker.add(handleTick)
@@ -247,6 +268,7 @@ function setupScroll() {
   detailTimelines.clear()
   const root = page.value
   if (!root) return
+  updateFrictionAnchors()
   context = gsap.context(() => {
     const track = root.querySelector('.landing-stops')
     const sections = gsap.utils.toArray<HTMLElement>('.landing-stop', root)
@@ -700,6 +722,8 @@ onMounted(() => {
   reducedQuery.addEventListener('change', handleReducedChange)
   if (isTestFeedNear.value) startTestMarket()
   root?.addEventListener('click', handleAnchorClick, { capture: true })
+  // Fontes, o login montado e o redimensionar mudam a altura das paradas: remede o freio junto.
+  ScrollTrigger.addEventListener('refresh', updateFrictionAnchors)
   setupSmoothScroll()
   setupScroll()
   setupHoverScrambles()
@@ -733,6 +757,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (previousScrollRestoration) ScrollTrigger.clearScrollMemory(previousScrollRestoration)
   unlockScroll()
+  ScrollTrigger.removeEventListener('refresh', updateFrictionAnchors)
   reducedQuery?.removeEventListener('change', handleReducedChange)
   narrowQuery?.removeEventListener('change', handleNarrowChange)
   stopTestMarket()
