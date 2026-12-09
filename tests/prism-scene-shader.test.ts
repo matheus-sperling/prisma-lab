@@ -112,8 +112,8 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('hasPrism')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('BEAM_LENGTH_WORLD')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('EXIT_TRANSIT_LENGTH_WORLD')
-    // Todo bloco do feixe é candle: a saída pisca quando a cabeça dele (0.84) toca a entrada.
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.84, blockPhase)')
+    // Todo bloco do feixe é candle: a saída pisca quando a cabeça dele (0.4) toca a entrada.
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.4, blockPhase)')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('step(0.45,')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('flicker')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('iridescence(')

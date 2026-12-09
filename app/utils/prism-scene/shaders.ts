@@ -699,11 +699,11 @@ void main() {
         // Sincronizado direto com a chegada de cada candle real (verde ou vermelho) na entrada do prisma.
         float exitPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
         float blockPhase = fract(exitPhase);
-        // 0.84 = PULSE_HEAD do feixe: a saída pisca no mesmo instante em que a cabeça do candle toca a entrada.
-        float arrivedIndex = floor(exitPhase) + step(0.84, blockPhase);
+        // 0.4 = PULSE_HEAD do feixe: a saída pisca no mesmo instante em que a cabeça do candle toca a entrada.
+        float arrivedIndex = floor(exitPhase) + step(0.4, blockPhase);
         float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
         float isPulse = 1.0;
-        float age = fract(0.84 - blockPhase);
+        float age = fract(0.4 - blockPhase);
         float fade = (1.0 - age) * (1.0 - age);
         // Ponto quente estável: só pisca e dispara onda quando um candle verde ou vermelho entra.
         float glow = exp(-radius * radius * 5.0) * (1.0 + 0.85 * isPulse * fade * fade);
@@ -1393,14 +1393,14 @@ const int SWALLOW_STEPS = 3;
 const float SWALLOW_CELLS = 3.0;
 const float SWALLOW_RADIUS_CELLS = 2.5;
 // Cabeça do candle dentro do bloco (fração voltada para o prisma): é quando ela toca a face que o candle é engolido.
-const float PULSE_HEAD = 0.84;
+const float PULSE_HEAD = 0.4;
 // Só existem candles verdes e vermelhos (nunca candle branco), meio a meio e saturados para a cor não lavar na mistura aditiva.
-// O feixe vem lotado: todo bloco é um candle, colado no seguinte por um vão curto, numa fila sem trégua até o prisma.
+// O feixe vem lotado: todo bloco é um candle curto (40% do bloco) seguido de um vão, num ritmo constante até o prisma.
 vec3 getPulseInk(float pulseSeed) {
   return pulseSeed > 0.54 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
 }
 float getPulseShape(float inPulse) {
-  return smoothstep(0.0, 0.06, inPulse) * (1.0 - smoothstep(PULSE_HEAD - 0.06, PULSE_HEAD, inPulse));
+  return smoothstep(0.0, 0.05, inPulse) * (1.0 - smoothstep(PULSE_HEAD - 0.05, PULSE_HEAD, inPulse));
 }
 void main() {
   vec2 cellIndex = position.xy;
