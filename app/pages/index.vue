@@ -429,6 +429,33 @@ const hoveredIndex = ref(-1)
 const lastHoveredIndex = ref(-1)
 watch(hoveredIndex, (index) => { if (index >= 0) lastHoveredIndex.value = index })
 const isHoverCardShown = computed(() => hoveredIndex.value >= 0)
+// Vidro líquido do cartão (a borda refrata o canvas como uma lente): só o Chromium aplica filtro
+// SVG no backdrop-filter; nos outros navegadores o cartão fica com o vidro desfocado comum.
+const RAY_CARD_GLASS_ID = 'ray-card-glass'
+const rayCardGlass = ref<{ width: number; height: number; radius: number } | null>(null)
+let rayCardResizeObserver: ResizeObserver | undefined
+let glassCard: HTMLElement | null = null
+// O cartão só existe depois que a cena monta (e some no modo sem WebGL): acompanha o elemento.
+function setupRayCardGlass(card: HTMLElement | null) {
+  if (card === glassCard) return
+  glassCard = card
+  rayCardResizeObserver?.disconnect()
+  rayCardResizeObserver = undefined
+  rayCardGlass.value = null
+  const brands = (navigator as Navigator & { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands
+  if (!card || !brands?.some(({ brand }) => brand === 'Chromium')) return
+  const radius = Number.parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0
+  rayCardResizeObserver = new ResizeObserver(([entry]) => {
+    const box = entry?.borderBoxSize[0]
+    if (!box) return
+    const width = Math.round(box.inlineSize)
+    const height = Math.round(box.blockSize)
+    const current = rayCardGlass.value
+    if (width > 0 && height > 0 && (width !== current?.width || height !== current.height)) rayCardGlass.value = { width, height, radius }
+  })
+  rayCardResizeObserver.observe(card)
+}
+watch(hoverCard, setupRayCardGlass, { flush: 'post' })
 // Candles das últimas 24 h de cada moeda: correm pelos raios e desenham o gráfico do cartão.
 const { candles, loadCandles } = useHourlyCandles()
 const rayCandles = computed(() => rayCoins.map(({ symbol }) => candles.value.get(symbol) ?? null))
@@ -707,6 +734,7 @@ onBeforeUnmount(() => {
   page.value?.removeEventListener('click', handleAnchorClick, { capture: true })
   stopSmoothScroll()
   for (const unbind of unbindHoverScrambles) unbind()
+  setupRayCardGlass(null)
   clearTimeout(introTimer)
   introTween?.kill()
   cancelAnimationFrame(assembleFrame)
@@ -726,10 +754,11 @@ onBeforeUnmount(() => {
       <AsciiSpinner v-if="isLoaderActive" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
+        <LiquidGlassFilter v-if="rayCardGlass" :id="RAY_CARD_GLASS_ID" v-bind="rayCardGlass" />
         <article
           ref="hoverCard"
           class="landing-ray-card"
-          :class="{ 'is-shown': isHoverCardShown && !!hoveredCoin }"
+          :class="{ 'is-shown': isHoverCardShown && !!hoveredCoin, 'is-liquid': !!rayCardGlass }"
           :style="hoveredCoin ? { '--ray-rgb': hoveredCoin.rayColorRgb } : undefined">
           <template v-if="hoveredCoin">
             <header class="landing-ray-card-header">
@@ -1028,6 +1057,19 @@ onBeforeUnmount(() => {
   transition: opacity .15s ease, scale .18s cubic-bezier(.16, 1, .3, 1);
   pointer-events: none;
   will-change: transform, opacity;
+}
+/* Vidro líquido (Chromium): a borda refrata o canvas pelo filtro SVG e o miolo fica quase nítido,
+   então o fundo escurece menos para a lente aparecer; o texto segue legível pelo véu de 45 %. */
+.landing-ray-card.is-liquid {
+  background:
+    linear-gradient(var(--ray-wash-angle), rgb(var(--ray-rgb) / .1), transparent 38%),
+    color-mix(in oklab, #0a0b0e 45%, transparent);
+  backdrop-filter: url(#ray-card-glass);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / .16) inset,
+    0 -1px 0 rgb(255 255 255 / .04) inset,
+    0 20px 44px -14px rgb(0 0 0 / .85),
+    0 4px 10px rgb(0 0 0 / .5);
 }
 .landing-ray-card.is-flipped {
   --ray-edge: 100%;
