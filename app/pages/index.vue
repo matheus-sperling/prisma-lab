@@ -1409,7 +1409,10 @@ onBeforeUnmount(() => {
   /* Leitura no celular: nenhum texto abaixo de 15 px e os textos de apoio no cinza mais claro. */
   .landing-text { font-size: 1rem; line-height: 1.55; }
   .landing-ticker { font-size: .9375rem; }
-  .landing-spread { flex-direction: column; align-items: flex-start; gap: .6rem; }
+  /* O 40 e "moedas, as mesmas regras" lado a lado, como uma frase só; a legenda vem embaixo, na largura toda. */
+  .landing-spread { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .75rem .9rem; }
+  .landing-spread-body { display: contents; }
+  .landing-spread-legend { grid-column: 1 / -1; }
   .landing-spread-caption { color: var(--text); font-size: 1rem; }
   .landing-spread-legend { max-width: none; color: var(--muted); font-size: .9375rem; line-height: 1.5; }
   .landing-steps { gap: 1.25rem; }
