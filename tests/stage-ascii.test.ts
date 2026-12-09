@@ -488,7 +488,7 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(shouldStartTestTickWave(-10, 3)).toBe(true)
     expect(shouldStartTestTickWave(3, 3.3)).toBe(false)
     expect(shouldStartTestTickWave(3, 3 + TEST_TICK_WAVE_SECONDS)).toBe(true)
-    expect(shouldStartTestTickWave(3, 5)).toBe(true)
+    expect(shouldStartTestTickWave(3, 3 + TEST_TICK_WAVE_SECONDS + 1)).toBe(true)
 
     // Direção do cursor em px CSS (y para baixo): subir → verde (+1), descer → vermelho (-1), parado → fallback.
     expect(getTestPointerMood(0, -400, -1)).toBeGreaterThan(0.7)

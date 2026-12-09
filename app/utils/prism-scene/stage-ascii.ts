@@ -780,7 +780,7 @@ export function stepTestLiveBias(
 }
 
 /** Duração da onda de cor que sai do candle ao vivo a cada negócio (mesma do shader). */
-export const TEST_TICK_WAVE_SECONDS = 1.25
+export const TEST_TICK_WAVE_SECONDS = 2.2
 
 /**
  * Os negócios chegam várias vezes por segundo; reiniciar a onda a cada um não deixava ela se
