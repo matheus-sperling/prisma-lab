@@ -116,8 +116,14 @@ const isIntroDone = ref(false)
 const isScrollLocked = ref(true)
 /** Parada (0..6) em que a tela de login começa a tomar o lugar do prisma: depois da autoria sair de foco. */
 const DOOR_REVEAL_START = STOP_COUNT - 1.8
+/**
+ * Parada em que o login já tomou a tela inteira: um pouco antes do último pixel. No celular a barra
+ * do navegador encolhe e cresce e a rolagem pode parar algumas dezenas de pixels antes do fim; sem
+ * essa folga, o prisma e a barra do topo voltavam a aparecer no alto do login.
+ */
+const DOOR_REVEAL_END = STOP_COUNT - 1.15
 /** 0..1: quanto a tela de login já tomou o lugar do prisma (do fim da autoria até a porta). */
-const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - DOOR_REVEAL_START) / (STOP_COUNT - 1 - DOOR_REVEAL_START)))
+const doorReveal = computed(() => Math.min(1, Math.max(0, progress.value * (STOP_COUNT - 1) - DOOR_REVEAL_START) / (DOOR_REVEAL_END - DOOR_REVEAL_START)))
 // A tela de login monta logo ao abrir, ainda no preto antes de a cena acender: o shader do tecido de
 // candles leva ~0,7 s para compilar no Firefox (sem compilação paralela) e, montado na rolagem, travava
 // a página ao chegar na autoria. O tecido só anima perto do fim, para não rodar dois WebGL a página toda.
@@ -213,8 +219,8 @@ async function flyTo(id: string) {
     await nextTick()
     await waitFrame()
     await waitFrame()
-    // O login acabou de entrar na página: o Lenis e o ScrollTrigger ainda guardam a altura antiga
-    // e parariam o pulo antes do fim.
+    // Remede sempre antes do pulo: o login pode ter acabado de entrar e, no celular, a barra do
+    // navegador muda a altura da tela sem o Lenis saber. Com medidas velhas o pulo para antes do fim.
     lenis?.resize()
     ScrollTrigger.refresh()
   }
@@ -230,10 +236,11 @@ async function flyTo(id: string) {
   // direto para o fim (com a câmera já lá, sem o scrub correr as cenas por trás) e acende.
   if (!lenis || isDoor) {
     await gsap.to(root, { autoAlpha: 0, duration: .25, ease: 'power1.in' })
-    // A porta é o fim da página: vai até o último pixel, não só até o topo da seção.
+    // A porta é o fim da página: vai até o último pixel, não só até o topo da seção. Pela altura
+    // real da página, e não pelo limite guardado no Lenis; depois o Lenis só copia onde parou.
     if (isDoor) {
-      if (lenis) lenis.scrollTo(lenis.limit, { immediate: true, force: true })
-      else window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+      lenis?.scrollTo(window.scrollY, { immediate: true, force: true })
     }
     else if (lenis) lenis.scrollTo(target, { immediate: true, force: true })
     else target.scrollIntoView({ behavior: 'instant' })
@@ -1389,5 +1396,27 @@ onBeforeUnmount(() => {
   .landing-marks { display: none; }
   .landing-detail { margin-top: 1.25rem; }
   .landing-spectrum { display: none; }
+  /* Leitura no celular: nenhum texto abaixo de 15 px e os textos de apoio no cinza mais claro. */
+  .landing-text { font-size: 1rem; line-height: 1.55; }
+  .landing-ticker { font-size: .9375rem; }
+  .landing-spread { flex-direction: column; align-items: flex-start; gap: .6rem; }
+  .landing-spread-caption { color: var(--text); font-size: 1rem; }
+  .landing-spread-legend { max-width: none; color: var(--muted); font-size: .9375rem; line-height: 1.5; }
+  .landing-steps { gap: 1.25rem; }
+  .landing-step span { font-size: .9375rem; }
+  /* Na tela em pé o prisma passa por trás do texto: cada bloco ganha o mesmo fundo escuro, que some
+     em cima e embaixo, de borda a borda da tela, para os glifos não disputarem com as letras. */
+  .landing-stop:not(.landing-door) .landing-block { position: relative; isolation: isolate; }
+  .landing-stop:not(.landing-door) .landing-block::before {
+    position: absolute;
+    inset: -2.5rem calc(-1 * var(--page-margin)) -1.5rem;
+    z-index: -1;
+    content: '';
+    pointer-events: none;
+    background: rgb(7 8 10 / .93);
+    mask-image: linear-gradient(180deg, transparent, #000 2.5rem, #000 calc(100% - 1.5rem), transparent);
+  }
+  /* As duas regras com a mesma estrutura: condições numa linha, o traço e o sinal sempre na linha de baixo. */
+  .landing-rule-outcome { flex-basis: 100%; }
 }
 </style>
