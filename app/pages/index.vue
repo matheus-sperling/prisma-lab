@@ -33,7 +33,9 @@ useHead({
   // Roda antes do corpo da página: sem isto o navegador devolve a rolagem do meio ao recarregar e,
   // até o JavaScript da página assumir, o loading aparece por cima de uma seção do meio, com o texto
   // dela. Mesma regra de getLandingStart: recarregar ou chegar sem âncora começa do topo.
-  script: [{ key: 'landing-scroll-top', tagPosition: 'head', innerHTML: "(function(){var n=performance.getEntriesByType('navigation')[0];if((n&&n.type==='reload')||!location.hash){history.scrollRestoration='manual';scrollTo(0,0)}})()" }],
+  // A trava no próprio history segura o 'manual' até a página montar: o roteador do Nuxt o devolve
+  // para 'auto' ao iniciar, e o Chrome então restaura a rolagem do meio no fim do carregamento.
+  script: [{ key: 'landing-scroll-top', tagPosition: 'head', innerHTML: "(function(){var n=performance.getEntriesByType('navigation')[0];if((n&&n.type==='reload')||!location.hash){history.scrollRestoration='manual';try{Object.defineProperty(history,'scrollRestoration',{configurable:true,get:function(){return'manual'},set:function(){}})}catch(e){}scrollTo(0,0)}})()" }],
 })
 
 const { loggedIn } = useUserSession()
@@ -677,8 +679,12 @@ onMounted(() => {
   // Recarregar começa o voo do início, mesmo parado na porta: sem isso o navegador devolve a rolagem
   // do meio, a cena abre no meio e o login do fim aparece sem a entrada. Quem chega por âncora
   // (#porta ao sair do laboratório) vai direto a ela.
+  // Solta a trava do script do head (o valor por baixo já é 'manual') e grava o 'manual' pelo
+  // ScrollTrigger: ele guarda o valor que via ao ser registrado e o reaplica a cada refresh, então
+  // escrever direto no history seria desfeito no primeiro recálculo.
+  if (Object.hasOwn(history, 'scrollRestoration')) Reflect.deleteProperty(history, 'scrollRestoration')
   previousScrollRestoration = history.scrollRestoration
-  history.scrollRestoration = 'manual'
+  ScrollTrigger.clearScrollMemory('manual')
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const start = getLandingStart({ hash: location.hash, doorId: door.id, isReload: isDocumentStart && navigation?.type === 'reload' })
   if (start === 'top') {
@@ -725,7 +731,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (previousScrollRestoration) history.scrollRestoration = previousScrollRestoration
+  if (previousScrollRestoration) ScrollTrigger.clearScrollMemory(previousScrollRestoration)
   unlockScroll()
   reducedQuery?.removeEventListener('change', handleReducedChange)
   narrowQuery?.removeEventListener('change', handleNarrowChange)
