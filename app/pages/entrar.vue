@@ -24,5 +24,7 @@ const feedbackMessage = computed(() => typeof route.query.google === 'string' ? 
       <span class="notice-message">{{ feedbackMessage }}</span>
     </div>
     <GoogleSignInButton to="/api/auth/google" />
+    <!-- No celular, "Pular introdução" da landing traz para cá: este link devolve à abertura. -->
+    <UButton to="/" color="neutral" variant="ghost" size="md" leading-icon="i-lucide-arrow-left" class="access-back">Ver a introdução</UButton>
   </AccessScreen>
 </template>
