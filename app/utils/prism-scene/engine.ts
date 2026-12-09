@@ -442,6 +442,20 @@ export class PrismScene {
       { size: [1.4, 10], position: [-5, 0, 10], color: '#ffffff', intensity: 2 },
       { size: [0.6, 10], position: [6, 0, 9], color: '#ffffff', intensity: 1.2 },
       { size: [1.2, 10], position: [9, 1, -5], color: '#ffffff', intensity: 1.6 },
+      // Para onde as faces laterais e a de trás refletem ao longo da rolagem (a da frente não chega
+      // a elas): sem estas, essas faces só refletem o fundo escuro e a textura do metal some nelas.
+      // Face direita vista de frente, na abertura e na autoria: reflete atrás do prisma, à direita.
+      { size: [1.2, 8], position: [2.4, 1.5, -9.5], color: '#ffffff', intensity: 2 },
+      // Face esquerda, enquanto a câmera sobe pelo feixe: reflete para trás e para cima, à esquerda.
+      { size: [10, 1], position: [-6.4, 4.2, -6.4], color: '#ffffff', intensity: 2.2 },
+      { size: [0.8, 10], position: [-4.6, 0.5, -8.7], color: '#ffffff', intensity: 1.6 },
+      // Face direita quando começa a abrir, na saída do prisma: reflete atrás dele e para cima.
+      { size: [8, 1], position: [1.5, 6, -6.5], color: '#ffffff', intensity: 2 },
+      // Face direita no arco até os raios e de volta: reflete para cima, à direita.
+      { size: [1, 7], position: [4.3, 6, 5.1], color: '#ffffff', intensity: 2 },
+      { size: [1, 7], position: [5.3, 5.8, -4.4], color: '#ffffff', intensity: 1.8 },
+      // Face de trás, vista nos raios e na porta: reflete à esquerda.
+      { size: [1, 10], position: [-9.4, -0.5, -3.4], color: '#ffffff', intensity: 1.6 },
     ]
     const resources: { dispose: () => void }[] = []
     for (const strip of strips) {
