@@ -112,7 +112,8 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('hasPrism')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('BEAM_LENGTH_WORLD')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('EXIT_TRANSIT_LENGTH_WORLD')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.08, arrivedSeed)')
+    // Todo bloco do feixe é candle: a saída pisca quando a cabeça dele (0.84) toca a entrada.
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('step(0.84, blockPhase)')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('step(0.45,')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('flicker')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('iridescence(')
@@ -247,7 +248,7 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
     expect(BEAM_CELL_VERTEX).toContain('SWALLOW_CELLS')
     expect(BEAM_CELL_VERTEX).toContain('crunch')
     expect(BEAM_CELL_VERTEX).toContain('getPulseInk(swallowedSeed)')
-    expect(BEAM_CELL_VERTEX).toContain('step(0.08, swallowedSeed)')
+    expect(BEAM_CELL_VERTEX).toContain('step(PULSE_HEAD, edgeBlockPhase)')
     expect(BEAM_CELL_VERTEX).toMatch(/backFacing\s*=\s*1\.0\s*-\s*uBeamOverFace/)
     expect(BEAM_CELL_VERTEX).toMatch(/swallow\s*=\s*swallowCore\s*\*.*backFacing/)
   })
@@ -255,8 +256,11 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
   it('os dados de mercado correm pelo feixe só como candles verdes e vermelhos, sem candle branco', () => {
     expect(BEAM_CELL_VERTEX).toContain('varying vec3 vInk')
     expect(BEAM_CELL_FRAGMENT).toContain('vInk')
-    expect(BEAM_CELL_VERTEX).toContain('step(0.08, arrivedSeed)')
-    expect(BEAM_CELL_VERTEX).toContain('step(0.08, pulseSeed)')
+    // Fila sem trégua: todo bloco é candle e o ponto quente fica na cor do último engolido.
+    expect(BEAM_CELL_VERTEX).not.toMatch(/step\(0\.08, (arrivedSeed|pulseSeed)\)/)
+    expect(BEAM_CELL_VERTEX).toContain('step(PULSE_HEAD, blockPhase)')
+    expect(BEAM_CELL_VERTEX).toContain('float pulse = getPulseShape(inPulse)')
+    expect(BEAM_CELL_VERTEX).toMatch(/impactInk = mix\(getPulseInk\(arrivedSeed\)/)
     expect(BEAM_CELL_VERTEX).not.toContain('step(0.45,')
   })
 

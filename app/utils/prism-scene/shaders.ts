@@ -699,10 +699,11 @@ void main() {
         // Sincronizado direto com a chegada de cada candle real (verde ou vermelho) na entrada do prisma.
         float exitPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
         float blockPhase = fract(exitPhase);
-        float arrivedIndex = floor(exitPhase) + step(0.32, blockPhase);
+        // 0.84 = PULSE_HEAD do feixe: a saída pisca no mesmo instante em que a cabeça do candle toca a entrada.
+        float arrivedIndex = floor(exitPhase) + step(0.84, blockPhase);
         float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-        float isPulse = step(0.08, arrivedSeed);
-        float age = fract(0.32 - blockPhase);
+        float isPulse = 1.0;
+        float age = fract(0.84 - blockPhase);
         float fade = (1.0 - age) * (1.0 - age);
         // Ponto quente estável: só pisca e dispara onda quando um candle verde ou vermelho entra.
         float glow = exp(-radius * radius * 5.0) * (1.0 + 0.85 * isPulse * fade * fade);
@@ -1391,10 +1392,15 @@ const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 const int SWALLOW_STEPS = 3;
 const float SWALLOW_CELLS = 3.0;
 const float SWALLOW_RADIUS_CELLS = 2.5;
+// Cabeça do candle dentro do bloco (fração voltada para o prisma): é quando ela toca a face que o candle é engolido.
+const float PULSE_HEAD = 0.84;
 // Só existem candles verdes e vermelhos (nunca candle branco), meio a meio e saturados para a cor não lavar na mistura aditiva.
-// O feixe vem lotado: quase todo bloco (92%) é um candle, numa fila densa e sem trégua até o prisma.
+// O feixe vem lotado: todo bloco é um candle, colado no seguinte por um vão curto, numa fila sem trégua até o prisma.
 vec3 getPulseInk(float pulseSeed) {
   return pulseSeed > 0.54 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
+}
+float getPulseShape(float inPulse) {
+  return smoothstep(0.0, 0.06, inPulse) * (1.0 - smoothstep(PULSE_HEAD - 0.06, PULSE_HEAD, inPulse));
 }
 void main() {
   vec2 cellIndex = position.xy;
@@ -1454,18 +1460,19 @@ void main() {
       // Pulso que chegou por último no centro da face (coordenada fixa em BEAM_LENGTH_WORLD: imune à rolagem e ao cursor).
       float entryPhase = (BEAM_LENGTH_WORLD - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
       float blockPhase = fract(entryPhase);
-      float arrivedIndex = floor(entryPhase) + step(0.32, blockPhase);
+      // A cada candle cuja cabeça toca a face, o ponto quente troca para a cor dele e pisca.
+      float arrivedIndex = floor(entryPhase) + step(PULSE_HEAD, blockPhase);
       float arrivedSeed = cellHash(vec2(arrivedIndex, 17.0));
-      float isPulse = step(0.08, arrivedSeed);
-      float age = fract(0.32 - blockPhase);
+      float age = fract(PULSE_HEAD - blockPhase);
       float fade = (1.0 - age) * (1.0 - age);
-      // Ponto quente: núcleo aceso que pisca quando o pulso bate e esmaece até pontos, sem sorteio por casa.
-      float glow = exp(-radius * radius * 5.0) * (1.0 + 0.6 * isPulse * fade * fade);
+      // Ponto quente: núcleo aceso que pisca quando o candle bate e esmaece até pontos, sem sorteio por casa.
+      float glow = exp(-radius * radius * 5.0) * (1.0 + 0.9 * fade * fade);
       impactGlow = glow * step(0.12, glow);
       // Onda: anel no plano da face que nasce no contato e corre pela face com espessura de ~1 célula na tela.
       float waveOffset = abs(radius - (0.15 + age * 1.6)) / max(radiusGradientLength * uCell, 0.0001);
-      impactWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * isPulse * 1.3;
-      impactInk = mix(vec3(1.0, 0.99, 0.96), getPulseInk(arrivedSeed), isPulse * max(fade, step(glow, impactWave)));
+      impactWave = (1.0 - smoothstep(0.3, 0.7, waveOffset)) * fade * 1.3;
+      // O vidro fica tingido pelo candle engolido; o centro só clareia no instante do choque.
+      impactInk = mix(getPulseInk(arrivedSeed), vec3(1.0, 0.99, 0.96), 0.35 * fade * fade * step(impactWave, glow));
       impact = max(impactGlow * 1.9, impactWave * 1.6) * faceMask * hasPrism * uImpactAmount * uIntensity;
     }
   }
@@ -1492,13 +1499,14 @@ void main() {
       float edgeDistance = mix(uWorldSpan.x, uWorldSpan.y, edgeProgress) / max(mix(uWorldSpan.z, uWorldSpan.w, edgeProgress), 0.000001);
       float edgePhase = (edgeDistance - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
       float edgeBlockPhase = fract(edgePhase);
-      float swallowedIndex = floor(edgePhase) + step(0.32, edgeBlockPhase);
+      float swallowedIndex = floor(edgePhase) + step(PULSE_HEAD, edgeBlockPhase);
       float swallowedSeed = cellHash(vec2(swallowedIndex, 17.0));
-      float swallowAge = fract(0.32 - edgeBlockPhase);
-      float swallowFade = (1.0 - swallowAge) * (1.0 - swallowAge);
+      float swallowAge = fract(PULSE_HEAD - edgeBlockPhase);
+      // Fica um resto de brilho entre um candle e outro: a borda nunca apaga de vez.
+      float swallowFade = 0.25 + 0.75 * (1.0 - swallowAge) * (1.0 - swallowAge);
       // Mancha que nasce na borda e se abre um pouco enquanto esmaece.
       float spread = edgeDepth * edgeDepth + (aside / uCell) * (aside / uCell);
-      swallowCore = exp(-spread / (0.8 + 2.0 * swallowAge)) * swallowFade * step(0.08, swallowedSeed);
+      swallowCore = exp(-spread / (0.8 + 2.0 * swallowAge)) * swallowFade;
       swallowInk = getPulseInk(swallowedSeed);
       swallow = swallowCore * swallowFade * 1.6 * backFacing * uIntensity;
     }
@@ -1516,9 +1524,11 @@ void main() {
   float pulseIndex = floor(pulsePhase);
   float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
   float inPulse = fract(pulsePhase);
-  // Compressão: nas últimas casas antes da silhueta (face de costas), o candle encurta contra a
-  // borda e fica mais denso, como se o prisma o puxasse para dentro.
-  float crunch = 0.0;
+  // Compressão: nas últimas casas antes da entrada, o candle fica mais denso e aceso, como se o
+  // prisma o puxasse para dentro. Com a face aberta a entrada é o contato (uReach); de costas, a silhueta.
+  float reachGap = (reachProgress - progress) * pathLength;
+  float reachCells = reachGap / uCell;
+  float crunch = uBeamOverFace * step(-0.5, reachCells) * clamp(1.0 - (reachCells - 0.5) / SWALLOW_CELLS, 0.0, 1.0);
   if (!isImpact && !isSwallow && backFacing > 0.001 && hasPrism < 0.5) {
     float edgeCells = SWALLOW_CELLS + 1.0;
     for (int stepIndex = 1; stepIndex <= SWALLOW_STEPS; stepIndex++) {
@@ -1527,10 +1537,9 @@ void main() {
         break;
       }
     }
-    crunch = clamp(1.0 - (edgeCells - 1.0) / SWALLOW_CELLS, 0.0, 1.0) * backFacing;
+    crunch = max(crunch, clamp(1.0 - (edgeCells - 1.0) / SWALLOW_CELLS, 0.0, 1.0) * backFacing);
   }
-  float pulseWindow = mix(1.0, 0.55, crunch);
-  float pulse = step(0.08, pulseSeed) * smoothstep(0.0, 0.25 * pulseWindow, inPulse) * (1.0 - smoothstep(0.35 * pulseWindow, 0.65 * pulseWindow, inPulse));
+  float pulse = getPulseShape(inPulse);
   vInk = getPulseInk(pulseSeed);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
