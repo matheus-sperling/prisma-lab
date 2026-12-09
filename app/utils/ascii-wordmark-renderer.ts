@@ -688,6 +688,48 @@ export const composeGridLayout = (
   return { columns, rows: centers.length, originX, cellWidth, cellHeight, rowCenters: Float64Array.from(centers), capRowMask }
 }
 
+/** Largura mínima de cada perna do M, em colunas da grade. */
+const MIN_M_LEG_COLUMNS = 3
+
+/**
+ * Em telas pequenas a grade fica grossa e as pernas do M saíam com uma ou duas colunas, finas perto
+ * das outras letras. Aqui as pernas viram pelo menos MIN_M_LEG_COLUMNS colunas cheias, contadas a
+ * partir da borda de fora da tinta, em todas as linhas das maiúsculas da primeira linha (PRISMA).
+ * Se o M não tem colunas para as duas pernas e um vão entre elas, fica como está.
+ */
+export const widenMLegs = (
+  coverage: Float32Array,
+  layout: Pick<GridLayout, 'columns' | 'rows' | 'originX' | 'cellWidth' | 'rowCenters'>,
+  field: Pick<WordmarkField, 'letterCenterX' | 'letterAdvance' | 'lines'>,
+  letterIndex: number,
+): Float32Array => {
+  const widened = new Float32Array(coverage)
+  const line = field.lines[0]
+  if (!line) return widened
+  const { columns, rows, originX, cellWidth, rowCenters } = layout
+  const letterLeft = field.letterCenterX + (letterIndex - 0.5) * field.letterAdvance
+  const letterRight = letterLeft + field.letterAdvance
+  const capRows = Array.from({ length: rows }, (_, row) => row)
+    .filter(row => rowCenters[row]! > line.capTop && rowCenters[row]! < line.baseline)
+  let inkLeft = Infinity
+  let inkRight = -Infinity
+  for (let column = 0; column < columns; column++) {
+    const center = originX + (column + 0.5) * cellWidth
+    if (center < letterLeft || center > letterRight) continue
+    if (!capRows.some(row => coverage[row * columns + column]! >= 0.5)) continue
+    inkLeft = Math.min(inkLeft, column)
+    inkRight = Math.max(inkRight, column)
+  }
+  if (inkRight - inkLeft + 1 < MIN_M_LEG_COLUMNS * 2 + 1) return widened
+  for (const row of capRows) {
+    for (let step = 0; step < MIN_M_LEG_COLUMNS; step++) {
+      widened[row * columns + inkLeft + step] = 1
+      widened[row * columns + inkRight - step] = 1
+    }
+  }
+  return widened
+}
+
 /**
  * Quando a borda de uma barra reta cai no meio de uma célula, o canto dela fica com a cobertura
  * multiplicada das duas bordas (ex.: 0,5 × 0,4 = 0,2) e some, enquanto as bordas vizinhas ficam.
@@ -839,7 +881,12 @@ export const createWordmarkRenderer = ({ canvas, host, field, isReduced: initial
         cellCoverage[row * columns + column] = getFieldCoverage(field.inkIntegral, left, top, left + cellWidth, top + cellHeight)
       }
     }
-    const coverage = snapStraightEdges(squareRectangleCorners(cellCoverage, columns, rows), columns, rows)
+    const coverage = widenMLegs(
+      snapStraightEdges(squareRectangleCorners(cellCoverage, columns, rows), columns, rows),
+      layout,
+      field,
+      'PRISMA'.indexOf('M'),
+    )
 
     for (let row = 0; row < rows; row++) {
       const v = getCellV(row)

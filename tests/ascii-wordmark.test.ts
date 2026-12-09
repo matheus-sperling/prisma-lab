@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ASCII_WORDMARK } from '../app/utils/ascii-wordmark'
-import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeGridLayout, composeIntegralTable, getAreaCoverage, snapStraightEdges, squareRectangleCorners } from '../app/utils/ascii-wordmark-renderer'
+import { evaluateChromeLuminance, evaluateLiquidWave, getPrismGlyphColor, getPrismGlyphSpec, composeClassicMShape, composeGridLayout, composeIntegralTable, getAreaCoverage, snapStraightEdges, squareRectangleCorners, widenMLegs } from '../app/utils/ascii-wordmark-renderer'
 
 describe('getPrismGlyphSpec', () => {
   it('desenha ponto quando a energia está abaixo do limiar dos traços', () => {
@@ -239,6 +239,43 @@ describe('composeClassicMShape', () => {
     const wideBoxShape = composeClassicMShape(100, 420, 40, 130, 40)
     expect(wideBoxShape.centerV[7]!.y).toBeGreaterThanOrEqual(40 + wideBoxShape.leftStem.width * 0.5)
     expect(wideBoxShape.centerV[7]!.y).toBeLessThanOrEqual(130)
+  })
+})
+
+describe('widenMLegs', () => {
+  // Grade de 14 colunas: a letra 0 ocupa 0–6 e o M (letra 1) ocupa 7–13; 4 linhas, 3 delas dentro das maiúsculas.
+  const columns = 14
+  const rows = 4
+  const layout = { columns, rows, originX: 0, cellWidth: 10, cellHeight: 10, rowCenters: Float64Array.from([5, 15, 25, 35]) }
+  const field = { letterCenterX: 35, letterAdvance: 70, lines: [{ capTop: 10, baseline: 40 }] }
+
+  it('engrossa as pernas do M para pelo menos 3 colunas cheias nas linhas das maiúsculas', () => {
+    const coverage = new Float32Array(columns * rows)
+    for (let row = 1; row < rows; row++) {
+      coverage[row * columns + 7] = 1
+      coverage[row * columns + 8] = 0.4
+      coverage[row * columns + 12] = 0.4
+      coverage[row * columns + 13] = 1
+      coverage[row * columns + 2] = 1
+    }
+    const widened = widenMLegs(coverage, layout, field, 1)
+    for (let row = 1; row < rows; row++) {
+      for (const column of [7, 8, 9, 11, 12, 13]) expect(widened[row * columns + column]).toBe(1)
+      expect(widened[row * columns + 10]).toBe(0)
+      expect(widened[row * columns + 2]).toBe(1)
+      expect(widened[row * columns + 3]).toBe(0)
+    }
+    for (let column = 0; column < columns; column++) expect(widened[column]).toBe(0)
+    expect(coverage[1 * columns + 8]).toBeCloseTo(0.4, 6)
+  })
+
+  it('não mexe no M estreito demais para ter as pernas e o vão entre elas', () => {
+    const coverage = new Float32Array(columns * rows)
+    for (let row = 1; row < rows; row++) {
+      coverage[row * columns + 8] = 1
+      coverage[row * columns + 13] = 1
+    }
+    expect(Array.from(widenMLegs(coverage, layout, field, 1))).toEqual(Array.from(coverage))
   })
 })
 
