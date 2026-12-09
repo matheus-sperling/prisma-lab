@@ -28,7 +28,13 @@ useSeoMeta({
 })
 
 // Sem JavaScript a abertura nunca roda: o texto aparece de uma vez.
-useHead({ noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}.ascii-spinner{display:none}</style>' }] })
+useHead({
+  noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}.ascii-spinner{display:none}</style>' }],
+  // Roda antes do corpo da página: sem isto o navegador devolve a rolagem do meio ao recarregar e,
+  // até o JavaScript da página assumir, o loading aparece por cima de uma seção do meio, com o texto
+  // dela. Mesma regra de getLandingStart: recarregar ou chegar sem âncora começa do topo.
+  script: [{ key: 'landing-scroll-top', tagPosition: 'head', innerHTML: "(function(){var n=performance.getEntriesByType('navigation')[0];if((n&&n.type==='reload')||!location.hash){history.scrollRestoration='manual';scrollTo(0,0)}})()" }],
+})
 
 const { loggedIn } = useUserSession()
 // Só a primeira renderização do documento pode ser um recarregamento; chegar por navegação interna

@@ -12,8 +12,24 @@ export const LOADER_DOT_COUNT = 12
 export const LOADER_TURN_SECONDS = 1
 /** O loading gira pelo menos isto antes de virar prisma, mesmo com a cena pronta antes. */
 export const LOADER_MIN_SPIN_MS = 1000
-/** Duração do voo dos glifos do círculo até o prisma. */
-export const LOADER_ASSEMBLE_SECONDS = 1.1
+/** Duração da transformação inteira do círculo no prisma. */
+export const LOADER_ASSEMBLE_SECONDS = 2
+/**
+ * Tempos da transformação, em frações dela (o shader lê estes valores):
+ * - o contorno do triângulo sai primeiro, varrendo a partir do ápice ao longo de edgeSweep;
+ * - o miolo sai a partir de fillStart, de dentro para fora ao longo de fillSpread (mais um sorteio de até 0,06);
+ * - cada glifo voa por flight e, ao pousar, brilha por flash.
+ * O último glifo do miolo termina o brilho até o fim (1).
+ * swirlDots: quantos pontos do círculo atrás da casa o glifo do miolo sai (o do contorno sai do dobro).
+ */
+export const ASSEMBLE_TIMING = {
+  edgeSweep: 0.22,
+  fillStart: 0.22,
+  fillSpread: 0.21,
+  flight: 0.42,
+  flash: 0.08,
+  swirlDots: 2,
+} as const
 /**
  * O voo começa enquanto o 3D ainda termina de montar e o navegador perde quadros. Cada quadro
  * avança o voo no máximo isto, para um quadro atrasado não pular a transformação inteira.

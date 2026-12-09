@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
+  ASSEMBLE_TIMING,
   LOADER_DOT_COUNT,
   LOADER_MAX_FRAME_STEP_MS,
   SPINNER_DOT_RADIUS_CELLS,
@@ -115,5 +116,14 @@ describe('relógio do voo dos glifos', () => {
       frameCount++
     }
     expect(frameCount).toBeGreaterThanOrEqual(20)
+  })
+})
+
+describe('tempos da transformação em prisma', () => {
+  it('o contorno pousa antes do miolo terminar e o último brilho acaba dentro da transformação', () => {
+    const lastEdgeLanding = 0.04 + ASSEMBLE_TIMING.edgeSweep + 0.02 + ASSEMBLE_TIMING.flight
+    const lastFillLanding = ASSEMBLE_TIMING.fillStart + ASSEMBLE_TIMING.fillSpread + 0.06 + ASSEMBLE_TIMING.flight
+    expect(lastEdgeLanding).toBeLessThan(lastFillLanding)
+    expect(lastFillLanding + ASSEMBLE_TIMING.flash).toBeLessThanOrEqual(1)
   })
 })

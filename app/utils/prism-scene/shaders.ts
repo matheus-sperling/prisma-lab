@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { LOADER_DOT_COUNT, SPINNER_DOT_RADIUS_CELLS } from '../ascii-loader'
+import { ASSEMBLE_TIMING, LOADER_DOT_COUNT, SPINNER_DOT_RADIUS_CELLS } from '../ascii-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -207,11 +207,27 @@ const float DOT_COUNT = ${glslFloat(LOADER_DOT_COUNT)};
 const float DOT_RADIUS_LARGE = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.large)};
 const float DOT_RADIUS_MEDIUM = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.medium)};
 const float DOT_RADIUS_SMALL = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.small)};
+const float ASSEMBLE_EDGE_SWEEP = ${glslFloat(ASSEMBLE_TIMING.edgeSweep)};
+const float ASSEMBLE_FILL_START = ${glslFloat(ASSEMBLE_TIMING.fillStart)};
+const float ASSEMBLE_FILL_SPREAD = ${glslFloat(ASSEMBLE_TIMING.fillSpread)};
+const float ASSEMBLE_FLIGHT = ${glslFloat(ASSEMBLE_TIMING.flight)};
+const float ASSEMBLE_FLASH = ${glslFloat(ASSEMBLE_TIMING.flash)};
+const float ASSEMBLE_SWIRL_DOTS = ${glslFloat(ASSEMBLE_TIMING.swirlDots)};
 const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
 const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
 const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
+// Ponto da espiral do loading até a casa (em volta do centro da tela), em progress de 0 a 1 do voo.
+vec2 getAssemblePoint(float progress, float startAngle, float angleDelta, float startRadius, float homeRadius) {
+  float eased = progress < 0.5 ? 4.0 * progress * progress * progress : 1.0 - pow(-2.0 * progress + 2.0, 3.0) * 0.5;
+  float settle = 1.0 - (1.0 - progress) * (1.0 - progress);
+  float gather = 0.18 * sin(3.14159 * clamp(progress / 0.3, 0.0, 1.0));
+  float overshoot = 0.07 * sin(3.14159 * clamp((progress - 0.65) / 0.35, 0.0, 1.0));
+  float angle = startAngle + angleDelta * settle;
+  float radius = mix(startRadius, homeRadius, eased) * (1.0 - gather) + (homeRadius - startRadius) * overshoot;
+  return vec2(sin(angle), cos(angle)) * max(radius, 0.0);
+}
 // Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
 float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
 // Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
@@ -265,29 +281,38 @@ void main() {
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
 
-  // Loading da abertura: o glifo nasce num ponto do círculo (o do seu ângulo em volta do centro),
-  // espera a sua vez (quem fica mais longe sai depois) e voa pela grade como um traço na direção do
-  // voo. Ao pousar volta a ser o glifo do cromo da sua casa, com os reflexos da face.
+  // Loading da abertura: o glifo nasce num ponto do círculo (o do seu ângulo em volta do centro)
+  // e voa em espiral, no mesmo sentido do giro, até a sua casa. Primeiro o círculo se recolhe um pouco
+  // (antecipação); o contorno do triângulo é traçado antes, varrendo a partir do ápice, e o miolo enche
+  // depois, de dentro para fora. Ao pousar o glifo dá um brilho e volta a ser o glifo do cromo da casa,
+  // com os reflexos da face. Os tempos ficam em frações do progresso (uAssemble.x).
   vec2 assembleOffset = vec2(0.0);
   if (uAssemble.x < 0.999) {
     vec2 center = uResolution * 0.5;
     vec2 fromCenter = home - center;
     float turn = fract(atan(fromCenter.x, fromCenter.y) / 6.28318 + 1.0);
-    float dotIndex = mod(floor(turn * DOT_COUNT + 0.5 + (cellHash(cellIndex + 3.1) - 0.5) * 2.0), DOT_COUNT);
+    // Contorno: alguma vizinha a duas células já fica fora da face.
+    vec2 edgeStep = texel * 2.0;
+    float outside = min(
+      min(texture2D(uPrism, homeUv + vec2(edgeStep.x, 0.0)).a, texture2D(uPrism, homeUv - vec2(edgeStep.x, 0.0)).a),
+      min(texture2D(uPrism, homeUv + vec2(0.0, edgeStep.y)).a, texture2D(uPrism, homeUv - vec2(0.0, edgeStep.y)).a));
+    float isEdge = step(outside, 0.02);
+    // O ponto de saída fica alguns pontos atrás da casa, no sentido do giro (mais no contorno): a
+    // espiral segue girando como o loading e termina exatamente na casa.
+    float swirlDots = ASSEMBLE_SWIRL_DOTS + ASSEMBLE_SWIRL_DOTS * isEdge;
+    float dotIndex = mod(floor(turn * DOT_COUNT + 0.5 - swirlDots + (cellHash(cellIndex + 3.1) - 0.5) * 2.0), DOT_COUNT);
     float dotAngle = dotIndex / DOT_COUNT * 6.28318;
     vec2 dotCenter = center + vec2(sin(dotAngle), cos(dotAngle)) * uAssemble.z;
     float behind = mod(floor(uAssemble.y) - dotIndex, DOT_COUNT);
     float weight = pow(1.0 - behind / DOT_COUNT, 1.6);
     float dotRadius = uCell * (weight > 0.6 ? DOT_RADIUS_LARGE : weight > 0.25 ? DOT_RADIUS_MEDIUM : DOT_RADIUS_SMALL);
     float spreadAngle = cellHash(cellIndex + 7.7) * 6.28318;
-    vec2 origin = dotCenter + vec2(cos(spreadAngle), sin(spreadAngle)) * sqrt(cellHash(cellIndex + 9.3)) * dotRadius;
-    origin = (floor(origin / uCell) + 0.5) * uCell;
+    vec2 origin = dotCenter + vec2(cos(spreadAngle), sin(spreadAngle)) * sqrt(cellHash(cellIndex + 9.3)) * dotRadius - center;
     float reach = clamp(length(fromCenter) / (uAssemble.z * 2.6), 0.0, 1.0);
-    float delay = reach * 0.25 + cellHash(cellIndex + 5.5) * 0.1;
-    float local = clamp((uAssemble.x - delay) / 0.65, 0.0, 1.0);
-    float eased = local < 0.5 ? 4.0 * local * local * local : 1.0 - pow(-2.0 * local + 2.0, 3.0) * 0.5;
-    vec2 travel = (floor(mix(origin, home, eased) / uCell) + 0.5) * uCell;
-    assembleOffset = travel - home;
+    float delay = isEdge > 0.5
+      ? 0.04 + turn * ASSEMBLE_EDGE_SWEEP + cellHash(cellIndex + 5.5) * 0.02
+      : ASSEMBLE_FILL_START + reach * ASSEMBLE_FILL_SPREAD + cellHash(cellIndex + 5.5) * 0.06;
+    float local = clamp((uAssemble.x - delay) / ASSEMBLE_FLIGHT, 0.0, 1.0);
     // Antes de sair o glifo não aparece: muitos esperariam na mesma célula do ponto e virariam um
     // borrão. Quem mostra o círculo é o loading em CSS por cima, que some enquanto os glifos partem.
     if (local <= 0.0) {
@@ -295,15 +320,33 @@ void main() {
       gl_PointSize = 0.0;
       return;
     }
+    // Ângulo e raio andam juntos (espiral). O ângulo só avança no sentido do giro até a casa; o raio
+    // primeiro encolhe e no fim passa um pouco da casa e volta.
+    float startAngle = atan(origin.x, origin.y);
+    float homeAngle = turn * 6.28318;
+    float angleDelta = mod(homeAngle - startAngle, 6.28318);
+    float startRadius = length(origin);
+    float homeRadius = length(fromCenter);
+    vec2 point = getAssemblePoint(local, startAngle, angleDelta, startRadius, homeRadius);
+    vec2 travel = (floor((center + point) / uCell) + 0.5) * uCell;
+    assembleOffset = travel - home;
     if (local < 1.0) {
-      // Voando: um traço na direção do voo.
-      vec2 direction = home - origin;
+      // Voando: um traço na direção do voo, mais forte no contorno, que puxa o desenho.
+      vec2 direction = getAssemblePoint(min(local + 0.04, 1.0), startAngle, angleDelta, startRadius, homeRadius) - point;
       vFlow = length(direction) > 0.001 ? normalize(direction) : vec2(0.0, 1.0);
       vBrightness = 0.55;
       vEnergy = 0.6;
-      vLevel = 0.75 + 0.35 * weight;
-      vInk = vec3(0.62, 0.66, 0.72);
+      vLevel = 0.7 + 0.35 * weight + 0.35 * isEdge;
+      vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.9, 0.96), isEdge);
       vAlpha = 1.0;
+    }
+    else {
+      // Acabou de pousar: um brilho curto de estrela que se apaga no glifo da face.
+      float landed = uAssemble.x - (delay + ASSEMBLE_FLIGHT);
+      float flash = 1.0 - smoothstep(0.0, ASSEMBLE_FLASH, landed);
+      vEnergy = max(vEnergy, flash * 0.95);
+      vLevel = vLevel * (1.0 + 1.1 * flash) + 0.35 * flash;
+      vInk = mix(vInk, vec3(0.95, 0.97, 0.9), flash * 0.7);
     }
   }
 
