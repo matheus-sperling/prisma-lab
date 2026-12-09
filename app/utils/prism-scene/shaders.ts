@@ -2,6 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
+import { LOADER_DOT_COUNT, SPINNER_DOT_RADIUS_CELLS } from '../ascii-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -190,6 +191,9 @@ uniform vec4 uRuleFlashOrigin;
 // Centro (xy) e meia largura/altura (zw) das cápsulas de VENDA e COMPRA, em px do buffer.
 uniform vec4 uRuleSellLabel;
 uniform vec4 uRuleBuyLabel;
+// Nascimento do prisma a partir do loading em ASCII: x = progresso (1 = cada glifo em casa),
+// y = cabeça do círculo em pontos, z = raio do círculo em px do buffer.
+uniform vec4 uAssemble;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -199,6 +203,10 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
+const float DOT_COUNT = ${glslFloat(LOADER_DOT_COUNT)};
+const float DOT_RADIUS_LARGE = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.large)};
+const float DOT_RADIUS_MEDIUM = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.medium)};
+const float DOT_RADIUS_SMALL = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.small)};
 const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
 const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
@@ -256,6 +264,48 @@ void main() {
   vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
+
+  // Loading da abertura: o glifo nasce num ponto do círculo (o do seu ângulo em volta do centro),
+  // espera a sua vez (quem fica mais longe sai depois) e voa pela grade como um traço na direção do
+  // voo. Ao pousar volta a ser o glifo do cromo da sua casa, com os reflexos da face.
+  vec2 assembleOffset = vec2(0.0);
+  if (uAssemble.x < 0.999) {
+    vec2 center = uResolution * 0.5;
+    vec2 fromCenter = home - center;
+    float turn = fract(atan(fromCenter.x, fromCenter.y) / 6.28318 + 1.0);
+    float dotIndex = mod(floor(turn * DOT_COUNT + 0.5 + (cellHash(cellIndex + 3.1) - 0.5) * 2.0), DOT_COUNT);
+    float dotAngle = dotIndex / DOT_COUNT * 6.28318;
+    vec2 dotCenter = center + vec2(sin(dotAngle), cos(dotAngle)) * uAssemble.z;
+    float behind = mod(floor(uAssemble.y) - dotIndex, DOT_COUNT);
+    float weight = pow(1.0 - behind / DOT_COUNT, 1.6);
+    float dotRadius = uCell * (weight > 0.6 ? DOT_RADIUS_LARGE : weight > 0.25 ? DOT_RADIUS_MEDIUM : DOT_RADIUS_SMALL);
+    float spreadAngle = cellHash(cellIndex + 7.7) * 6.28318;
+    vec2 origin = dotCenter + vec2(cos(spreadAngle), sin(spreadAngle)) * sqrt(cellHash(cellIndex + 9.3)) * dotRadius;
+    origin = (floor(origin / uCell) + 0.5) * uCell;
+    float reach = clamp(length(fromCenter) / (uAssemble.z * 2.6), 0.0, 1.0);
+    float delay = reach * 0.25 + cellHash(cellIndex + 5.5) * 0.1;
+    float local = clamp((uAssemble.x - delay) / 0.65, 0.0, 1.0);
+    float eased = local < 0.5 ? 4.0 * local * local * local : 1.0 - pow(-2.0 * local + 2.0, 3.0) * 0.5;
+    vec2 travel = (floor(mix(origin, home, eased) / uCell) + 0.5) * uCell;
+    assembleOffset = travel - home;
+    // Antes de sair o glifo não aparece: muitos esperariam na mesma célula do ponto e virariam um
+    // borrão. Quem mostra o círculo é o loading em CSS por cima, que some enquanto os glifos partem.
+    if (local <= 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+    if (local < 1.0) {
+      // Voando: um traço na direção do voo.
+      vec2 direction = home - origin;
+      vFlow = length(direction) > 0.001 ? normalize(direction) : vec2(0.0, 1.0);
+      vBrightness = 0.55;
+      vEnergy = 0.6;
+      vLevel = 0.75 + 0.35 * weight;
+      vInk = vec3(0.62, 0.66, 0.72);
+      vAlpha = 1.0;
+    }
+  }
 
   float stageStrength = uRulePulse.w;
   // Quanto a célula está dentro da janela do gráfico: ali os glifos não voam com o sopro nem com a
@@ -559,7 +609,7 @@ void main() {
     }
   }
 
-  vec2 screen = home + state.xy * (1.0 - chartHold) + tremor;
+  vec2 screen = home + state.xy * (1.0 - chartHold) + tremor + assembleOffset;
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }

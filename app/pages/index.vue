@@ -13,6 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
+import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS } from '~/utils/ascii-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
 import { PORTFOLIO, PORTFOLIO_SYMBOLS } from '#shared/data/portfolio'
@@ -27,7 +28,7 @@ useSeoMeta({
 })
 
 // Sem JavaScript a abertura nunca roda: o texto aparece de uma vez.
-useHead({ noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}</style>' }] })
+useHead({ noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}.ascii-spinner{display:none}</style>' }] })
 
 const { loggedIn } = useUserSession()
 // Só a primeira renderização do documento pode ser um recarregamento; chegar por navegação interna
@@ -82,11 +83,14 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
- * Loading em ASCII da abertura: gira enquanto a cena carrega e vira o prisma em ASCII no lugar dele.
- * O canvas da cena só acende depois que o loading formou o prisma (isLoaderMorphed).
+ * Loading em ASCII da abertura: o círculo de pontos vem no HTML e gira só com CSS enquanto o 3D
+ * carrega. Com a cena pronta, o prisma em ASCII da cena nasce desses pontos (assemble de 0 a 1):
+ * cada glifo voa do círculo até a sua casa na face. Começa ligado para já sair do servidor.
  */
-const isLoaderActive = ref(false)
-const isLoaderMorphed = ref(false)
+const isLoaderActive = ref(true)
+const isLoaderAssembling = ref(false)
+const assemble = ref(0)
+const spinnerStartTime = ref(0)
 /**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
@@ -534,7 +538,7 @@ function finishIntro() {
 /** Pula a abertura: a cena vai direto para a pose da landing e o texto entra. */
 function skipIntro() {
   isIntroStarted = true
-  isLoaderActive.value = false
+  stopLoader()
   clearTimeout(introTimer)
   intro.value = 1
   finishIntro()
@@ -570,17 +574,54 @@ async function playIntro() {
 
 function handleSceneReady() {
   isSceneReady.value = true
-  // Com o loading na tela, a abertura espera ele formar o prisma (handleLoaderMorphed).
-  if (!isLoaderActive.value) void playIntro()
+  // Com o loading na tela, a abertura espera o prisma nascer do círculo (assembleFromLoader).
+  if (isLoaderActive.value) void assembleFromLoader()
+  else void playIntro()
 }
 
-function handleLoaderMorphed() {
-  isLoaderMorphed.value = true
-  void playIntro()
+let assembleTween: gsap.core.Tween | undefined
+
+/** Quando o círculo começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
+function getSpinnerStartTime() {
+  const layer = page.value?.querySelector('.ascii-spinner-layer')
+  const startTime = layer?.getAnimations()[0]?.startTime
+  return typeof startTime === 'number' ? startTime : performance.now()
+}
+
+/**
+ * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende já com os glifos
+ * do prisma nos pontos do círculo (no mesmo degrau do giro), o círculo em CSS some por baixo deles
+ * e os glifos voam até a face. Com o prisma formado, a abertura segue.
+ */
+async function assembleFromLoader() {
+  const startTime = getSpinnerStartTime()
+  spinnerStartTime.value = startTime
+  const waitMs = LOADER_MIN_SPIN_MS - (performance.now() - startTime)
+  if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
+  if (!isLoaderActive.value) return
+  isLoaderAssembling.value = true
+  const state = { assemble: 0 }
+  assembleTween = gsap.to(state, {
+    assemble: 1,
+    duration: LOADER_ASSEMBLE_SECONDS,
+    ease: 'none',
+    onUpdate: () => { assemble.value = state.assemble },
+    onComplete: () => {
+      stopLoader()
+      void playIntro()
+    },
+  })
+}
+
+function stopLoader() {
+  assembleTween?.kill()
+  assemble.value = 1
+  isLoaderActive.value = false
+  isLoaderAssembling.value = false
 }
 
 function handleSceneFallback() {
-  isLoaderActive.value = false
+  stopLoader()
   hasFallback.value = true
   isSceneReady.value = false
   if (!isIntroStarted) skipIntro()
@@ -625,7 +666,7 @@ onMounted(() => {
     void flyTo(door.id)
   }
   else {
-    isLoaderActive.value = !isReduced.value && !hasFallback.value && !isSceneReady.value
+    if (isReduced.value) stopLoader()
     introTimer = setTimeout(skipIntro, INTRO_TIMEOUT_MS)
   }
   // Monta o login já agora (ver hasDoor) e recalcula os gatilhos com a altura final da página.
@@ -656,20 +697,21 @@ onBeforeUnmount(() => {
   for (const unbind of unbindHoverScrambles) unbind()
   clearTimeout(introTimer)
   introTween?.kill()
+  assembleTween?.kill()
   openingContext?.revert()
   context?.revert()
 })
 </script>
 
 <template>
-  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced, 'is-loader-pending': isLoaderActive && !isLoaderMorphed }">
+  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced, 'is-loader-active': isLoaderActive, 'is-loader-pending': isLoaderActive && !isLoaderAssembling, 'is-loader-assembling': isLoaderAssembling }">
     <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :spinner-start-time="spinnerStartTime" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <AsciiLoader v-if="isLoaderActive" :is-scene-ready="isSceneReady" @morphed="handleLoaderMorphed" @done="isLoaderActive = false" />
+      <AsciiSpinner v-if="isLoaderActive" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <article
@@ -882,8 +924,13 @@ onBeforeUnmount(() => {
 /* Com a cena 3D acesa o véu vem desenhado nela: este em CSS, composto em 8 bits por cima do canvas,
    achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
 .is-scene-ready .landing-veil { opacity: 0; }
-/* O canvas da cena espera o loading em ASCII formar o prisma no mesmo lugar antes de acender. */
+/* Durante o loading em ASCII: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e
+   o canvas da cena só acende quando o prisma começa a nascer dos pontos do círculo, rápido, enquanto
+   o círculo em CSS some. */
+.is-loader-active .landing-veil { opacity: 0; transition: none; }
 .is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
+.is-loader-assembling .landing-stage :deep(.prism-scene) { transition-duration: .3s; }
+.is-loader-assembling .ascii-spinner { opacity: 0; transition-duration: .6s; }
 
 .landing-topbar {
   position: fixed;
