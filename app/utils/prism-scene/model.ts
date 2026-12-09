@@ -377,6 +377,25 @@ export function getFittedFov(fov: number, aspect: number): number {
   return Math.min(MAX_FOV, Math.atan(halfHeight) * 360 / Math.PI)
 }
 
+export interface ScreenCorner { x: number; y: number }
+
+/**
+ * Cantos da face da frente do prisma na tela da abertura (intro 0), em px CSS com y para baixo:
+ * [ápice, base esquerda, base direita]. Conta pura, sem three.js, para o loading em ASCII saber
+ * onde o prisma vai acender antes de a cena carregar. A câmera da abertura olha reto para -z.
+ */
+export function projectIntroFaceCorners(width: number, height: number): [ScreenCorner, ScreenCorner, ScreenCorner] {
+  const aspect = width / height
+  const halfHeight = Math.tan(getFittedFov(INTRO_CAMERA_POSE.fov, aspect) * Math.PI / 360)
+  const [cameraX, cameraY, cameraZ] = INTRO_CAMERA_POSE.position
+  const depth = cameraZ - PRISM_DEPTH / 2
+  const project = ([x, y]: [number, number]): ScreenCorner => ({
+    x: ((x - cameraX) / depth / (halfHeight * aspect) * 0.5 + 0.5) * width,
+    y: (0.5 - (y - cameraY) / depth / halfHeight * 0.5) * height,
+  })
+  return [project(APEX), project(BOTTOM_LEFT), project(BOTTOM_RIGHT)]
+}
+
 /** Ponto dentro do vidro: triângulo com o vértice para cima no plano xy, profundidade em z. */
 export function isInsidePrism([x, y, z]: Vector3): boolean {
   if (Math.abs(z) > PRISM_DEPTH / 2) return false

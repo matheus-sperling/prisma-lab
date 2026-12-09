@@ -82,6 +82,12 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
+ * Loading em ASCII da abertura: gira enquanto a cena carrega e vira o prisma em ASCII no lugar dele.
+ * O canvas da cena só acende depois que o loading formou o prisma (isLoaderMorphed).
+ */
+const isLoaderActive = ref(false)
+const isLoaderMorphed = ref(false)
+/**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
  */
@@ -528,6 +534,7 @@ function finishIntro() {
 /** Pula a abertura: a cena vai direto para a pose da landing e o texto entra. */
 function skipIntro() {
   isIntroStarted = true
+  isLoaderActive.value = false
   clearTimeout(introTimer)
   intro.value = 1
   finishIntro()
@@ -563,10 +570,17 @@ async function playIntro() {
 
 function handleSceneReady() {
   isSceneReady.value = true
+  // Com o loading na tela, a abertura espera ele formar o prisma (handleLoaderMorphed).
+  if (!isLoaderActive.value) void playIntro()
+}
+
+function handleLoaderMorphed() {
+  isLoaderMorphed.value = true
   void playIntro()
 }
 
 function handleSceneFallback() {
+  isLoaderActive.value = false
   hasFallback.value = true
   isSceneReady.value = false
   if (!isIntroStarted) skipIntro()
@@ -611,6 +625,7 @@ onMounted(() => {
     void flyTo(door.id)
   }
   else {
+    isLoaderActive.value = !isReduced.value && !hasFallback.value && !isSceneReady.value
     introTimer = setTimeout(skipIntro, INTRO_TIMEOUT_MS)
   }
   // Monta o login já agora (ver hasDoor) e recalcula os gatilhos com a altura final da página.
@@ -647,13 +662,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced }">
+  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced, 'is-loader-pending': isLoaderActive && !isLoaderMorphed }">
     <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
       <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
+      <AsciiLoader v-if="isLoaderActive" :is-scene-ready="isSceneReady" @morphed="handleLoaderMorphed" @done="isLoaderActive = false" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <article
@@ -866,6 +882,8 @@ onBeforeUnmount(() => {
 /* Com a cena 3D acesa o véu vem desenhado nela: este em CSS, composto em 8 bits por cima do canvas,
    achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
 .is-scene-ready .landing-veil { opacity: 0; }
+/* O canvas da cena espera o loading em ASCII formar o prisma no mesmo lugar antes de acender. */
+.is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
 
 .landing-topbar {
   position: fixed;
