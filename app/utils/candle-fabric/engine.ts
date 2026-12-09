@@ -45,6 +45,9 @@ export class CandleFabric {
   // estreito que a janela, e a lente do mouse e o cartão sairiam deslocados.
   private cssWidth = 0
   private cssHeight = 0
+  // Canto do canvas na janela. Fixo na tela (login, app) é sempre 0,0; no fim da landing o canvas
+  // ocupa a própria seção do login e o mouse, o cartão e a onda são medidos a partir dele.
+  private origin: Point = { x: 0, y: 0 }
   private observer: ResizeObserver | null = null
   private mouse: Point | null = null
   private light: Point = getOrbitingLight(7)
@@ -139,7 +142,7 @@ export class CandleFabric {
     // A lente segue o mouse no login e no fundo do app; a luz só segue o mouse no login (spotlight).
     if (e.pointerType !== 'mouse') return
     if (!this.pointer || this.pointer.x !== e.clientX || this.pointer.y !== e.clientY) this.lastPointerMoveTime = this.time
-    this.mouse = { x: e.clientX / this.viewWidth, y: e.clientY / this.viewHeight }
+    this.mouse = { x: (e.clientX - this.origin.x) / this.viewWidth, y: (e.clientY - this.origin.y) / this.viewHeight }
     this.pointer = { x: e.clientX, y: e.clientY }
   }
 
@@ -186,9 +189,13 @@ export class CandleFabric {
     const element = this.focus?.isConnected ? this.focus : null
     this.presence = dt > 0 ? approach(this.presence, element ? 1 : 0, dt, PRESENCE_TAU) : element ? Math.max(this.presence, this.isReducedMotion ? 1 : 0) : 0
     if (!element) { this.isHovering = 0; return }
+    const canvasBox = this.canvas.getBoundingClientRect()
+    this.origin = { x: canvasBox.left, y: canvasBox.top }
     const box = element.getBoundingClientRect()
     if (!box.width || !box.height) return
-    this.card = boxToFabric(box, this.viewWidth, this.viewHeight)
+    // Cartão nas coordenadas do canvas; o teste do mouse dentro dele segue na janela (box).
+    const localBox = new DOMRect(box.left - this.origin.x, box.top - this.origin.y, box.width, box.height)
+    this.card = boxToFabric(localBox, this.viewWidth, this.viewHeight)
     this.trackCardMotion(element)
     const pointer = this.pointer
     const isInsideCard = !!pointer && isInside(box, pointer.x, pointer.y)
@@ -207,10 +214,10 @@ export class CandleFabric {
       this.tilt = { x: approach(this.tilt.x, crosshair.x, dt, TILT_TAU), y: approach(this.tilt.y, crosshair.y, dt, TILT_TAU) }
     }
     // A mesma luz do tecido, nas coordenadas do cartão: o vidro e a borda refletem o pano.
-    const lightX = ((this.light.x * this.viewWidth - box.left) / box.width) * 100
-    const lightY = ((this.light.y * this.viewHeight - box.top) / box.height) * 100
+    const lightX = ((this.light.x * this.viewWidth - localBox.left) / box.width) * 100
+    const lightY = ((this.light.y * this.viewHeight - localBox.top) / box.height) * 100
     // Direção da luz vista do centro do cartão, no referencial do conic-gradient (0° = cima, horário).
-    const angle = Math.atan2(this.light.x * this.viewWidth - (box.left + box.width / 2), -(this.light.y * this.viewHeight - (box.top + box.height / 2))) * 180 / Math.PI
+    const angle = Math.atan2(this.light.x * this.viewWidth - (localBox.left + box.width / 2), -(this.light.y * this.viewHeight - (localBox.top + box.height / 2))) * 180 / Math.PI
     const variables = `${lightX.toFixed(1)}|${lightY.toFixed(1)}|${angle.toFixed(1)}|${this.isHovering.toFixed(3)}|${this.tilt.x.toFixed(3)}|${this.tilt.y.toFixed(3)}`
     if (variables === this.cardVariables) return
     this.cardVariables = variables
@@ -236,7 +243,7 @@ export class CandleFabric {
     if (!this.isActive || this.isReducedMotion || !point) return
     this.shockwaveRing = this.startWave(true)
     this.shockwaveStart = this.time
-    this.shockwaveTarget = { x: point.x / this.viewWidth, y: point.y / this.viewHeight }
+    this.shockwaveTarget = { x: (point.x - this.origin.x) / this.viewWidth, y: (point.y - this.origin.y) / this.viewHeight }
     this.requestPaint()
   }
 
@@ -322,7 +329,7 @@ export class CandleFabric {
     this.intensity = approach(this.intensity, this.target, dt, INTENSITY_TAU)
     this.glow = getCursorGlow(this.glow, !!this.pointer, dt)
     // Sem mouse o cursor fica onde estava e a velocidade decai até zero (o rastro da lente assenta).
-    const nextCursor = this.pointer ? toFabricSpace(this.pointer.x, this.pointer.y, this.viewWidth, this.viewHeight) : this.cursor
+    const nextCursor = this.pointer ? toFabricSpace(this.pointer.x - this.origin.x, this.pointer.y - this.origin.y, this.viewWidth, this.viewHeight) : this.cursor
     this.cursorVelocity = getCursorVelocity(this.cursorVelocity, this.cursor, nextCursor, dt)
     this.cursor = nextCursor
     this.syncCard(dt)

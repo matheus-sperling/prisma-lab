@@ -1370,6 +1370,14 @@ onBeforeUnmount(() => {
 .landing-door { display: block; min-height: 100dvh; padding: 0; }
 .landing-door :deep(.access-screen) { background: transparent; isolation: auto; }
 .landing-door :deep(:is(.candle-fabric-host, .access-veil)) { opacity: var(--door-reveal, 0); }
+/* No celular o Chrome desloca o que é fixo na tela pela altura da barra de endereço depois do pulo
+   até o login, e sobrava uma faixa vazia em cima do tecido. O tecido e o véu continuam fixos (acendem
+   por inteiro com a rolagem, sem borda), mas passam 6rem da tela em cima e embaixo: deslocados pela
+   barra, ainda cobrem o topo. O tecido mede a própria posição e mantém o cartão e a luz no lugar. */
+.landing-door :deep(:is(.candle-fabric-host, .access-veil)) { inset: -6rem 0; }
+@supports (height: 100lvh) {
+  .landing-door :deep(.candle-fabric-host) { bottom: auto; height: calc(100lvh + 12rem); }
+}
 .landing-door:not(.is-active) .landing-block { opacity: 1; }
 
 .landing-authorship { display: grid; gap: .1rem; margin-top: 2rem; border-top: 1px solid var(--line); }
