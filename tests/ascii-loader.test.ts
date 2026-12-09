@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
   ASSEMBLE_TIMING,
+  LOADER_CENTER_DROP_RATIO,
   LOADER_DOT_COUNT,
   LOADER_MAX_FRAME_STEP_MS,
+  LOADER_RADIUS_RATIO,
   SPINNER_DOT_RADIUS_CELLS,
   composeIntroTriangleHeightCss,
   composeSpinnerCluster,
   composeSpinnerKeyframes,
+  getDotOpacityDuringAssemble,
+  getDotReleaseProgress,
   getDotSize,
   getDotWeight,
   getIntroTriangleHeight,
@@ -15,7 +19,7 @@ import {
   getSpinnerHead,
 } from '../app/utils/ascii-loader'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
-import { INTRO_CAMERA_POSE, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
+import { INTRO_CAMERA_POSE, PRISM_CELL_PX, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
 
 const SCREENS = { desktop: [1440, 900], wide: [2560, 1080], tablet: [820, 1180], phone: [390, 844] } as const
 
@@ -51,11 +55,22 @@ describe('loading em ASCII da abertura: onde o prisma vai acender', () => {
     expect(composeIntroTriangleHeightCss()).toMatch(/^max\([\d.]+lvh, min\([\d.]+lvh, [\d.]+vw\)\)$/)
   })
 
-  it('o círculo e o triângulo têm o mesmo centro: o meio da tela', () => {
+  it('o centro do círculo é o centro do triângulo: 1/6 da altura abaixo do meio da tela', () => {
     for (const [width, height] of Object.values(SCREENS)) {
       const [apex, left, right] = projectIntroFaceCorners(width, height)
+      const triangleHeight = left.y - apex.y
       expect((apex.y + left.y) / 2).toBeCloseTo(height / 2, 3)
       expect((left.x + right.x) / 2).toBeCloseTo(width / 2, 3)
+      expect((apex.y + left.y + right.y) / 3).toBeCloseTo(height / 2 + triangleHeight * LOADER_CENTER_DROP_RATIO, 3)
+    }
+  })
+
+  it('de um notebook para cima, todo ponto do círculo, com o disco maior, fica dentro da face', () => {
+    const maxCellPx = Math.max(...Object.values(PRISM_CELL_PX))
+    for (const [width, height] of [SCREENS.desktop, SCREENS.wide, [1280, 720]]) {
+      const triangleHeight = getIntroTriangleHeight(width, height)
+      const dotReach = triangleHeight * LOADER_RADIUS_RATIO + (SPINNER_DOT_RADIUS_CELLS.large + 0.5) * maxCellPx
+      expect(dotReach).toBeLessThan(triangleHeight / 3)
     }
   })
 })
@@ -121,9 +136,36 @@ describe('relógio do voo dos glifos', () => {
 
 describe('tempos da transformação em prisma', () => {
   it('o contorno pousa antes do miolo terminar e o último brilho acaba dentro da transformação', () => {
-    const lastEdgeLanding = 0.04 + ASSEMBLE_TIMING.edgeSweep + 0.02 + ASSEMBLE_TIMING.flight
-    const lastFillLanding = ASSEMBLE_TIMING.fillStart + ASSEMBLE_TIMING.fillSpread + 0.06 + ASSEMBLE_TIMING.flight
+    const lastRelease = Math.max(...Array.from({ length: LOADER_DOT_COUNT }, (_, index) => getDotReleaseProgress(index, 0)))
+    const lastEdgeLanding = lastRelease + ASSEMBLE_TIMING.edgeJitter + ASSEMBLE_TIMING.flight
+    const lastFillLanding = lastRelease + ASSEMBLE_TIMING.fillLag + ASSEMBLE_TIMING.fillSpread + ASSEMBLE_TIMING.fillJitter + ASSEMBLE_TIMING.flight
     expect(lastEdgeLanding).toBeLessThan(lastFillLanding)
     expect(lastFillLanding + ASSEMBLE_TIMING.flash).toBeLessThanOrEqual(1)
+  })
+
+  it('a cabeça solta na hora e os pontos seguintes soltam em ordem, no sentido do giro, em uma volta', () => {
+    const startHead = 4.25
+    expect(getDotReleaseProgress(4, startHead)).toBe(0)
+    let previous = 0
+    for (let step = 1; step < LOADER_DOT_COUNT; step++) {
+      const release = getDotReleaseProgress((4 + step) % LOADER_DOT_COUNT, startHead)
+      expect(release).toBeGreaterThan(previous)
+      expect(release).toBeCloseTo((step - 0.25) / LOADER_DOT_COUNT * ASSEMBLE_TIMING.release, 6)
+      previous = release
+    }
+    expect(previous).toBeLessThan(ASSEMBLE_TIMING.release)
+  })
+
+  it('o ponto do círculo fica aceso até soltar os glifos e apaga logo depois', () => {
+    const release = getDotReleaseProgress(7, 0)
+    expect(getDotOpacityDuringAssemble(7, 0, release - 0.01)).toBe(1)
+    expect(getDotOpacityDuringAssemble(7, 0, release + ASSEMBLE_TIMING.dotFade)).toBe(0)
+    expect(getDotOpacityDuringAssemble(7, 0, 1)).toBe(0)
+  })
+
+  it('o shader solta os glifos com as mesmas constantes', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('float getDotRelease(float dotIndex, float startHead)')
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float ASSEMBLE_RELEASE = ${ASSEMBLE_TIMING.release}`)
+    expect(ASCII_PARTICLE_VERTEX).toContain('uResolution * 0.5 - vec2(0.0, uAssemble.w)')
   })
 })

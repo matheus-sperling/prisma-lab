@@ -3,9 +3,11 @@
 // CSS (opacidade em degraus, que o navegador anima fora do JavaScript): não trava enquanto o
 // three.js baixa e a cena compila. Cada ponto tem as três camadas de tamanho empilhadas; a
 // animação acende só a do degrau atual. O centro e o raio batem com o prisma da abertura, que
-// depois nasce destes mesmos pontos (uAssemble no shader do prisma).
+// depois nasce destes mesmos pontos (uAssemble no shader do prisma). O círculo fica no círculo
+// inscrito do triângulo, para os glifos nascerem exatamente sobre os pontos dentro da face.
 import {
   LOADER_CELL_PX,
+  LOADER_CENTER_DROP_RATIO,
   LOADER_DOT_COUNT,
   LOADER_RADIUS_RATIO,
   LOADER_TURN_SECONDS,
@@ -14,6 +16,9 @@ import {
   composeSpinnerKeyframes,
   type SpinnerDotSize,
 } from '~/utils/ascii-loader'
+
+// dotOpacities: na transformação, a opacidade de cada ponto (apaga quando solta os glifos).
+const props = defineProps<{ dotOpacities?: readonly number[] }>()
 
 const SIZES: SpinnerDotSize[] = ['large', 'medium', 'small']
 const INK = 'rgb(206 218 235)'
@@ -46,13 +51,14 @@ useHead({
 const rootStyle = {
   '--triangle-height': composeIntroTriangleHeightCss(),
   '--radius': `calc(var(--triangle-height) * ${LOADER_RADIUS_RATIO})`,
+  '--center-drop': `calc(var(--triangle-height) * ${LOADER_CENTER_DROP_RATIO.toFixed(5)})`,
   '--turn': `${LOADER_TURN_SECONDS}s`,
 }
 </script>
 
 <template>
   <div class="ascii-spinner" :style="rootStyle" aria-hidden="true">
-    <div v-for="(dot, index) in dots" :key="index" class="ascii-spinner-dot" :style="{ '--angle': `${dot.angle}deg`, '--delay': `${dot.delay}s` }">
+    <div v-for="(dot, index) in dots" :key="index" class="ascii-spinner-dot" :style="{ '--angle': `${dot.angle}deg`, '--delay': `${dot.delay}s`, opacity: props.dotOpacities?.[index] }">
       <svg
         v-for="layer in layers"
         :key="layer.size"
@@ -81,7 +87,7 @@ const rootStyle = {
 .ascii-spinner-dot {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: calc(50% + var(--center-drop));
   translate: -50% -50%;
   transform: rotate(var(--angle)) translateY(calc(-1 * var(--radius))) rotate(calc(-1 * var(--angle)));
 }

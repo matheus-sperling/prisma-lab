@@ -44,7 +44,7 @@ import {
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
-import { LOADER_RADIUS_RATIO, getIntroTriangleHeight, getSpinnerHead } from '../ascii-loader'
+import { LOADER_CENTER_DROP_RATIO, LOADER_RADIUS_RATIO, getIntroTriangleHeight } from '../ascii-loader'
 
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
 const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
@@ -268,9 +268,9 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  /** Nascimento do prisma a partir do loading em ASCII (1 = pronto) e início do giro do loading (ms). */
+  /** Nascimento do prisma a partir do loading em ASCII (1 = pronto) e a cabeça do loading no começo dele. */
   private assemble = 1
-  private spinnerStartTime = 0
+  private assembleStartHead = 0
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   /** Distância 3D fixa de cada moeda ao longo do seu raio, calculada uma única vez (nunca se re-empacota). */
   private readonly rayAnchorDistances = composeFixedRayAnchors(this.rays)
@@ -1645,13 +1645,13 @@ export class PrismScene {
   }
 
   /**
-   * Loading da abertura (0..1): em 0 cada glifo do prisma está num ponto do círculo do loading, que
-   * começou a girar em `spinnerStartTime` (relógio do performance.now); em 1 cada um está em casa.
+   * Loading da abertura (0..1): cada ponto do círculo solta os seus glifos quando a cabeça do giro,
+   * que estava em `startHead` (em pontos) no começo, chega nele; em 1 cada glifo está em casa.
    */
-  setAssemble(assemble: number, spinnerStartTime: number) {
-    if (assemble === this.assemble && spinnerStartTime === this.spinnerStartTime) return
+  setAssemble(assemble: number, startHead: number) {
+    if (assemble === this.assemble && startHead === this.assembleStartHead) return
     this.assemble = assemble
-    this.spinnerStartTime = spinnerStartTime
+    this.assembleStartHead = startHead
     this.needsRender = true
     this.requestFrame()
   }
@@ -1728,11 +1728,12 @@ export class PrismScene {
     this.placeBeamGlyphs(lightAmount)
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
+    const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
     this.asciiParticles.uniforms.uAssemble!.value.set(
       this.assemble,
-      getSpinnerHead((now - this.spinnerStartTime) / 1000),
-      getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * LOADER_RADIUS_RATIO * pixelRatio,
-      0,
+      this.assembleStartHead,
+      triangleHeight * LOADER_RADIUS_RATIO,
+      triangleHeight * LOADER_CENTER_DROP_RATIO,
     )
     this.placeExitImpact(lightAmount)
     this.updateStageEngravings(focus, time, deltaSeconds, pixelRatio)
