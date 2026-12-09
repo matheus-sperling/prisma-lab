@@ -228,6 +228,22 @@ vec2 getAssemblePoint(float progress, float startAngle, float angleDelta, float 
   float radius = mix(startRadius, homeRadius, eased) * (1.0 - gather) + (homeRadius - startRadius) * overshoot;
   return vec2(sin(angle), cos(angle)) * max(radius, 0.0);
 }
+// Célula da grade onde o glifo em voo aparece, sempre dentro da face do prisma: se o ponto da espiral
+// cai fora (o giro e o passar da casa levam o glifo além das bordas), ele é puxado em linha reta para
+// o centro até a última célula ainda dentro. A face é convexa, então a busca binária no raio basta.
+bool isInsidePrism(vec2 cell) { return texture2D(uPrism, cell / uResolution).a >= 0.02; }
+vec2 getCellInsidePrism(vec2 center, vec2 point) {
+  vec2 cell = (floor((center + point) / uCell) + 0.5) * uCell;
+  if (isInsidePrism(cell)) return cell;
+  float insideScale = 0.0;
+  float outsideScale = 1.0;
+  for (int index = 0; index < 8; index++) {
+    float scale = (insideScale + outsideScale) * 0.5;
+    if (isInsidePrism((floor((center + point * scale) / uCell) + 0.5) * uCell)) insideScale = scale;
+    else outsideScale = scale;
+  }
+  return (floor((center + point * insideScale) / uCell) + 0.5) * uCell;
+}
 // Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
 float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
 // Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
@@ -328,7 +344,7 @@ void main() {
     float startRadius = length(origin);
     float homeRadius = length(fromCenter);
     vec2 point = getAssemblePoint(local, startAngle, angleDelta, startRadius, homeRadius);
-    vec2 travel = (floor((center + point) / uCell) + 0.5) * uCell;
+    vec2 travel = getCellInsidePrism(center, point);
     assembleOffset = travel - home;
     if (local < 1.0) {
       // Voando: um traço na direção do voo, mais forte no contorno, que puxa o desenho.
