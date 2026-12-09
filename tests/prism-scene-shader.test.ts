@@ -240,7 +240,16 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
 
   it('não desenha fio de luz dentro do prisma: o feixe para na face de entrada e o leque nasce na saída', () => {
     expect(BEAM_CELL_VERTEX).not.toMatch(/innerLight|uInner/)
-    expect(BEAM_CELL_VERTEX).toMatch(/vLight\s*=\s*max\(beamLight,\s*impact\)/)
+    expect(BEAM_CELL_VERTEX).toMatch(/vLight\s*=\s*max\(max\(beamLight,\s*impact\),\s*swallow\)/)
+  })
+
+  it('com a face de entrada de costas, o prisma engole o candle: comprime na borda e solta lampejo na cor dele', () => {
+    expect(BEAM_CELL_VERTEX).toContain('SWALLOW_CELLS')
+    expect(BEAM_CELL_VERTEX).toContain('crunch')
+    expect(BEAM_CELL_VERTEX).toContain('getPulseInk(swallowedSeed)')
+    expect(BEAM_CELL_VERTEX).toContain('step(0.08, swallowedSeed)')
+    expect(BEAM_CELL_VERTEX).toMatch(/backFacing\s*=\s*1\.0\s*-\s*uBeamOverFace/)
+    expect(BEAM_CELL_VERTEX).toMatch(/swallow\s*=\s*swallowCore\s*\*.*backFacing/)
   })
 
   it('os dados de mercado correm pelo feixe só como candles verdes e vermelhos, sem candle branco', () => {

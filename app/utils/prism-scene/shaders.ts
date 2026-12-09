@@ -1387,6 +1387,10 @@ ${CELL_HASH}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
+// Engolida do candle na silhueta: quantas casas antes da borda ele se comprime e o raio do lampejo.
+const int SWALLOW_STEPS = 3;
+const float SWALLOW_CELLS = 3.0;
+const float SWALLOW_RADIUS_CELLS = 2.5;
 // Só existem candles verdes e vermelhos (nunca candle branco), meio a meio e saturados para a cor não lavar na mistura aditiva.
 // O feixe vem lotado: quase todo bloco (92%) é um candle, numa fila densa e sem trégua até o prisma.
 vec3 getPulseInk(float pulseSeed) {
@@ -1465,8 +1469,43 @@ void main() {
       impact = max(impactGlow * 1.9, impactWave * 1.6) * faceMask * hasPrism * uImpactAmount * uIntensity;
     }
   }
+  // Engolida: com a face de entrada de costas, o candle que bate na silhueta não some calado; logo
+  // para dentro do contorno, no ponto em que o feixe entra, acende um lampejo curto na cor dele.
+  float backFacing = 1.0 - uBeamOverFace;
+  float swallow = 0.0;
+  float swallowCore = 0.0;
+  vec3 swallowInk = vec3(1.0, 0.99, 0.96);
+  if (hasPrism > 0.5 && backFacing > 0.001 && aside < SWALLOW_RADIUS_CELLS * uCell && progress >= 0.0 && progress <= 1.0) {
+    // Volta pelo eixo do feixe até a primeira casa fora do prisma: é ali que a borda fica.
+    vec2 axisPoint = uFrom + along * dot(fromStart, along);
+    float inside = 0.0;
+    for (int stepIndex = 1; stepIndex <= SWALLOW_STEPS; stepIndex++) {
+      if (texture2D(uPrism, (axisPoint - along * uCell * float(stepIndex)) / uResolution).a <= 0.02) {
+        inside = float(stepIndex);
+        break;
+      }
+    }
+    if (inside > 0.0) {
+      float edgeDepth = inside - 0.5;
+      // Distância 3D do feixe na borda: o lampejo sai junto com o candle que acabou de passar por ela.
+      float edgeProgress = clamp(progress - edgeDepth * uCell / pathLength, 0.0, 1.0);
+      float edgeDistance = mix(uWorldSpan.x, uWorldSpan.y, edgeProgress) / max(mix(uWorldSpan.z, uWorldSpan.w, edgeProgress), 0.000001);
+      float edgePhase = (edgeDistance - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
+      float edgeBlockPhase = fract(edgePhase);
+      float swallowedIndex = floor(edgePhase) + step(0.32, edgeBlockPhase);
+      float swallowedSeed = cellHash(vec2(swallowedIndex, 17.0));
+      float swallowAge = fract(0.32 - edgeBlockPhase);
+      float swallowFade = (1.0 - swallowAge) * (1.0 - swallowAge);
+      // Mancha que nasce na borda e se abre um pouco enquanto esmaece.
+      float spread = edgeDepth * edgeDepth + (aside / uCell) * (aside / uCell);
+      swallowCore = exp(-spread / (0.8 + 2.0 * swallowAge)) * swallowFade * step(0.08, swallowedSeed);
+      swallowInk = getPulseInk(swallowedSeed);
+      swallow = swallowCore * swallowFade * 1.6 * backFacing * uIntensity;
+    }
+  }
   bool isImpact = impact > beamLight;
-  vLight = max(beamLight, impact);
+  bool isSwallow = swallow > max(beamLight, impact);
+  vLight = max(max(beamLight, impact), swallow);
   if (vLight < 0.04) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
@@ -1477,13 +1516,28 @@ void main() {
   float pulseIndex = floor(pulsePhase);
   float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
   float inPulse = fract(pulsePhase);
-  float pulse = step(0.08, pulseSeed) * smoothstep(0.0, 0.25, inPulse) * (1.0 - smoothstep(0.35, 0.65, inPulse));
+  // Compressão: nas últimas casas antes da silhueta (face de costas), o candle encurta contra a
+  // borda e fica mais denso, como se o prisma o puxasse para dentro.
+  float crunch = 0.0;
+  if (!isImpact && !isSwallow && backFacing > 0.001 && hasPrism < 0.5) {
+    float edgeCells = SWALLOW_CELLS + 1.0;
+    for (int stepIndex = 1; stepIndex <= SWALLOW_STEPS; stepIndex++) {
+      if (texture2D(uPrism, (home + along * uCell * float(stepIndex)) / uResolution).a > 0.02) {
+        edgeCells = float(stepIndex);
+        break;
+      }
+    }
+    crunch = clamp(1.0 - (edgeCells - 1.0) / SWALLOW_CELLS, 0.0, 1.0) * backFacing;
+  }
+  float pulseWindow = mix(1.0, 0.55, crunch);
+  float pulse = step(0.08, pulseSeed) * smoothstep(0.0, 0.25 * pulseWindow, inPulse) * (1.0 - smoothstep(0.35 * pulseWindow, 0.65 * pulseWindow, inPulse));
   vInk = getPulseInk(pulseSeed);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);
-  vBrightness = clamp(core * (0.7 + 0.2 * flicker) + pulse * 0.3, 0.0, 1.0);
+  vBrightness = clamp(core * (0.7 + 0.2 * flicker) + pulse * (0.3 + 0.35 * crunch), 0.0, 1.0);
   // Borda fraca: ponto; núcleo: traço no sentido da luz; pulso: + e *.
-  vEnergy = clamp(mix(smoothstep(0.25, 0.8, core) * 0.7, 0.95, pulse) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
+  vEnergy = clamp(mix(smoothstep(0.25, 0.8, core) * 0.7, 0.95, max(pulse, pulse * crunch * 1.5)) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
+  vLight *= 1.0 + 0.4 * pulse * crunch;
   // Na espinha, trecho reto vira - (ou |) e degrau vira \ ou /: a linha não fica serrilhada.
   vec2 straightFlow = isFlat ? vec2(sign(along.x), 0.0) : vec2(0.0, sign(along.y));
   vec2 spineFlow = isStair ? vec2(sign(along.x), sign(along.y)) : straightFlow;
@@ -1495,6 +1549,13 @@ void main() {
     vBrightness = clamp(max(impactGlow, impactWave) * (0.8 + 0.2 * flicker), 0.0, 1.0);
     vEnergy = isWave ? 0.6 : clamp(smoothstep(0.15, 0.85, impactGlow) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
     vFlow = isWave ? vec2(-impactGradient.y, impactGradient.x) : along;
+  }
+  if (isSwallow) {
+    // Lampejo da engolida: + e * no centro, pontos na beirada, na cor do candle engolido.
+    vInk = swallowInk;
+    vBrightness = clamp(swallowCore * (0.8 + 0.2 * flicker), 0.0, 1.0);
+    vEnergy = clamp(smoothstep(0.1, 0.7, swallowCore) + (fract(seed * 7.13) - 0.5) * 0.15, 0.0, 1.0);
+    vFlow = along;
   }
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
