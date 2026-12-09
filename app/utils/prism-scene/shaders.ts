@@ -273,6 +273,11 @@ void main() {
     float innerMask = inHorizontal * inVertical * stageStrength;
     chartHold = innerMask;
 
+    // Na faixa em volta da janela o cromo perde o puxão ao verde das altas luzes: prata neutro,
+    // para o verde ficar só com os sinais do gráfico (COMPRA, sobrevenda) e não parecer sujeira.
+    vec3 neutralChromeInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.88, 0.90, 0.94), smoothstep(0.55, 1.0, vEnergy));
+    vInk = mix(vInk, neutralChromeInk, innerMask);
+
     // Apaga o cromo atrás da janela gravada (sem borda retangular dura) para o gráfico não se misturar ao metal.
     vLevel *= mix(1.0, 0.08, innerMask);
     vEnergy = mix(vEnergy, min(vEnergy, 0.28), innerMask);
