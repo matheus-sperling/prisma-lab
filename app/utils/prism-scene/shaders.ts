@@ -17,6 +17,7 @@ import {
   TEST_LIVE_MAX_U,
   TEST_LIVE_MIN_U,
   TEST_LIVE_TRAIL_MAX_U,
+  TEST_TICK_WAVE_SECONDS,
   TEST_TICK_SAMPLES,
 } from './stage-ascii'
 
@@ -755,6 +756,7 @@ const float TEST_DEMO_MIN_U = ${glslFloat(TEST_LIVE_MIN_U)};
 const float TEST_DEMO_TRAIL_MAX_U = ${glslFloat(TEST_LIVE_TRAIL_MAX_U)};
 const float TEST_DEMO_CANDLE_U = ${glslFloat(TEST_LIVE_CANDLE_U)};
 const float TEST_DEMO_MAX_U = ${glslFloat(TEST_LIVE_MAX_U)};
+const float TEST_TICK_WAVE_SECONDS = ${glslFloat(TEST_TICK_WAVE_SECONDS)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
@@ -977,11 +979,11 @@ void main() {
     }
 
     // 2d. Onda óptica viajante pelo leque direito a cada negócio real da Binance (sempre na cor exata do tick).
-    if (tickWaveAge >= 0.0 && tickWaveAge < 1.25 && isRightFan > 0.1 && openEase > 0.35) {
+    if (tickWaveAge >= 0.0 && tickWaveAge < TEST_TICK_WAVE_SECONDS && isRightFan > 0.1 && openEase > 0.35) {
       vec2 tickOriginPx = uTestRect.xy + vec2(TEST_DEMO_TRAIL_MAX_U, liveCloseV) * uTestRect.zw;
       float tickWaveRadius = uCell * 3.0 + tickWaveAge * max(uResolution.x * 0.48, 420.0);
       float tickWaveOffset = (length(home - tickOriginPx) - tickWaveRadius) / (uCell * 5.0);
-      float tickWaveFade = exp(-tickWaveAge * 2.15) * (1.0 - smoothstep(0.95, 1.25, tickWaveAge));
+      float tickWaveFade = exp(-tickWaveAge * 2.15) * (1.0 - smoothstep(TEST_TICK_WAVE_SECONDS - 0.3, TEST_TICK_WAVE_SECONDS, tickWaveAge));
       float tickWaveRing = exp(-tickWaveOffset * tickWaveOffset) * tickWaveFade * isRightFan * outsideRect * testStrength * openEase;
       float tickRim = exp(-tickWaveAge * 3.2) * smoothstep(0.48, 0.98, rightFraction) * isRightFan * outsideRect * testStrength * openEase;
       vec3 tickWaveInk = tickWaveDirection >= 0.0 ? marketGreen : marketRed;

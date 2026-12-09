@@ -40,7 +40,7 @@ import {
   STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX,
   composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestLensAsciiData, composeTestLensLabels,
   getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame, getTestLiveColorTarget, getTestPointerMood,
-  resolveTestTickWaveDirection, stepTestLiveBias,
+  resolveTestTickWaveDirection, shouldStartTestTickWave, stepTestLiveBias,
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
@@ -1948,9 +1948,13 @@ export class PrismScene {
       }
       this.testLastTickTime = snapshot.lastTickTime
       if (effectiveDirection !== 0) {
-        this.testTickWaveDirection = resolveTestTickWaveDirection(effectiveDirection, next.liveCandleNorm.isUp)
         this.testTickFlashSigned = effectiveDirection
-        this.testLastTickSceneTime = (performance.now() - this.startTime) / 1000
+        // A onda em curso guarda origem, tempo e cor até se apagar; o piscar segue cada negócio.
+        const now = (performance.now() - this.startTime) / 1000
+        if (shouldStartTestTickWave(this.testLastTickSceneTime, now)) {
+          this.testTickWaveDirection = resolveTestTickWaveDirection(effectiveDirection, next.liveCandleNorm.isUp)
+          this.testLastTickSceneTime = now
+        }
       }
     }
     this.testLens = next

@@ -779,6 +779,17 @@ export function stepTestLiveBias(
   return clamp(safeCurrent + (safeTarget - safeCurrent) * blend, -1, 1)
 }
 
+/** Duração da onda de cor que sai do candle ao vivo a cada negócio (mesma do shader). */
+export const TEST_TICK_WAVE_SECONDS = 1.25
+
+/**
+ * Os negócios chegam várias vezes por segundo; reiniciar a onda a cada um não deixava ela se
+ * espalhar. Só nasce uma onda nova quando a anterior já terminou (tempo em segundos da cena).
+ */
+export function shouldStartTestTickWave(lastWaveTime: number, now: number): boolean {
+  return lastWaveTime < 0 || now - lastWaveTime >= TEST_TICK_WAVE_SECONDS
+}
+
 /** Mantém o sinal real da onda de tick (+1 verde / -1 vermelho), usando a direção do candle vivo em tick neutro. */
 export function resolveTestTickWaveDirection(tickDirection: -1 | 0 | 1, isLiveUp: boolean): -1 | 1 {
   if (tickDirection > 0) return 1

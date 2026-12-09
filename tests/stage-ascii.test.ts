@@ -53,6 +53,8 @@ import {
   getTestLiveColorTarget,
   getTestPointerMood,
   resolveTestTickWaveDirection,
+  shouldStartTestTickWave,
+  TEST_TICK_WAVE_SECONDS,
   stepTestLiveBias,
   type ScreenPoint,
   type TestLiveMarketSnapshot,
@@ -481,6 +483,12 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(resolveTestTickWaveDirection(1, false)).toBe(1)
     expect(resolveTestTickWaveDirection(0, false)).toBe(-1)
     expect(resolveTestTickWaveDirection(0, true)).toBe(1)
+
+    // Uma onda de tick por vez: a próxima só nasce depois que a atual se apagou.
+    expect(shouldStartTestTickWave(-10, 3)).toBe(true)
+    expect(shouldStartTestTickWave(3, 3.3)).toBe(false)
+    expect(shouldStartTestTickWave(3, 3 + TEST_TICK_WAVE_SECONDS)).toBe(true)
+    expect(shouldStartTestTickWave(3, 5)).toBe(true)
 
     // Direção do cursor em px CSS (y para baixo): subir → verde (+1), descer → vermelho (-1), parado → fallback.
     expect(getTestPointerMood(0, -400, -1)).toBeGreaterThan(0.7)
