@@ -870,7 +870,9 @@ onBeforeUnmount(() => {
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
       <LabBrand />
       <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right" data-scramble-hover><span data-scramble-label>Abrir o laboratório</span></UButton>
-      <UButton v-else to="#porta" size="md" color="neutral" variant="outline" data-scramble-hover><span data-scramble-label>Pular introdução</span></UButton>
+      <!-- No celular vai para a página de login: o pulo de rolagem até o fim da landing deixava o Chrome
+           com a barra de endereço desatualizada e a página descida até o primeiro toque. -->
+      <UButton v-else :to="isNarrow ? '/entrar' : '#porta'" size="md" color="neutral" variant="outline" data-scramble-hover><span data-scramble-label>Pular introdução</span></UButton>
     </header>
 
     <main class="landing-stops">
