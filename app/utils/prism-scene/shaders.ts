@@ -1511,7 +1511,10 @@ void main() {
       swallow = swallowCore * swallowFade * 1.6 * backFacing * uIntensity;
     }
   }
-  bool isImpact = impact > beamLight;
+  // O eixo do feixe fica por cima do ponto quente: o candle atravessa a mancha à vista até o
+  // contato, em vez de sumir na borda dela e reaparecer no meio.
+  bool isBeamOnTop = beamLight > 0.04 && core > 0.5;
+  bool isImpact = impact > beamLight && !isBeamOnTop;
   bool isSwallow = swallow > max(beamLight, impact);
   vLight = max(max(beamLight, impact), swallow);
   if (vLight < 0.04) {

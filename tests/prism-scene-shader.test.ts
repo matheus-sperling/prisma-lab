@@ -242,6 +242,8 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
   it('não desenha fio de luz dentro do prisma: o feixe para na face de entrada e o leque nasce na saída', () => {
     expect(BEAM_CELL_VERTEX).not.toMatch(/innerLight|uInner/)
     expect(BEAM_CELL_VERTEX).toMatch(/vLight\s*=\s*max\(max\(beamLight,\s*impact\),\s*swallow\)/)
+    // O candle atravessa o ponto quente à vista: no eixo, o feixe tem prioridade sobre o impacto.
+    expect(BEAM_CELL_VERTEX).toMatch(/isImpact\s*=\s*impact > beamLight && !isBeamOnTop/)
   })
 
   it('com a face de entrada de costas, o prisma engole o candle: comprime na borda e solta lampejo na cor dele', () => {
