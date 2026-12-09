@@ -37,7 +37,7 @@ import {
 } from './ray-label-atlas'
 import {
   COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
-  STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX, TEST_ORDER_DURATION_SECONDS,
+  STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX,
   composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestLensAsciiData, composeTestLensLabels,
   getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame, getTestLiveColorTarget, getTestPointerMood,
   resolveTestTickWaveDirection, stepTestLiveBias,
@@ -609,11 +609,11 @@ export class PrismScene {
         uTestData: { value: this.testDataTexture },
         uTestTicks: { value: this.testTicksTexture },
         uTestRect: { value: new Vector4() },
-        uTestReveal: { value: new Vector4(1, 1, 1, 1) },
+        uTestReveal: { value: new Vector3(1, 1, 1) },
         uTestMetrics: { value: new Vector4(this.testLens.splitU, this.testLens.historyWidth, 0, 0) },
         uTestLens: { value: new Vector4(0, 0, this.testLens.lastHistoryCloseV, 0) },
         uTestLiveCandle: { value: new Vector4(this.testLens.liveCandleNorm.openV, this.testLens.liveCandleNorm.closeV, this.testLens.liveCandleNorm.lowV, this.testLens.liveCandleNorm.highV) },
-        uTestLivePulse: { value: new Vector4(0, -1, -1, 1) },
+        uTestLivePulse: { value: new Vector2(0, -1) },
         uTestColorState: { value: new Vector4(1, 1, 1, 0) },
         uTestPointer: { value: new Vector4(0, 0, 1, 0) },
       },
@@ -1444,9 +1444,6 @@ export class PrismScene {
           nowMs: Date.now(),
           tickFlashSigned: this.isReduced ? 0 : this.testTickFlashSigned,
           openEase: this.testPlaybackFrame.openEase,
-          orderAge: this.testPlaybackFrame.orderAge,
-          orderSide: this.testPlaybackFrame.orderSide,
-          liveCloseV: this.testLens.liveCandleNorm.closeV,
           isLiveUp: this.testLens.liveCandleNorm.isUp,
         })
     const reveal = this.isReduced ? COMPLETE_STAGE_REVEAL : this.stageReveal
@@ -1459,7 +1456,6 @@ export class PrismScene {
         case 'history': return reveal.testHistory
         case 'now': return reveal.testNow
         case 'demo': return reveal.testDemo * this.testPlaybackFrame.openEase
-        case 'order': return reveal.testOrders * this.testPlaybackFrame.openEase * this.getTestOrderOpacity(this.testPlaybackFrame.orderAge)
       }
     }
 
@@ -1766,11 +1762,11 @@ export class PrismScene {
     const ruleRect = ruleUniforms.uRuleRect!.value as Vector4
     const ruleMetrics = ruleUniforms.uRuleMetrics!.value as Vector4
     const testMetrics = spectrumUniforms.uTestMetrics!.value as Vector4
-    const testReveal = spectrumUniforms.uTestReveal!.value as Vector4
+    const testReveal = spectrumUniforms.uTestReveal!.value as Vector3
     const testRect = spectrumUniforms.uTestRect!.value as Vector4
     const testLensUniform = spectrumUniforms.uTestLens!.value as Vector4
     const testLiveCandle = spectrumUniforms.uTestLiveCandle!.value as Vector4
-    const testLivePulse = spectrumUniforms.uTestLivePulse!.value as Vector4
+    const testLivePulse = spectrumUniforms.uTestLivePulse!.value as Vector2
     const testColorState = spectrumUniforms.uTestColorState!.value as Vector4
     const testPointer = spectrumUniforms.uTestPointer!.value as Vector4
 
@@ -1883,11 +1879,11 @@ export class PrismScene {
       const tickWaveAge = !this.isReduced && this.testLastTickSceneTime >= 0 ? Math.max(0, time - this.testLastTickSceneTime) : -1
       const { openV, closeV, lowV, highV } = this.testLens.liveCandleNorm
       testRect.set(rect.minX, rect.minY, rect.width, rect.height)
-      testReveal.set(reveal.testHistory, reveal.testNow, reveal.testDemo, reveal.testOrders)
+      testReveal.set(reveal.testHistory, reveal.testNow, reveal.testDemo)
       testMetrics.set(this.testLens.splitU, this.testLens.historyWidth, focus.strength, !this.isReduced && focus.strength > 0.45 ? 1 : 0)
       testLensUniform.set(frame.scanU, frame.openEase, this.testLens.lastHistoryCloseV, frame.isScanning ? 1 : 0)
       testLiveCandle.set(openV, closeV, lowV, highV)
-      testLivePulse.set(this.isReduced ? 0 : this.testTickFlashSigned, tickWaveAge, frame.orderAge, frame.orderSide === 'buy' ? 1 : 0)
+      testLivePulse.set(this.isReduced ? 0 : this.testTickFlashSigned, tickWaveAge)
       testColorState.set(this.testLiveBias, this.isReduced ? liveUpSigned : this.testTickWaveDirection, liveUpSigned, 0)
       testPointer.set(
         this.pointerClient.x * pixelRatio,
@@ -1896,16 +1892,6 @@ export class PrismScene {
         this.isReduced ? 0 : this.testPointerEnergy,
       )
     }
-  }
-
-  private getTestOrderOpacity(age: number): number {
-    if (age < 0 || age >= TEST_ORDER_DURATION_SECONDS) return 0
-    if (this.isReduced) return 1
-    const smoothstep = (edge0: number, edge1: number, value: number) => {
-      const progress = MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1)
-      return progress * progress * (3 - 2 * progress)
-    }
-    return smoothstep(0, 0.18, age) * (1 - smoothstep(1.9, TEST_ORDER_DURATION_SECONDS, age))
   }
 
   /** Atualiza in-place as duas DataTexture da Lente do Presente (#teste) quando chega dado novo da Binance. */

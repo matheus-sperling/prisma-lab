@@ -141,12 +141,11 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('abs(cellIndex.y - headCellY) < 0.5')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('liveBodyHalf')
     // Interação cromática vermelho/verde em O(1): velas históricas leem barMetadata.g, curva usa micro-declive,
-    // leque reage a ticks, ordens e cursor sem explosão de partículas nem pow() sobre distância com sinal.
+    // leque reage a ticks e cursor sem explosão de partículas; sem ordens ilustrativas desligadas do mercado.
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('barMetadata.g')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('tickWaveRing')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('orderWaveRing')
+    expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/order(Wave|Fade|Ink|Inner)/)
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('pointerWake')
-    expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('pow((orderInner')
   })
 })
 

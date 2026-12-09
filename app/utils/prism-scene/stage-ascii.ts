@@ -10,7 +10,7 @@ export interface AsciiStageRect { minX: number; minY: number; width: number; hei
 export type StageLabelTone = 'accent' | 'cyan' | 'green' | 'red' | 'white' | 'muted'
 export type StageLabelAlign = 'left' | 'center' | 'right'
 export type StageLabelSize = 'primary' | 'secondary'
-export type StageRevealKey = 'chart' | 'buy' | 'sell' | 'history' | 'now' | 'demo' | 'order'
+export type StageRevealKey = 'chart' | 'buy' | 'sell' | 'history' | 'now' | 'demo'
 
 export interface StageLabelSpec {
   text: string
@@ -32,7 +32,6 @@ export interface StageRevealState {
   testHistory: number
   testNow: number
   testDemo: number
-  testOrders: number
   /** 0 = lente fechada antes da entrada; 1 = a GSAP liberou a varredura e abertura da lente em #teste. */
   testPlayback: number
 }
@@ -49,7 +48,6 @@ export const DEFAULT_STAGE_REVEAL: Readonly<StageRevealState> = {
   testHistory: 1,
   testNow: 1,
   testDemo: 1,
-  testOrders: 1,
   testPlayback: 1,
 }
 
@@ -63,11 +61,10 @@ export const HIDDEN_RULE_REVEAL: Readonly<Pick<StageRevealState, 'ruleChart' | '
   rulePlayback: 0,
 }
 
-export const HIDDEN_TEST_REVEAL: Readonly<Pick<StageRevealState, 'testHistory' | 'testNow' | 'testDemo' | 'testOrders' | 'testPlayback'>> = {
+export const HIDDEN_TEST_REVEAL: Readonly<Pick<StageRevealState, 'testHistory' | 'testNow' | 'testDemo' | 'testPlayback'>> = {
   testHistory: 0,
   testNow: 0,
   testDemo: 0,
-  testOrders: 0,
   testPlayback: 0,
 }
 
@@ -87,7 +84,7 @@ export function composeInitialStageReveal({
       ? { ruleChart: 1, ruleRsi: 1, ruleEma: 1, ruleSignal: 1, rulePlayback: 1 }
       : HIDDEN_RULE_REVEAL),
     ...(isTestPassed
-      ? { testHistory: 1, testNow: 1, testDemo: 1, testOrders: 1, testPlayback: 1 }
+      ? { testHistory: 1, testNow: 1, testDemo: 1, testPlayback: 1 }
       : HIDDEN_TEST_REVEAL),
   }
 }
@@ -436,7 +433,6 @@ export const TEST_LIVE_MIN_U = 0.575
 export const TEST_LIVE_TRAIL_MAX_U = 0.865
 export const TEST_LIVE_CANDLE_U = 0.93
 export const TEST_LIVE_MAX_U = 0.985
-export const TEST_ORDER_U = 0.72
 /** Largura mínima (px CSS) do palco de #teste para exibir o relógio junto do preço sem apertar AGORA. */
 export const TEST_COMPACT_WIDTH_PX = 420
 
@@ -445,9 +441,6 @@ export const TEST_LENS_SCAN_SECONDS = 1.75
 export const TEST_LENS_OPEN_SECONDS = 0.68
 export const TEST_LENS_RESWEEP_START_SECONDS = 6.2
 export const TEST_LENS_RESWEEP_PERIOD_SECONDS = 8.0
-export const TEST_ORDER_FIRST_DELAY_SECONDS = 1.8
-export const TEST_ORDER_PERIOD_SECONDS = 6.5
-export const TEST_ORDER_DURATION_SECONDS = 2.6
 
 export interface TestLiveCandleNorm {
   openV: number
@@ -482,9 +475,6 @@ export interface TestLensPlaybackFrame {
   openEase: number
   /** Frente da onda cromática no leque direito [0..1.25]. */
   chromaticFront: number
-  /** Segundos desde o travamento do retículo ilustrativo de ordem Demo; -1 fora da janela. */
-  orderAge: number
-  orderSide: RuleSignalSide
 }
 
 /** Estado fechado antes da entrada em #teste: impede flash aberto antes do scanner começar. */
@@ -494,19 +484,15 @@ export const IDLE_TEST_PLAYBACK: Readonly<TestLensPlaybackFrame> = {
   isFirstScan: true,
   openEase: 0,
   chromaticFront: 0,
-  orderAge: -1,
-  orderSide: 'buy',
 }
 
-/** "Reduzir movimento": lente aberta de imediato, sem varredura contínua e com retículo estático. */
+/** "Reduzir movimento": lente aberta de imediato, sem varredura contínua. */
 export const STILL_TEST_PLAYBACK: Readonly<TestLensPlaybackFrame> = {
   scanU: 1,
   isScanning: false,
   isFirstScan: false,
   openEase: 1,
   chromaticFront: 1.25,
-  orderAge: 0.9,
-  orderSide: 'buy',
 }
 
 const TEST_FALLBACK_SEED = 42
@@ -747,18 +733,7 @@ export function getTestLensPlaybackFrame(elapsedSeconds: number): TestLensPlayba
   const openEase = easeOutExpo(openRaw)
   const chromaticFront = openEase * 1.25
 
-  const firstOrderStart = TEST_LENS_SCAN_SECONDS + TEST_ORDER_FIRST_DELAY_SECONDS
-  let orderAge = -1
-  let orderSide: RuleSignalSide = 'buy'
-  if (elapsed >= firstOrderStart) {
-    const sinceFirstOrder = elapsed - firstOrderStart
-    const orderIndex = Math.floor(sinceFirstOrder / TEST_ORDER_PERIOD_SECONDS)
-    const phase = sinceFirstOrder - orderIndex * TEST_ORDER_PERIOD_SECONDS
-    orderSide = orderIndex % 2 === 0 ? 'buy' : 'sell'
-    if (phase < TEST_ORDER_DURATION_SECONDS) orderAge = phase
-  }
-
-  return { scanU, isScanning, isFirstScan, openEase, chromaticFront, orderAge, orderSide }
+  return { scanU, isScanning, isFirstScan, openEase, chromaticFront }
 }
 
 const TEST_PRICE_FORMAT = new Intl.NumberFormat('pt-BR', {
@@ -775,11 +750,6 @@ export function formatTestLivePriceLabel(price: number, closeTimeMs: number, now
     ? clamp(Math.floor((closeTimeMs - nowMs) / 1000), 0, 59)
     : 0
   return `BTC ${formattedPrice} · 00:${String(remainingSeconds).padStart(2, '0')}`
-}
-
-/** Altura vertical normalizada do retículo ilustrativo de ordem Demo (mesma fórmula usada no shader). */
-export function getTestOrderV(liveCloseV: number, orderSide: RuleSignalSide): number {
-  return clamp(orderSide === 'buy' ? liveCloseV - 0.14 : liveCloseV + 0.14, 0.28, 0.72)
 }
 
 const TEST_BIAS_SMOOTH_RATE = 4.2
@@ -837,9 +807,6 @@ export interface TestLensLabelsParams {
   nowMs: number
   tickFlashSigned: number
   openEase: number
-  orderAge: number
-  orderSide: RuleSignalSide
-  liveCloseV: number
   /** Direção do candle atual de 1 min (true = verde, false = vermelho); opcional para manter compatibilidade. */
   isLiveUp?: boolean
 }
@@ -849,14 +816,11 @@ export interface TestLensLabelsParams {
  * 768 px, o modo "reduzir movimento" (sem prender CONECTANDO) e a proibição de preços inventados.
  */
 export function composeTestLensLabels(params: TestLensLabelsParams): StageLabelSpec[] {
-  const hasActiveOrder = params.orderAge >= 0 && params.orderAge < TEST_ORDER_DURATION_SECONDS
   const nowTone: StageLabelTone = params.openEase <= 0.2
     ? 'white'
-    : hasActiveOrder
-      ? (params.orderSide === 'buy' ? 'green' : 'red')
-      : params.isLiveUp === undefined
-        ? 'accent'
-        : params.isLiveUp ? 'green' : 'red'
+    : params.isLiveUp === undefined
+      ? 'accent'
+      : params.isLiveUp ? 'green' : 'red'
   const demoTone: StageLabelTone = params.isLiveUp === false ? 'red' : 'green'
 
   const labels: StageLabelSpec[] = [
@@ -902,20 +866,6 @@ export function composeTestLensLabels(params: TestLensLabelsParams): StageLabelS
         size: 'secondary',
       })
     }
-  }
-
-  if (hasActiveOrder) {
-    const orderV = getTestOrderV(params.liveCloseV, params.orderSide)
-    const labelV = params.orderSide === 'buy' ? clamp(orderV - 0.11, 0.16, 0.84) : clamp(orderV + 0.11, 0.16, 0.84)
-    labels.push({
-      text: params.orderSide === 'buy' ? 'COMPRA · DEMO' : 'VENDA · DEMO',
-      u: TEST_ORDER_U,
-      v: labelV,
-      tone: params.orderSide === 'buy' ? 'green' : 'red',
-      revealKey: 'order',
-      align: 'center',
-      size: 'secondary',
-    })
   }
 
   return labels

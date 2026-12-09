@@ -16,7 +16,6 @@ import {
   TEST_LIVE_MAX_U,
   TEST_LIVE_MIN_U,
   TEST_LIVE_TRAIL_MAX_U,
-  TEST_ORDER_U,
   TEST_TICK_SAMPLES,
 } from './stage-ascii'
 
@@ -616,11 +615,11 @@ uniform sampler2D uLabelMask;
 uniform sampler2D uTestData;
 uniform sampler2D uTestTicks;
 uniform vec4 uTestRect;
-uniform vec4 uTestReveal;
+uniform vec3 uTestReveal;
 uniform vec4 uTestMetrics;
 uniform vec4 uTestLens;
 uniform vec4 uTestLiveCandle;
-uniform vec4 uTestLivePulse;
+uniform vec2 uTestLivePulse;
 uniform vec4 uTestColorState;
 uniform vec4 uTestPointer;
 varying float vBrightness;
@@ -642,7 +641,6 @@ const float TEST_DEMO_MIN_U = ${glslFloat(TEST_LIVE_MIN_U)};
 const float TEST_DEMO_TRAIL_MAX_U = ${glslFloat(TEST_LIVE_TRAIL_MAX_U)};
 const float TEST_DEMO_CANDLE_U = ${glslFloat(TEST_LIVE_CANDLE_U)};
 const float TEST_DEMO_MAX_U = ${glslFloat(TEST_LIVE_MAX_U)};
-const float TEST_DEMO_ORDER_U = ${glslFloat(TEST_ORDER_U)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
   vec2 cellIndex = position.xy;
@@ -772,7 +770,7 @@ void main() {
   float rawScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
 
   // Parada #teste: Lente do Presente em ASCII O(1) — histórico frio varrido com pulsos verde/vermelho,
-  // abertura óptica na fenda AGORA, leque responsivo ao mercado ao vivo, ordens e cursor, e micro-zoom à direita.
+  // abertura óptica na fenda AGORA, leque responsivo ao mercado ao vivo e ao cursor, e micro-zoom à direita.
   float chartHold = 0.0;
   if (inTestZone) {
     float splitU = uTestMetrics.x;
@@ -781,7 +779,6 @@ void main() {
     float historyReveal = uTestReveal.x;
     float nowReveal = uTestReveal.y;
     float demoReveal = uTestReveal.z;
-    float orderReveal = uTestReveal.w;
     float scanU = uTestLens.x;
     float openEase = uTestLens.y;
     float lastHistoryCloseV = uTestLens.z;
@@ -792,8 +789,6 @@ void main() {
     float liveHighV = uTestLiveCandle.w;
     float tickFlashSigned = uTestLivePulse.x;
     float tickWaveAge = uTestLivePulse.y;
-    float orderAge = uTestLivePulse.z;
-    float orderSide = uTestLivePulse.w;
     float liveBias = uTestColorState.x;
     float tickWaveDirection = uTestColorState.y;
     float liveUpSigned = uTestColorState.z;
@@ -806,14 +801,8 @@ void main() {
     vec3 marketGreen = vec3(0.18, 0.98, 0.42);
     vec3 marketRed = vec3(1.0, 0.16, 0.24);
     vec3 livePolarityInk = mix(marketRed, marketGreen, smoothstep(-0.35, 0.35, liveBias));
-    bool isOrderBuy = orderSide > 0.5;
-    float orderV = clamp(isOrderBuy ? liveCloseV - 0.14 : liveCloseV + 0.14, 0.28, 0.72);
-    vec3 orderInk = isOrderBuy ? marketGreen : marketRed;
     float demoGate = demoReveal * openEase;
-    float orderFade = (orderAge >= 0.0 && orderAge < 2.6 && orderReveal > 0.01)
-      ? smoothstep(0.0, 0.18, orderAge) * (1.0 - smoothstep(1.9, 2.6, orderAge)) * orderReveal * demoGate
-      : 0.0;
-    vec3 lensAccentInk = mix(livePolarityInk, orderInk, clamp(orderFade * 0.85, 0.0, 1.0));
+    vec3 lensAccentInk = livePolarityInk;
 
     // Leitura O(1) da vela sob o scanner (só consulta a textura enquanto o feixe estiver varrendo).
     float scanLocalU = mix(TEST_HISTORY_LEFT_U, TEST_HISTORY_RIGHT_U, scanU);
@@ -887,23 +876,7 @@ void main() {
       vLevel = mix(vLevel, min(vLevel + tickWaveRing * 0.62 + tickRim * 0.32, 1.32), tickColorMix);
     }
 
-    // 2e. Onda óptica ampla de confirmação de ordem Demo (COMPRA verde / VENDA vermelha) varrendo o leque sem explosão.
-    if (orderFade > 0.005 && openEase > 0.35) {
-      vec2 orderOriginPx = uTestRect.xy + vec2(TEST_DEMO_ORDER_U, orderV) * uTestRect.zw;
-      float orderWaveRadius = uCell * 2.5 + orderAge * max(uResolution.x * 0.42, 380.0);
-      float orderWaveOffset = (length(home - orderOriginPx) - orderWaveRadius) / (uCell * 6.2);
-      float orderWaveFade = smoothstep(0.0, 0.12, orderAge) * exp(-orderAge * 1.4) * (1.0 - smoothstep(1.75, 2.2, orderAge)) * isLive;
-      float orderFanReach = mix(0.42, 1.0, isRightFan);
-      float orderWaveRing = exp(-orderWaveOffset * orderWaveOffset) * orderWaveFade * orderFanReach * outsideRect * testStrength * orderReveal * demoGate;
-      vec2 frameDistance = max(abs(testLocal - vec2(0.75, 0.5)) - vec2(0.25, 0.5), vec2(0.0));
-      float orderFrameAura = exp(-dot(frameDistance, frameDistance) * 28.0) * orderFade * isRightFan * outsideRect * testStrength * 0.72;
-      float orderColorMix = clamp(orderWaveRing * 0.94 + orderFrameAura, 0.0, 0.94);
-      vInk = mix(vInk, orderInk, orderColorMix);
-      vEnergy = clamp(vEnergy + orderWaveRing * 0.58 + orderFrameAura * 0.35, 0.0, 1.0);
-      vLevel = mix(vLevel, min(vLevel + orderWaveRing * 0.68 + orderFrameAura * 0.38, 1.34), orderColorMix);
-    }
-
-    // 2f. Interação cromática com o cursor no leque: soprar para cima/direita acende verde, para baixo/esquerda acende vermelho.
+    // 2e. Interação cromática com o cursor no leque: soprar para cima/direita acende verde, para baixo/esquerda acende vermelho.
     if ((pointerEnergy > 0.005 || rawScatter > 0.015) && outsideRect > 0.01) {
       float pointerDistancePx = length(home - uTestPointer.xy);
       float pointerWake = (1.0 - smoothstep(uCell * 1.5, uCell * 22.0, pointerDistancePx)) * pointerEnergy * outsideRect * testStrength;
@@ -1180,43 +1153,6 @@ void main() {
           artEnergy = 0.28;
           artFlow = vec2(0.0, 1.0);
           artLevel = 0.44 * abs(tickFlashSigned) * demoGate;
-        }
-      }
-
-      // 6e. Retículo limpo de confirmação de ordem Demo (| * | fechando em foco + anel óptico interno verde/vermelho).
-      if (orderFade > 0.01) {
-        float orderCellX = floor((uTestRect.x + TEST_DEMO_ORDER_U * uTestRect.z) / uCell);
-        float orderCellY = floor((uTestRect.y + orderV * uTestRect.w) / uCell);
-        float dxOrder = abs(cellIndex.x - orderCellX);
-        float dyOrder = abs(cellIndex.y - orderCellY);
-        float pinchCells = 1.6 + 2.2 * exp(-orderAge / 0.14);
-        float orderInnerDistance = length(cellIndex - vec2(orderCellX, orderCellY));
-        float orderInnerRadius = 1.2 + orderAge * 14.0;
-        float orderInnerOffset = (orderInnerDistance - orderInnerRadius) / 1.15;
-        float orderInnerRing = exp(-orderInnerOffset * orderInnerOffset) * (1.0 - smoothstep(0.42, 0.95, orderAge)) * isLive;
-        if (dxOrder < 0.5 && dyOrder < 0.5) {
-          hasArt = true;
-          artInk = orderInk;
-          artBrightness = 1.0;
-          artEnergy = 0.95;
-          artFlow = vec2(1.0, 0.0);
-          artLevel = 1.36 * orderFade;
-        }
-        else if (abs(dxOrder - pinchCells) < 0.55 && dyOrder < 0.5) {
-          hasArt = true;
-          artInk = orderInk;
-          artBrightness = 1.15;
-          artEnergy = 0.60;
-          artFlow = vec2(0.0, 1.0);
-          artLevel = 1.18 * orderFade;
-        }
-        else if (orderInnerRing > 0.14 && !hasArt) {
-          hasArt = true;
-          artInk = orderInk;
-          artBrightness = 0.48;
-          artEnergy = 0.36;
-          artFlow = vec2(1.0, 0.0);
-          artLevel = 0.78 * orderInnerRing * orderFade;
         }
       }
     }

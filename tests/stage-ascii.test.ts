@@ -36,9 +36,6 @@ import {
   TEST_LENS_OPEN_SECONDS,
   TEST_LENS_RESWEEP_START_SECONDS,
   TEST_LENS_SCAN_SECONDS,
-  TEST_ORDER_DURATION_SECONDS,
-  TEST_ORDER_FIRST_DELAY_SECONDS,
-  TEST_ORDER_PERIOD_SECONDS,
   TEST_SPLIT_U,
   TEST_TICK_SAMPLES,
   composeBeamAsciiRect,
@@ -337,14 +334,13 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     }
   })
 
-  it('desacelera o scanner até AGORA, abre a lente sem apagar a direita no re-sweep e alterna ordens Demo', () => {
-    expect(IDLE_TEST_PLAYBACK).toMatchObject({ scanU: 0, isScanning: false, openEase: 0, orderAge: -1 })
+  it('desacelera o scanner até AGORA, abre a lente sem apagar a direita no re-sweep e não inventa ordens', () => {
+    expect(IDLE_TEST_PLAYBACK).toMatchObject({ scanU: 0, isScanning: false, openEase: 0 })
     expect(STILL_TEST_PLAYBACK.openEase).toBe(1)
     expect(STILL_TEST_PLAYBACK.isScanning).toBe(false)
-    expect(STILL_TEST_PLAYBACK.orderAge).toBeGreaterThan(0)
 
     const start = getTestLensPlaybackFrame(0)
-    expect(start).toMatchObject({ scanU: 0, isScanning: true, isFirstScan: true, openEase: 0, chromaticFront: 0, orderAge: -1 })
+    expect(start).toMatchObject({ scanU: 0, isScanning: true, isFirstScan: true, openEase: 0, chromaticFront: 0 })
 
     const halfScan = getTestLensPlaybackFrame(TEST_LENS_SCAN_SECONDS * 0.5)
     expect(halfScan.isScanning).toBe(true)
@@ -363,17 +359,8 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(duringResweep.isFirstScan).toBe(false)
     expect(duringResweep.openEase).toBe(1)
 
-    const firstOrderStart = TEST_LENS_SCAN_SECONDS + TEST_ORDER_FIRST_DELAY_SECONDS
-    const firstOrder = getTestLensPlaybackFrame(firstOrderStart + 0.25)
-    expect(firstOrder.orderAge).toBeCloseTo(0.25, 4)
-    expect(firstOrder.orderSide).toBe('buy')
-
-    const afterFirstOrder = getTestLensPlaybackFrame(firstOrderStart + TEST_ORDER_DURATION_SECONDS + 0.1)
-    expect(afterFirstOrder.orderAge).toBe(-1)
-
-    const secondOrder = getTestLensPlaybackFrame(firstOrderStart + TEST_ORDER_PERIOD_SECONDS + 0.25)
-    expect(secondOrder.orderAge).toBeCloseTo(0.25, 4)
-    expect(secondOrder.orderSide).toBe('sell')
+    // Nenhum quadro da coreografia carrega ordem de compra ou venda: não há regra real por trás delas.
+    expect(Object.keys(getTestLensPlaybackFrame(20))).not.toContain('orderAge')
 
     expect(getTestLensPlaybackFrame(Number.NaN).scanU).toBe(0)
     expect(getTestLensPlaybackFrame(-4).openEase).toBe(0)
@@ -396,11 +383,8 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
       nowMs: nowTime,
       tickFlashSigned: 0,
       openEase: 1,
-      orderAge: STILL_TEST_PLAYBACK.orderAge,
-      orderSide: STILL_TEST_PLAYBACK.orderSide,
-      liveCloseV: 0.52,
     })
-    expect(reducedLabels.map(item => item.text)).toEqual(['BACKTEST', 'AGORA', 'DEMO', 'COMPRA · DEMO'])
+    expect(reducedLabels.map(item => item.text)).toEqual(['BACKTEST', 'AGORA', 'DEMO'])
 
     const offlineLabels = composeTestLensLabels({
       isLiveConnected: false,
@@ -411,9 +395,6 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
       nowMs: nowTime,
       tickFlashSigned: 0,
       openEase: 1,
-      orderAge: -1,
-      orderSide: 'buy',
-      liveCloseV: 0.5,
     })
     expect(offlineLabels.some(item => item.text === 'CONECTANDO BINANCE')).toBe(true)
     expect(offlineLabels.every(item => !/\d/.test(item.text))).toBe(true)
@@ -427,23 +408,17 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
       nowMs: nowTime,
       tickFlashSigned: 0.8,
       openEase: 1,
-      orderAge: 0.4,
-      orderSide: 'sell',
-      liveCloseV: 0.45,
     })
     expect(liveLabels.map(item => item.text)).toEqual([
       'BACKTEST',
       'AGORA',
       '• DEMO · AO VIVO',
       'BTC 96.418,20 · 00:42',
-      'VENDA · DEMO',
     ])
     const priceSpec = liveLabels.find(item => item.text.startsWith('BTC'))!
     expect(priceSpec.size).toBe('secondary')
     expect(priceSpec.tone).toBe('green')
-    const orderSpec = liveLabels.find(item => item.text === 'VENDA · DEMO')!
-    expect(orderSpec.size).toBe('secondary')
-    expect(orderSpec.revealKey).toBe('order')
+    expect(liveLabels.some(item => /COMPRA|VENDA/.test(item.text))).toBe(false)
 
     // Orçamento horizontal em 1024×768 (palco ~460,8 px): BTC ... nunca encosta em AGORA.
     const stageWidthPx = 460.8
@@ -464,9 +439,6 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
       nowMs: nowTime,
       tickFlashSigned: 0,
       openEase: 1,
-      orderAge: -1,
-      orderSide: 'buy',
-      liveCloseV: 0.5,
     })
     const compactOffline = compactOfflineLabels.find(item => item.v === 0.02 && item.align === 'right')!
     expect(compactOffline.text).toBe('CONECTANDO')
@@ -516,7 +488,7 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(getTestPointerMood(0, 0, -0.6)).toBeCloseTo(-0.6, 5)
     expect(getTestPointerMood(Number.NaN, Number.NaN, 0.4)).toBeCloseTo(0.4, 5)
 
-    // Rótulos de #teste reagem à polaridade viva (vermelho em candle de queda, verde em alta) e à ordem ativa.
+    // Rótulos de #teste reagem à polaridade viva (vermelho em candle de queda, verde em alta) 
     const bearishLabels = composeTestLensLabels({
       isLiveConnected: true,
       isReduced: false,
@@ -526,31 +498,11 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
       nowMs: 1_700_000_000_000,
       tickFlashSigned: 0,
       openEase: 1,
-      orderAge: -1,
-      orderSide: 'buy',
-      liveCloseV: 0.4,
       isLiveUp: false,
     })
     expect(bearishLabels.find(item => item.text.includes('DEMO'))?.tone).toBe('red')
     expect(bearishLabels.find(item => item.text.startsWith('BTC'))?.tone).toBe('red')
     expect(bearishLabels.find(item => item.text === 'AGORA')?.tone).toBe('red')
-
-    const buyOrderDuringBearish = composeTestLensLabels({
-      isLiveConnected: true,
-      isReduced: false,
-      isCompact: false,
-      livePrice: 96120.5,
-      liveCloseTime: 1_700_000_042_000,
-      nowMs: 1_700_000_000_000,
-      tickFlashSigned: 0,
-      openEase: 1,
-      orderAge: 0.5,
-      orderSide: 'buy',
-      liveCloseV: 0.4,
-      isLiveUp: false,
-    })
-    expect(buyOrderDuringBearish.find(item => item.text === 'AGORA')?.tone).toBe('green')
-    expect(buyOrderDuringBearish.find(item => item.text === 'COMPRA · DEMO')?.tone).toBe('green')
   })
 })
 
@@ -664,11 +616,10 @@ describe('retângulos estáveis no buffer WebGL', () => {
     expect(DEFAULT_STAGE_REVEAL.ruleChart).toBe(1)
     expect(DEFAULT_STAGE_REVEAL.testPlayback).toBe(1)
     expect(COMPLETE_STAGE_REVEAL.rulePlayback).toBe(1)
-    expect(COMPLETE_STAGE_REVEAL.testOrders).toBe(1)
     expect(COMPLETE_STAGE_REVEAL.testPlayback).toBe(1)
 
     expect(HIDDEN_RULE_REVEAL).toEqual({ ruleChart: 0, ruleRsi: 0, ruleEma: 0, ruleSignal: 0, rulePlayback: 0 })
-    expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testOrders: 0, testPlayback: 0 })
+    expect(HIDDEN_TEST_REVEAL).toEqual({ testHistory: 0, testNow: 0, testDemo: 0, testPlayback: 0 })
 
     const freshMotion = composeInitialStageReveal({ isReduced: false, isRulePassed: false, isTestPassed: false })
     expect(freshMotion).toEqual({ ...HIDDEN_RULE_REVEAL, ...HIDDEN_TEST_REVEAL })

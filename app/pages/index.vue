@@ -370,7 +370,7 @@ function composeDetailTimeline(section: HTMLElement): gsap.core.Timeline | undef
       timeline.fromTo(testState, { testHistory: 0 }, { testHistory: 1, duration: .4, ease: 'power2.out', immediateRender: false, onUpdate: pushTestReveal }, .25)
       timeline.to(testState, { testNow: 1, duration: .35, onUpdate: pushTestReveal }, .25)
       timeline.set(testState, { testPlayback: 1, onComplete: pushTestReveal }, .25)
-      timeline.set(testState, { testDemo: 1, testOrders: 1, onComplete: pushTestReveal }, 1.95)
+      timeline.set(testState, { testDemo: 1, onComplete: pushTestReveal }, 1.95)
       break
     }
     case 'autoria':
