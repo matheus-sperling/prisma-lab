@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { ASSEMBLE_TIMING, LOADER_CENTER_DROP_RATIO, LOADER_RING_INK, getRingSpinTotal } from '../ascii-loader'
+import { ASSEMBLE_TIMING, LOADER_CENTER_DROP_RATIO, LOADER_RING_GLYPH_COUNT, LOADER_RING_INK, getRingSpinTotal } from '../ascii-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -196,6 +196,8 @@ uniform vec4 uRuleBuyLabel;
 // y = raio do círculo e z = quanto o centro do círculo fica abaixo do meio da tela, em px do buffer,
 // e w = cabeça do anel do loading (em voltas a partir do topo) no começo da transformação.
 uniform vec4 uAssemble;
+// 1 enquanto o glifo é um traço do anel do loading: reto na tangente exata, sem a grade de 45°.
+varying float vRingStroke;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -206,6 +208,7 @@ varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
 const vec3 RING_INK = vec3(${LOADER_RING_INK.map(glslFloat).join(', ')});
+const float RING_GLYPH_COUNT = ${glslFloat(LOADER_RING_GLYPH_COUNT)};
 const float CENTER_DROP_RATIO = ${glslFloat(LOADER_CENTER_DROP_RATIO)};
 const float RING_SPIN_TOTAL = ${glslFloat(getRingSpinTotal())};
 const float ASSEMBLE_RING_IN = ${glslFloat(ASSEMBLE_TIMING.ringIn)};
@@ -292,6 +295,7 @@ void main() {
   //    ninguém sai da face), freando o giro até parar na casa, e o brilho da cauda se iguala;
   // 3. o miolo acende numa onda da borda até o centro, e a linha vira o cromo da face.
   vec2 assembleOffset = vec2(0.0);
+  vRingStroke = 0.0;
   if (uAssemble.x < 0.999) {
     // Centro do círculo inscrito do triângulo (no buffer o y cresce para cima).
     vec2 center = uResolution * 0.5 - vec2(0.0, uAssemble.z);
@@ -311,7 +315,6 @@ void main() {
       // A faixa do contorno guarda a espessura relativa: no círculo fica tão fina quanto na borda.
       float morph = clamp((uAssemble.x - ASSEMBLE_MORPH_START) / ASSEMBLE_MORPH_LENGTH, 0.0, 1.0);
       morph = morph < 0.5 ? 4.0 * morph * morph * morph : 1.0 - pow(-2.0 * morph + 2.0, 3.0) * 0.5;
-      float ringRadius = uAssemble.y * homeRadius / borderRadius;
       // Giro que ainda falta até a casa (getRingSpin em ascii-loader.ts): a linha anda no sentido
       // horário, freando por igual até parar no fim da deformação.
       float spinEnd = ASSEMBLE_MORPH_START + ASSEMBLE_MORPH_LENGTH;
@@ -319,14 +322,23 @@ void main() {
       float spinLeft = RING_SPIN_TOTAL * (1.0 - spinProgress) * (1.0 - spinProgress);
       float homeAngle = atan(direction.x, direction.y);
       float angle = homeAngle - spinLeft;
-      vec2 spun = vec2(sin(angle), cos(angle));
-      vec2 point = center + spun * mix(ringRadius, homeRadius, morph);
-      assembleOffset = (floor(point / uCell) + 0.5) * uCell - home;
-      // Cauda do loading: a cabeça fica onde estava (uAssemble.w) e gira junto com a linha; o brilho
-      // cai pela cauda como no anel em CSS (getRingWeight e getRingOpacity) e se iguala ao longo da
-      // deformação.
-      float startAngle = homeAngle - RING_SPIN_TOTAL;
-      float behind = fract(uAssemble.w - startAngle / 6.28318);
+      // No anel, o glifo cai numa das casas do anel em CSS (composeRingGlyphs): igualmente espaçadas
+      // na volta, em dois fios (a faixa de fora do contorno no de fora). Ao se esticar, a linha segue
+      // lisa (as casas se soltam logo no começo) e só no fim cai na grade dos glifos da face.
+      float slotStep = 6.28318 / RING_GLYPH_COUNT;
+      float slotAngle = floor(angle / slotStep + 0.5) * slotStep;
+      float strandRadius = uAssemble.y - step(uCell, borderRadius - homeRadius) * uCell;
+      float lineAngle = mix(slotAngle, angle, smoothstep(0.0, 0.25, morph));
+      vec2 spun = vec2(sin(lineAngle), cos(lineAngle));
+      vec2 linePoint = center + spun * mix(strandRadius, homeRadius, morph);
+      vec2 gridPoint = (floor(linePoint / uCell) + 0.5) * uCell;
+      vRingStroke = 1.0 - smoothstep(0.8, 1.0, morph);
+      assembleOffset = mix(gridPoint, linePoint, vRingStroke) - home;
+      // Cauda do loading: a cabeça sai de onde estava (uAssemble.w) e gira junto com a linha; o brilho
+      // de cada casa cai pela cauda como no anel em CSS (getRingWeight e getRingOpacity) e se iguala
+      // ao longo da deformação.
+      float head = uAssemble.w + (RING_SPIN_TOTAL - spinLeft) / 6.28318;
+      float behind = fract(head - slotAngle / 6.28318);
       float tail = pow(1.0 - behind, 1.6);
       float weight = mix(tail, 1.0, morph);
       // Linha: o traço segue a volta, num tom só, sem os reflexos da face.
@@ -675,11 +687,18 @@ varying float vAlpha;
 varying float vScatter;
 varying vec3 vInk;
 varying float vLevel;
+varying float vRingStroke;
 ${GLSL_GLYPH}
 void main() {
   vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
   // O glifo empurrado continua o mesmo caractere (o da sua casa): só voa e acende.
   float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
+  // Traço do anel do loading: o mesmo traço, na direção exata da volta (o anel fica redondo).
+  if (vRingStroke > 0.5) {
+    float aa = 1.2 / uCell;
+    float thickness = 0.055 + 0.03 * vBrightness;
+    coverage = 1.0 - smoothstep(thickness - aa, thickness + aa, strokeDistance(cellPoint, normalize(vFlow), 0.36));
+  }
   float level = vLevel * (1.0 + 0.35 * uHighlight);
   float alpha = coverage * vAlpha;
   if (alpha < 0.01) discard;

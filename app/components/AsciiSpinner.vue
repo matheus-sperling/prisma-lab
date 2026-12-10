@@ -2,10 +2,10 @@
 // Loading da abertura da landing: um anel fino de traços ASCII (- / | \) com a cabeça acesa girando
 // e a cauda apagando atrás. Vem pronto no HTML do servidor e gira só com CSS (opacidade de cada
 // traço, que o navegador anima fora do JavaScript): não trava enquanto o three.js baixa e a cena
-// compila. O centro e o raio são os do círculo inscrito do prisma da abertura. Cada traço cai numa
-// célula de uma grade, como os glifos da cena, o que dá o mesmo anel facetado em dois fios; quando a
-// cena fica pronta, os glifos do contorno do prisma desenham este anel e o esticam até o triângulo
-// (uAssemble no shader do prisma).
+// compila. O centro e o raio são os do círculo inscrito do prisma da abertura. Os traços ficam
+// igualmente espaçados em dois fios, cada um na direção exata da volta, para o anel ficar redondo;
+// quando a cena fica pronta, os glifos do contorno do prisma ocupam estas mesmas casas e esticam o
+// anel até o triângulo (uAssemble no shader do prisma).
 import {
   LOADER_CELL_PX,
   LOADER_CENTER_DROP_RATIO,
@@ -65,9 +65,7 @@ const rootStyle = {
   border-radius: var(--stroke-width);
   background: var(--ink);
   --strand: calc(var(--radius) - var(--inset) * var(--cell));
-  /* Sem round() (navegador antigo) o traço fica no círculo exato; com ele, na célula da grade. */
   translate: calc(-50% + var(--strand) * var(--x)) calc(-50% + var(--strand) * var(--y));
-  translate: calc(-50% + round(nearest, var(--strand) * var(--x), var(--cell))) calc(-50% + round(nearest, var(--strand) * var(--y), var(--cell)));
   rotate: var(--stroke-angle);
   opacity: 0;
   will-change: opacity;

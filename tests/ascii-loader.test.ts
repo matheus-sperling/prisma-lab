@@ -21,7 +21,7 @@ import {
   getRingSpinTotal,
   getSpinnerOpacityDuringAssemble,
 } from '../app/utils/ascii-loader'
-import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
+import { ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
 import { INTRO_CAMERA_POSE, PRISM_CELL_PX, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
 
 const SCREENS = { desktop: [1440, 900], wide: [2560, 1080], tablet: [820, 1180], phone: [390, 844] } as const
@@ -87,21 +87,27 @@ describe('loading em ASCII da abertura: o anel de traços', () => {
     expect(getRingOpacity(0)).toBeCloseTo(0.0625)
   })
 
-  it('os traços cobrem a volta por igual em dois fios, cada um na tangente arredondada de 45 em 45 graus', () => {
+  it('os traços cobrem a volta por igual em dois fios, cada um na tangente exata', () => {
     const glyphs = composeRingGlyphs()
     expect(glyphs).toHaveLength(LOADER_RING_GLYPH_COUNT * 2)
     expect(glyphs[0]).toMatchObject({ turn: 0, x: 0, y: -1, strokeAngle: 0, inset: 0 })
     expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]).toMatchObject({ turn: 0.25, strokeAngle: 90 })
     expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]!.x).toBeCloseTo(1)
-    expect(glyphs[LOADER_RING_GLYPH_COUNT / 8]).toMatchObject({ strokeAngle: 45 })
+    expect(glyphs[3]!.strokeAngle).toBeCloseTo(3 / LOADER_RING_GLYPH_COUNT * 360)
     expect(glyphs[LOADER_RING_GLYPH_COUNT]).toMatchObject({ turn: 0, inset: 1 })
-    for (const glyph of glyphs) expect([0, 45, 90, 135]).toContain(glyph.strokeAngle)
   })
 
-  it('cada fio tem mais de um traço por célula da volta, até numa tela larga', () => {
-    const [width, height] = SCREENS.wide
-    const circumference = 2 * Math.PI * getIntroTriangleHeight(width, height) * LOADER_RADIUS_RATIO
-    expect(LOADER_RING_GLYPH_COUNT).toBeGreaterThan(circumference / LOADER_CELL_PX)
+  it('num notebook os traços ficam perto de um por célula da volta: tracejado, nem colado nem ralo', () => {
+    for (const [width, height] of [SCREENS.desktop, [1280, 720]]) {
+      const spacing = 2 * Math.PI * getIntroTriangleHeight(width, height) * LOADER_RADIUS_RATIO / LOADER_RING_GLYPH_COUNT
+      expect(spacing / LOADER_CELL_PX).toBeGreaterThan(0.75)
+      expect(spacing / LOADER_CELL_PX).toBeLessThan(1.5)
+    }
+  })
+
+  it('o shader põe o anel nas mesmas casas, com o traço na tangente exata', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float RING_GLYPH_COUNT = ${LOADER_RING_GLYPH_COUNT.toFixed(1)}`)
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('if (vRingStroke > 0.5)')
   })
 
   it('os quadros-chave começam na cabeça acesa e apagam até a ponta da cauda', () => {

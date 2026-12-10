@@ -50,10 +50,10 @@ export const LOADER_CENTER_DROP_RATIO = 1 / 6
 /** Lado da célula dos glifos do anel em CSS (a cena usa de 7 a 10 px). */
 export const LOADER_CELL_PX = 8
 /**
- * Quantos traços formam cada fio do anel em CSS: mais de um por célula da volta até numa tela larga.
- * Os que caem na mesma célula se sobrepõem, como no shader.
+ * Quantos traços formam cada fio do anel: perto de um por célula da volta num notebook, para ficar
+ * um traço tracejado. O shader põe os glifos do contorno nessas mesmas casas enquanto é anel.
  */
-export const LOADER_RING_GLYPH_COUNT = 96
+export const LOADER_RING_GLYPH_COUNT = 64
 /**
  * Fios do anel, em células para dentro do raio: o contorno do prisma tem duas células de espessura,
  * e o shader encolhe essa faixa junto com o anel, o que dá dois fios colados.
@@ -85,7 +85,7 @@ export interface RingGlyph {
   /** Direção da casa a partir do centro, em coordenadas de tela (y para baixo). */
   x: number
   y: number
-  /** Direção do traço, a tangente do anel arredondada de 45 em 45 graus como no shader. */
+  /** Direção do traço: a tangente exata do anel, para ele ficar redondo. */
   strokeAngle: number
   /** Quantas células para dentro do raio fica o fio deste traço. */
   inset: number
@@ -97,7 +97,7 @@ export function composeRingGlyphs(): RingGlyph[] {
     const turn = index / LOADER_RING_GLYPH_COUNT
     const angle = turn * 360
     const radians = turn * 2 * Math.PI
-    return { turn, x: Math.sin(radians), y: -Math.cos(radians), strokeAngle: (Math.round(angle / 45) * 45) % 180, inset }
+    return { turn, x: Math.sin(radians), y: -Math.cos(radians), strokeAngle: angle % 180, inset }
   }))
 }
 
