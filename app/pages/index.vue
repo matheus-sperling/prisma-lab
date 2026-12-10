@@ -590,6 +590,12 @@ function enterOpening(root: HTMLElement) {
 /** Quanto o prisma fica parado no centro depois de acender (o canvas leva ~1,1 s para aparecer). */
 const INTRO_HOLD_MS = 1200
 const INTRO_SECONDS = 1.8
+/**
+ * Saindo do loading o prisma já está à vista e acabou de se preencher: segue quase na hora e chega
+ * ao lugar dele mais depressa, sem a arrancada lenta.
+ */
+const INTRO_AFTER_LOADER_HOLD_MS = 120
+const INTRO_AFTER_LOADER_SECONDS = 1.1
 /** Sem a cena até aqui (rede travada), o texto entra assim mesmo; a cena acende depois, já na pose da landing. */
 const INTRO_TIMEOUT_MS = 10000
 let introTween: gsap.core.Tween | undefined
@@ -618,17 +624,17 @@ function skipIntro() {
  * Com a cena acesa e o prisma parado no centro, a câmera o leva até a pose da landing. Perto do fim
  * o texto entra. Com "reduzir movimento" não há voo: a cena já abre na pose da landing.
  */
-async function playIntro() {
+async function playIntro(isAfterLoader = false) {
   if (isIntroStarted) return
   if (isReduced.value) return skipIntro()
   isIntroStarted = true
   clearTimeout(introTimer)
-  await new Promise(resolve => setTimeout(resolve, INTRO_HOLD_MS))
+  await new Promise(resolve => setTimeout(resolve, isAfterLoader ? INTRO_AFTER_LOADER_HOLD_MS : INTRO_HOLD_MS))
   const state = { intro: intro.value }
   introTween = gsap.to(state, {
     intro: 1,
-    duration: INTRO_SECONDS,
-    ease: 'power3.inOut',
+    duration: isAfterLoader ? INTRO_AFTER_LOADER_SECONDS : INTRO_SECONDS,
+    ease: isAfterLoader ? 'power2.inOut' : 'power3.inOut',
     onUpdate: () => {
       intro.value = state.intro
       if (state.intro > .7) finishIntro()
@@ -683,7 +689,7 @@ async function assembleFromLoader() {
     }
     assembleFrame = 0
     stopLoader()
-    void playIntro()
+    void playIntro(true)
   }
   assembleFrame = requestAnimationFrame(step)
 }
