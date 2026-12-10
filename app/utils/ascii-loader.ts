@@ -2,10 +2,11 @@
 // - o círculo de pontos girando é HTML e CSS que vem pronto do servidor (AsciiSpinner.vue). O
 //   navegador o anima sozinho, sem depender do JavaScript, que fica preso baixando e montando o 3D;
 // - quando a cena fica pronta, os pontos se fundem numa linha fina de glifos do próprio prisma em
-//   ASCII da cena (shader ASCII_PARTICLE_VERTEX), no mesmo círculo. A linha se deforma até virar o
-//   contorno do triângulo e, dali, o miolo acende numa onda que corre da borda para o centro, já
-//   com os reflexos e traços do cromo. O círculo é o inscrito do triângulo: a linha só cresce para
-//   fora até encostar nas bordas.
+//   ASCII da cena (shader ASCII_PARTICLE_VERTEX), no mesmo círculo, que segue girando com a cabeça
+//   acesa e a cauda apagando como o loading. Ela freia enquanto se estica até virar o contorno do
+//   triângulo, e o brilho da cauda se iguala. Dali o miolo acende numa onda que corre da borda para
+//   o centro, já com os reflexos e traços do cromo. O círculo é o inscrito do triângulo: a linha só
+//   cresce para fora até encostar nas bordas.
 // Aqui ficam as contas que os dois lados usam iguais. Sem DOM nem three.js, para rodar no Vitest.
 import { PRISM_DEPTH, PRISM_HEIGHT, INTRO_CAMERA_POSE, MAX_FOV, REFERENCE_ASPECT } from './prism-scene/model'
 
@@ -15,22 +16,24 @@ export const LOADER_TURN_SECONDS = 1
 /** O loading gira pelo menos isto antes de virar prisma, mesmo com a cena pronta antes. */
 export const LOADER_MIN_SPIN_MS = 1000
 /** Duração da transformação inteira do círculo no prisma. */
-export const LOADER_ASSEMBLE_SECONDS = 1.8
+export const LOADER_ASSEMBLE_SECONDS = 2.6
 /**
  * Tempos da transformação, em frações dela (o shader lê estes valores):
  * - ringIn: os pontos do loading em CSS apagam enquanto a linha de glifos acende no mesmo círculo;
- * - morphStart/morphLength: a linha se deforma, toda junta, do círculo até o contorno do triângulo;
+ *   até morphStart ela é só o círculo girando, para o olho reconhecer o loading nela;
+ * - morphStart/morphLength: a linha se deforma, toda junta, do círculo até o contorno do triângulo,
+ *   freando o giro até parar no fim (getRingSpin);
  * - fillStart/fillSpread: o miolo acende da borda (em fillStart) até o centro (fillStart + fillSpread),
  *   cada glifo num fade de fillFade. A linha do contorno vira o cromo da face quando a onda começa.
  * O glifo do centro termina de acender até o fim (1).
  */
 export const ASSEMBLE_TIMING = {
-  ringIn: 0.12,
-  morphStart: 0.08,
+  ringIn: 0.1,
+  morphStart: 0.2,
   morphLength: 0.42,
-  fillStart: 0.5,
-  fillSpread: 0.36,
-  fillFade: 0.12,
+  fillStart: 0.64,
+  fillSpread: 0.25,
+  fillFade: 0.1,
 } as const
 /**
  * O voo começa enquanto o 3D ainda termina de montar e o navegador perde quadros. Cada quadro
@@ -146,6 +149,23 @@ export function composeSpinnerKeyframes(size: SpinnerDotSize): string {
 /** Tempo do voo depois de um quadro de deltaMs, com o passo limitado a LOADER_MAX_FRAME_STEP_MS. */
 export function getNextAssembleElapsedMs(elapsedMs: number, deltaMs: number) {
   return elapsedMs + Math.min(Math.max(deltaMs, 0), LOADER_MAX_FRAME_STEP_MS)
+}
+
+/**
+ * Quanto a linha do loading já girou (radianos, sentido horário) na fração `assemble` da
+ * transformação, contando do começo dela e até parar no fim da deformação. Começa na velocidade do
+ * loading e freia por igual (desaceleração constante), então para sem tranco. O shader faz a mesma conta.
+ */
+export function getRingSpin(assemble: number): number {
+  const spinEnd = ASSEMBLE_TIMING.morphStart + ASSEMBLE_TIMING.morphLength
+  const progress = Math.min(Math.max(assemble, 0), spinEnd) / spinEnd
+  return getRingSpinTotal() * (1 - (1 - progress) ** 2)
+}
+
+/** Giro total da linha até parar: metade do que daria na velocidade do loading pelo mesmo tempo. */
+export function getRingSpinTotal(): number {
+  const spinEndSeconds = (ASSEMBLE_TIMING.morphStart + ASSEMBLE_TIMING.morphLength) * LOADER_ASSEMBLE_SECONDS
+  return Math.PI * spinEndSeconds / LOADER_TURN_SECONDS
 }
 
 /** Opacidade do loading em CSS durante a transformação: apaga enquanto a linha de glifos acende. */

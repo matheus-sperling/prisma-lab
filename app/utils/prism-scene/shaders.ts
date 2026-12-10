@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { ASSEMBLE_TIMING } from '../ascii-loader'
+import { ASSEMBLE_TIMING, LOADER_CENTER_DROP_RATIO, LOADER_DOT_COUNT, getRingSpinTotal } from '../ascii-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -193,8 +193,8 @@ uniform vec4 uRuleFlashOrigin;
 uniform vec4 uRuleSellLabel;
 uniform vec4 uRuleBuyLabel;
 // Nascimento do prisma a partir do loading em ASCII: x = progresso (1 = cada glifo em casa),
-// y = raio do círculo, z = quanto o centro do círculo fica abaixo do meio da tela e w = altura do
-// triângulo, todos em px do buffer.
+// y = raio do círculo e z = quanto o centro do círculo fica abaixo do meio da tela, em px do buffer,
+// e w = cabeça do loading (em pontos) no começo da transformação.
 uniform vec4 uAssemble;
 varying float vBrightness;
 varying float vEnergy;
@@ -205,6 +205,9 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
+const float DOT_COUNT = ${glslFloat(LOADER_DOT_COUNT)};
+const float CENTER_DROP_RATIO = ${glslFloat(LOADER_CENTER_DROP_RATIO)};
+const float RING_SPIN_TOTAL = ${glslFloat(getRingSpinTotal())};
 const float ASSEMBLE_RING_IN = ${glslFloat(ASSEMBLE_TIMING.ringIn)};
 const float ASSEMBLE_MORPH_START = ${glslFloat(ASSEMBLE_TIMING.morphStart)};
 const float ASSEMBLE_MORPH_LENGTH = ${glslFloat(ASSEMBLE_TIMING.morphLength)};
@@ -284,9 +287,10 @@ void main() {
 
   // Loading da abertura, em três tempos (frações do progresso uAssemble.x):
   // 1. a faixa do contorno acende como uma linha fina no círculo do loading, enquanto os pontos dele
-  //    (em CSS, por cima) apagam;
-  // 2. a linha se deforma toda junta até o contorno do triângulo: cada glifo anda em linha reta, para
-  //    fora, na direção do seu ângulo (o círculo é o inscrito, então ninguém sai da face);
+  //    (em CSS, por cima) apagam. A linha continua o loading: gira na mesma velocidade, com a cabeça
+  //    acesa no mesmo lugar e a cauda apagando atrás;
+  // 2. a linha se deforma toda junta até o contorno do triângulo (o círculo é o inscrito, então
+  //    ninguém sai da face), freando o giro até parar na casa, e o brilho da cauda se iguala;
   // 3. o miolo acende numa onda da borda até o centro, e a linha vira o cromo da face.
   vec2 assembleOffset = vec2(0.0);
   if (uAssemble.x < 0.999) {
@@ -295,7 +299,7 @@ void main() {
     vec2 fromCenter = home - center;
     float homeRadius = length(fromCenter);
     vec2 direction = homeRadius > 0.001 ? fromCenter / homeRadius : vec2(0.0, 1.0);
-    float borderRadius = max(getBorderRadius(center, direction, uAssemble.w), uCell);
+    float borderRadius = max(getBorderRadius(center, direction, uAssemble.z / CENTER_DROP_RATIO), uCell);
     // 0 na borda, 1 no centro.
     float depth = clamp(1.0 - homeRadius / borderRadius, 0.0, 1.0);
     // Contorno: alguma vizinha a duas células já fica fora da face.
@@ -309,17 +313,39 @@ void main() {
       float morph = clamp((uAssemble.x - ASSEMBLE_MORPH_START) / ASSEMBLE_MORPH_LENGTH, 0.0, 1.0);
       morph = morph < 0.5 ? 4.0 * morph * morph * morph : 1.0 - pow(-2.0 * morph + 2.0, 3.0) * 0.5;
       float ringRadius = uAssemble.y * homeRadius / borderRadius;
-      vec2 point = center + direction * mix(ringRadius, homeRadius, morph);
+      // Giro que ainda falta até a casa (getRingSpin em ascii-loader.ts): a linha anda no sentido
+      // horário, freando por igual até parar no fim da deformação.
+      float spinEnd = ASSEMBLE_MORPH_START + ASSEMBLE_MORPH_LENGTH;
+      float spinProgress = clamp(uAssemble.x / spinEnd, 0.0, 1.0);
+      float spinLeft = RING_SPIN_TOTAL * (1.0 - spinProgress) * (1.0 - spinProgress);
+      float homeAngle = atan(direction.x, direction.y);
+      float angle = homeAngle - spinLeft;
+      vec2 spun = vec2(sin(angle), cos(angle));
+      vec2 point = center + spun * mix(ringRadius, homeRadius, morph);
       assembleOffset = (floor(point / uCell) + 0.5) * uCell - home;
-      // Linha: o traço segue a volta do círculo, num tom só, sem os reflexos da face.
-      vFlow = vec2(-direction.y, direction.x);
+      // Cauda do loading: a cabeça fica onde estava (uAssemble.w) e gira junto com a linha; o brilho
+      // cai pela cauda como nos pontos (getDotWeight) e se iguala ao longo da deformação.
+      float startAngle = homeAngle - RING_SPIN_TOTAL;
+      float behind = mod(uAssemble.w - startAngle / 6.28318 * DOT_COUNT, DOT_COUNT);
+      float tail = pow(1.0 - behind / DOT_COUNT, 1.6);
+      float weight = mix(tail, 1.0, morph);
+      // Linha: o traço segue a volta, num tom só, sem os reflexos da face.
+      vFlow = vec2(-spun.y, spun.x);
       vBrightness = 0.55;
       vEnergy = 0.6;
-      vLevel = 1.1;
+      vLevel = 0.3 + 0.9 * weight;
       vInk = vec3(0.84, 0.88, 0.94);
-      vAlpha = smoothstep(0.0, ASSEMBLE_RING_IN, uAssemble.x);
+      vAlpha = smoothstep(0.0, ASSEMBLE_RING_IN, uAssemble.x) * mix(0.25, 1.0, weight);
     }
-    else if (!isEdge) {
+    else if (isEdge) {
+      // A linha do contorno passa para o cromo da face aos poucos, junto com a onda do miolo.
+      float settle = smoothstep(ASSEMBLE_FILL_START, ASSEMBLE_FILL_START + ASSEMBLE_FILL_SPREAD, uAssemble.x);
+      vBrightness = mix(0.55, vBrightness, settle);
+      vEnergy = mix(0.6, vEnergy, settle);
+      vLevel = mix(1.2, vLevel, settle);
+      vInk = mix(vec3(0.84, 0.88, 0.94), vInk, settle);
+    }
+    else {
       float fill = smoothstep(0.0, ASSEMBLE_FILL_FADE, uAssemble.x - (ASSEMBLE_FILL_START + depth * ASSEMBLE_FILL_SPREAD));
       if (fill <= 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

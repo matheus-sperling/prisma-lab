@@ -8,9 +8,10 @@ import type { StageRevealPatch, TestLiveMarketSnapshot } from '~/utils/prism-sce
 
 // rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
 // rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
-// assemble: nascimento do prisma a partir do loading em ASCII (0 = contorno no círculo, 1 = em casa).
+// assemble: nascimento do prisma a partir do loading em ASCII (0 = contorno no círculo, 1 = em casa);
+// assembleStartHead: onde estava a cabeça do loading (em pontos) quando a transformação começou.
 // onMarks é função, não evento: chega a cada quadro e a página move o cartão do raio sob o cursor sem reatividade.
-const props = defineProps<{ progress: number; intro: number; assemble: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
+const props = defineProps<{ progress: number; intro: number; assemble: number; assembleStartHead: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
@@ -31,7 +32,7 @@ onMounted(async () => {
     scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onMarks: marks => props.onMarks?.(marks) })
     scene.setProgress(props.progress)
     scene.setIntro(props.intro)
-    scene.setAssemble(props.assemble)
+    scene.setAssemble(props.assemble, props.assembleStartHead)
     scene.setPaused(props.isPaused)
     scene.setRayChanges(props.rayChanges)
     scene.setRayCandles(props.rayCandles)
@@ -70,7 +71,7 @@ defineExpose({
 
 watch(() => props.progress, progress => scene?.setProgress(progress))
 watch(() => props.intro, intro => scene?.setIntro(intro))
-watch(() => props.assemble, assemble => scene?.setAssemble(assemble))
+watch(() => [props.assemble, props.assembleStartHead] as const, ([assemble, startHead]) => scene?.setAssemble(assemble, startHead))
 watch(() => props.isReduced, isReduced => scene?.setReduced(isReduced))
 watch(() => props.isPaused, isPaused => scene?.setPaused(isPaused))
 watch(() => props.rayChanges, changes => scene?.setRayChanges(changes))

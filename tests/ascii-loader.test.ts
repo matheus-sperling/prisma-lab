@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
   ASSEMBLE_TIMING,
+  LOADER_ASSEMBLE_SECONDS,
+  LOADER_TURN_SECONDS,
   LOADER_CENTER_DROP_RATIO,
   LOADER_DOT_COUNT,
   LOADER_MAX_FRAME_STEP_MS,
@@ -15,6 +17,8 @@ import {
   getIntroTriangleHeight,
   getNextAssembleElapsedMs,
   getSpinnerHead,
+  getRingSpin,
+  getRingSpinTotal,
   getSpinnerOpacityDuringAssemble,
 } from '../app/utils/ascii-loader'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
@@ -137,9 +141,22 @@ describe('tempos da transformação em prisma', () => {
     expect(getSpinnerOpacityDuringAssemble(0)).toBe(1)
     expect(getSpinnerOpacityDuringAssemble(ASSEMBLE_TIMING.ringIn / 2)).toBeCloseTo(0.5)
     expect(getSpinnerOpacityDuringAssemble(ASSEMBLE_TIMING.ringIn)).toBe(0)
-    expect(ASSEMBLE_TIMING.morphStart).toBeLessThan(ASSEMBLE_TIMING.ringIn)
+    expect(ASSEMBLE_TIMING.ringIn).toBeLessThanOrEqual(ASSEMBLE_TIMING.morphStart)
     expect(ASSEMBLE_TIMING.morphStart + ASSEMBLE_TIMING.morphLength).toBeLessThanOrEqual(ASSEMBLE_TIMING.fillStart)
     expect(ASSEMBLE_TIMING.fillStart + ASSEMBLE_TIMING.fillSpread + ASSEMBLE_TIMING.fillFade).toBeLessThanOrEqual(1)
+  })
+
+  it('a linha começa girando na velocidade do loading e freia até parar no fim da deformação', () => {
+    const spinEnd = ASSEMBLE_TIMING.morphStart + ASSEMBLE_TIMING.morphLength
+    const step = 0.0001
+    const startSpeed = getRingSpin(step) / (step * LOADER_ASSEMBLE_SECONDS)
+    expect(startSpeed).toBeCloseTo(2 * Math.PI / LOADER_TURN_SECONDS, 1)
+    expect(getRingSpin(spinEnd)).toBeCloseTo(getRingSpinTotal())
+    expect(getRingSpin(spinEnd) - getRingSpin(spinEnd - step)).toBeLessThan(1e-4)
+    expect(getRingSpin(1)).toBe(getRingSpin(spinEnd))
+    // A linha fica um tempo só girando antes de se deformar, para o loading ser reconhecido nela.
+    expect(ASSEMBLE_TIMING.morphStart * LOADER_ASSEMBLE_SECONDS).toBeGreaterThanOrEqual(0.4)
+    expect(ASSEMBLE_TIMING.morphLength * LOADER_ASSEMBLE_SECONDS).toBeGreaterThanOrEqual(1)
   })
 
   it('o shader usa os mesmos tempos e o centro do círculo inscrito', () => {
