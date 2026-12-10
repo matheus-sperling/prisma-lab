@@ -10,13 +10,12 @@ import {
   composeIntroTriangleHeightCss,
   composeSpinnerCluster,
   composeSpinnerKeyframes,
-  getDotOpacityDuringAssemble,
-  getDotReleaseProgress,
   getDotSize,
   getDotWeight,
   getIntroTriangleHeight,
   getNextAssembleElapsedMs,
   getSpinnerHead,
+  getSpinnerOpacityDuringAssemble,
 } from '../app/utils/ascii-loader'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
 import { INTRO_CAMERA_POSE, PRISM_CELL_PX, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
@@ -110,9 +109,8 @@ describe('loading em ASCII da abertura: o círculo de pontos', () => {
     }
   })
 
-  it('o shader do prisma usa a mesma contagem e os mesmos raios de ponto', () => {
+  it('o shader do prisma desloca os glifos do loading', () => {
     expect(ASCII_PARTICLE_VERTEX).toContain('uniform vec4 uAssemble;')
-    expect(ASCII_PARTICLE_VERTEX).toContain(`const float DOT_COUNT = ${LOADER_DOT_COUNT.toFixed(1)}`)
     expect(ASCII_PARTICLE_VERTEX).toContain('+ assembleOffset')
   })
 })
@@ -135,37 +133,18 @@ describe('relógio do voo dos glifos', () => {
 })
 
 describe('tempos da transformação em prisma', () => {
-  it('o contorno pousa antes do miolo terminar e o último brilho acaba dentro da transformação', () => {
-    const lastRelease = Math.max(...Array.from({ length: LOADER_DOT_COUNT }, (_, index) => getDotReleaseProgress(index, 0)))
-    const lastEdgeLanding = lastRelease + ASSEMBLE_TIMING.edgeJitter + ASSEMBLE_TIMING.flight
-    const lastFillLanding = lastRelease + ASSEMBLE_TIMING.fillLag + ASSEMBLE_TIMING.fillSpread + ASSEMBLE_TIMING.fillJitter + ASSEMBLE_TIMING.flight
-    expect(lastEdgeLanding).toBeLessThan(lastFillLanding)
-    expect(lastFillLanding + ASSEMBLE_TIMING.flash).toBeLessThanOrEqual(1)
+  it('a linha acende enquanto os pontos apagam, vira o contorno e só depois o miolo acende', () => {
+    expect(getSpinnerOpacityDuringAssemble(0)).toBe(1)
+    expect(getSpinnerOpacityDuringAssemble(ASSEMBLE_TIMING.ringIn / 2)).toBeCloseTo(0.5)
+    expect(getSpinnerOpacityDuringAssemble(ASSEMBLE_TIMING.ringIn)).toBe(0)
+    expect(ASSEMBLE_TIMING.morphStart).toBeLessThan(ASSEMBLE_TIMING.ringIn)
+    expect(ASSEMBLE_TIMING.morphStart + ASSEMBLE_TIMING.morphLength).toBeLessThanOrEqual(ASSEMBLE_TIMING.fillStart)
+    expect(ASSEMBLE_TIMING.fillStart + ASSEMBLE_TIMING.fillSpread + ASSEMBLE_TIMING.fillFade).toBeLessThanOrEqual(1)
   })
 
-  it('a cabeça solta na hora e os pontos seguintes soltam em ordem, no sentido do giro, em uma volta', () => {
-    const startHead = 4.25
-    expect(getDotReleaseProgress(4, startHead)).toBe(0)
-    let previous = 0
-    for (let step = 1; step < LOADER_DOT_COUNT; step++) {
-      const release = getDotReleaseProgress((4 + step) % LOADER_DOT_COUNT, startHead)
-      expect(release).toBeGreaterThan(previous)
-      expect(release).toBeCloseTo((step - 0.25) / LOADER_DOT_COUNT * ASSEMBLE_TIMING.release, 6)
-      previous = release
-    }
-    expect(previous).toBeLessThan(ASSEMBLE_TIMING.release)
-  })
-
-  it('o ponto do círculo fica aceso até soltar os glifos e apaga logo depois', () => {
-    const release = getDotReleaseProgress(7, 0)
-    expect(getDotOpacityDuringAssemble(7, 0, release - 0.01)).toBe(1)
-    expect(getDotOpacityDuringAssemble(7, 0, release + ASSEMBLE_TIMING.dotFade)).toBe(0)
-    expect(getDotOpacityDuringAssemble(7, 0, 1)).toBe(0)
-  })
-
-  it('o shader solta os glifos com as mesmas constantes', () => {
-    expect(ASCII_PARTICLE_VERTEX).toContain('float getDotRelease(float dotIndex, float startHead)')
-    expect(ASCII_PARTICLE_VERTEX).toContain(`const float ASSEMBLE_RELEASE = ${ASSEMBLE_TIMING.release}`)
-    expect(ASCII_PARTICLE_VERTEX).toContain('uResolution * 0.5 - vec2(0.0, uAssemble.w)')
+  it('o shader usa os mesmos tempos e o centro do círculo inscrito', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float ASSEMBLE_FILL_START = ${ASSEMBLE_TIMING.fillStart}`)
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float ASSEMBLE_MORPH_LENGTH = ${ASSEMBLE_TIMING.morphLength}`)
+    expect(ASCII_PARTICLE_VERTEX).toContain('uResolution * 0.5 - vec2(0.0, uAssemble.z)')
   })
 })

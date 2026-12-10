@@ -1,11 +1,11 @@
 // Loading da abertura da landing, sempre em ASCII. Duas metades que precisam bater:
 // - o círculo de pontos girando é HTML e CSS que vem pronto do servidor (AsciiSpinner.vue). O
 //   navegador o anima sozinho, sem depender do JavaScript, que fica preso baixando e montando o 3D;
-// - quando a cena fica pronta, o círculo dá uma última volta: cada ponto, quando a cabeça do giro
-//   passa por ele, apaga e solta ali mesmo os glifos do próprio prisma em ASCII da cena (shader
-//   ASCII_PARTICLE_VERTEX), que voam em espiral até a sua casa na face, chegando já com os reflexos
-//   e traços do cromo. O círculo fica dentro da face (no círculo inscrito do triângulo), para o
-//   glifo nascer exatamente sobre o ponto que se via.
+// - quando a cena fica pronta, os pontos se fundem numa linha fina de glifos do próprio prisma em
+//   ASCII da cena (shader ASCII_PARTICLE_VERTEX), no mesmo círculo. A linha se deforma até virar o
+//   contorno do triângulo e, dali, o miolo acende numa onda que corre da borda para o centro, já
+//   com os reflexos e traços do cromo. O círculo é o inscrito do triângulo: a linha só cresce para
+//   fora até encostar nas bordas.
 // Aqui ficam as contas que os dois lados usam iguais. Sem DOM nem three.js, para rodar no Vitest.
 import { PRISM_DEPTH, PRISM_HEIGHT, INTRO_CAMERA_POSE, MAX_FOV, REFERENCE_ASPECT } from './prism-scene/model'
 
@@ -15,28 +15,22 @@ export const LOADER_TURN_SECONDS = 1
 /** O loading gira pelo menos isto antes de virar prisma, mesmo com a cena pronta antes. */
 export const LOADER_MIN_SPIN_MS = 1000
 /** Duração da transformação inteira do círculo no prisma. */
-export const LOADER_ASSEMBLE_SECONDS = 2.4
+export const LOADER_ASSEMBLE_SECONDS = 1.8
 /**
  * Tempos da transformação, em frações dela (o shader lê estes valores):
- * - release: a última volta do círculo. Cada ponto solta os seus glifos quando a cabeça chega nele;
- *   o último ponto solta perto do fim dela (getDotReleaseProgress);
- * - dentro do que um ponto solta, o contorno do triângulo sai primeiro (sorteio de até edgeJitter) e o
- *   miolo sai depois de fillLag, de dentro para fora ao longo de fillSpread (mais um sorteio de até fillJitter);
- * - cada glifo voa por flight e, ao pousar, brilha por flash;
- * - dotFade: quanto o ponto do círculo leva para apagar depois de soltar os glifos.
- * O último glifo do miolo termina o brilho até o fim (1).
- * swirlDots: quantos pontos do círculo atrás da casa o glifo do miolo sai (o do contorno sai do dobro).
+ * - ringIn: os pontos do loading em CSS apagam enquanto a linha de glifos acende no mesmo círculo;
+ * - morphStart/morphLength: a linha se deforma, toda junta, do círculo até o contorno do triângulo;
+ * - fillStart/fillSpread: o miolo acende da borda (em fillStart) até o centro (fillStart + fillSpread),
+ *   cada glifo num fade de fillFade. A linha do contorno vira o cromo da face quando a onda começa.
+ * O glifo do centro termina de acender até o fim (1).
  */
 export const ASSEMBLE_TIMING = {
-  release: LOADER_TURN_SECONDS / LOADER_ASSEMBLE_SECONDS,
-  edgeJitter: 0.03,
-  fillLag: 0.03,
-  fillSpread: 0.1,
-  fillJitter: 0.04,
-  flight: 0.36,
-  flash: 0.07,
-  dotFade: 0.03,
-  swirlDots: 2,
+  ringIn: 0.12,
+  morphStart: 0.08,
+  morphLength: 0.42,
+  fillStart: 0.5,
+  fillSpread: 0.36,
+  fillFade: 0.12,
 } as const
 /**
  * O voo começa enquanto o 3D ainda termina de montar e o navegador perde quadros. Cada quadro
@@ -154,20 +148,7 @@ export function getNextAssembleElapsedMs(elapsedMs: number, deltaMs: number) {
   return elapsedMs + Math.min(Math.max(deltaMs, 0), LOADER_MAX_FRAME_STEP_MS)
 }
 
-/**
- * Em que fração da transformação o ponto `dotIndex` solta os seus glifos: quando a cabeça do giro,
- * que estava em `startHead` (em pontos) no começo dela, chega nele. A cabeça do momento solta já.
- * A mesma conta está no shader (getDotRelease).
- */
-export function getDotReleaseProgress(dotIndex: number, startHead: number): number {
-  const head = Number.isFinite(startHead) ? startHead : 0
-  const headDot = Math.floor(head)
-  const stepsAhead = (((dotIndex - headDot) % LOADER_DOT_COUNT) + LOADER_DOT_COUNT) % LOADER_DOT_COUNT
-  return Math.max(0, stepsAhead - (head - headDot)) / LOADER_DOT_COUNT * ASSEMBLE_TIMING.release
-}
-
-/** Opacidade do ponto `dotIndex` do círculo durante a transformação: apaga logo que solta os glifos. */
-export function getDotOpacityDuringAssemble(dotIndex: number, startHead: number, assemble: number): number {
-  const sinceRelease = assemble - getDotReleaseProgress(dotIndex, startHead)
-  return Math.min(1, Math.max(0, 1 - sinceRelease / ASSEMBLE_TIMING.dotFade))
+/** Opacidade do loading em CSS durante a transformação: apaga enquanto a linha de glifos acende. */
+export function getSpinnerOpacityDuringAssemble(assemble: number): number {
+  return Math.min(1, Math.max(0, 1 - assemble / ASSEMBLE_TIMING.ringIn))
 }

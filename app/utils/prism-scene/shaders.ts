@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { ASSEMBLE_TIMING, LOADER_DOT_COUNT, SPINNER_DOT_RADIUS_CELLS } from '../ascii-loader'
+import { ASSEMBLE_TIMING } from '../ascii-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -193,8 +193,8 @@ uniform vec4 uRuleFlashOrigin;
 uniform vec4 uRuleSellLabel;
 uniform vec4 uRuleBuyLabel;
 // Nascimento do prisma a partir do loading em ASCII: x = progresso (1 = cada glifo em casa),
-// y = cabeça do círculo em pontos no começo da transformação, z = raio do círculo em px do buffer,
-// w = quanto o centro do círculo fica abaixo do meio da tela, em px do buffer.
+// y = raio do círculo, z = quanto o centro do círculo fica abaixo do meio da tela e w = altura do
+// triângulo, todos em px do buffer.
 uniform vec4 uAssemble;
 varying float vBrightness;
 varying float vEnergy;
@@ -205,53 +205,29 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
-const float DOT_COUNT = ${glslFloat(LOADER_DOT_COUNT)};
-const float DOT_RADIUS_LARGE = ${glslFloat(SPINNER_DOT_RADIUS_CELLS.large)};
-const float ASSEMBLE_RELEASE = ${glslFloat(ASSEMBLE_TIMING.release)};
-const float ASSEMBLE_EDGE_JITTER = ${glslFloat(ASSEMBLE_TIMING.edgeJitter)};
-const float ASSEMBLE_FILL_LAG = ${glslFloat(ASSEMBLE_TIMING.fillLag)};
+const float ASSEMBLE_RING_IN = ${glslFloat(ASSEMBLE_TIMING.ringIn)};
+const float ASSEMBLE_MORPH_START = ${glslFloat(ASSEMBLE_TIMING.morphStart)};
+const float ASSEMBLE_MORPH_LENGTH = ${glslFloat(ASSEMBLE_TIMING.morphLength)};
+const float ASSEMBLE_FILL_START = ${glslFloat(ASSEMBLE_TIMING.fillStart)};
 const float ASSEMBLE_FILL_SPREAD = ${glslFloat(ASSEMBLE_TIMING.fillSpread)};
-const float ASSEMBLE_FILL_JITTER = ${glslFloat(ASSEMBLE_TIMING.fillJitter)};
-const float ASSEMBLE_FLIGHT = ${glslFloat(ASSEMBLE_TIMING.flight)};
-const float ASSEMBLE_FLASH = ${glslFloat(ASSEMBLE_TIMING.flash)};
-const float ASSEMBLE_SWIRL_DOTS = ${glslFloat(ASSEMBLE_TIMING.swirlDots)};
+const float ASSEMBLE_FILL_FADE = ${glslFloat(ASSEMBLE_TIMING.fillFade)};
 const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
 const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
 const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
-// Fração da transformação em que o ponto do círculo solta os glifos: quando a cabeça do giro chega
-// nele (getDotReleaseProgress em ascii-loader.ts).
-float getDotRelease(float dotIndex, float startHead) {
-  float headDot = floor(startHead);
-  float stepsAhead = mod(dotIndex - headDot, DOT_COUNT);
-  return max(0.0, stepsAhead - (startHead - headDot)) / DOT_COUNT * ASSEMBLE_RELEASE;
-}
-// Ponto da espiral do loading até a casa (em volta do centro do círculo), em progress de 0 a 1 do voo.
-vec2 getAssemblePoint(float progress, float startAngle, float angleDelta, float startRadius, float homeRadius) {
-  float eased = progress < 0.5 ? 4.0 * progress * progress * progress : 1.0 - pow(-2.0 * progress + 2.0, 3.0) * 0.5;
-  float settle = 1.0 - (1.0 - progress) * (1.0 - progress);
-  float gather = 0.18 * sin(3.14159 * clamp(progress / 0.3, 0.0, 1.0));
-  float overshoot = 0.07 * sin(3.14159 * clamp((progress - 0.65) / 0.35, 0.0, 1.0));
-  float angle = startAngle + angleDelta * settle;
-  float radius = mix(startRadius, homeRadius, eased) * (1.0 - gather) + (homeRadius - startRadius) * overshoot;
-  return vec2(sin(angle), cos(angle)) * max(radius, 0.0);
-}
-// Célula da grade onde o glifo em voo aparece, sempre dentro da face do prisma: se o ponto da espiral
-// cai fora (o giro e o passar da casa levam o glifo além das bordas), ele é puxado em linha reta para
-// o centro até a última célula ainda dentro. A face é convexa, então a busca binária no raio basta.
-bool isInsidePrism(vec2 cell) { return texture2D(uPrism, cell / uResolution).a >= 0.02; }
-vec2 getCellInsidePrism(vec2 center, vec2 point) {
-  vec2 cell = (floor((center + point) / uCell) + 0.5) * uCell;
-  if (isInsidePrism(cell)) return cell;
-  float insideScale = 0.0;
-  float outsideScale = 1.0;
-  for (int index = 0; index < 8; index++) {
-    float scale = (insideScale + outsideScale) * 0.5;
-    if (isInsidePrism((floor((center + point * scale) / uCell) + 0.5) * uCell)) insideScale = scale;
-    else outsideScale = scale;
+// Distância do centro até a borda da face na direção dada (px do buffer). A face é convexa e o
+// centro fica dentro dela, então a busca binária no raio basta.
+bool isInsidePrism(vec2 point) { return texture2D(uPrism, point / uResolution).a >= 0.02; }
+float getBorderRadius(vec2 center, vec2 direction, float maxRadius) {
+  float inside = 0.0;
+  float outside = maxRadius;
+  for (int index = 0; index < 10; index++) {
+    float radius = (inside + outside) * 0.5;
+    if (isInsidePrism(center + direction * radius)) inside = radius;
+    else outside = radius;
   }
-  return (floor((center + point * insideScale) / uCell) + 0.5) * uCell;
+  return inside;
 }
 // Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
 float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
@@ -306,73 +282,51 @@ void main() {
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
 
-  // Loading da abertura: o glifo nasce num ponto do círculo (o do seu ângulo em volta do centro) e
-  // sai quando a cabeça do giro chega nesse ponto, que apaga no loading em CSS no mesmo instante.
-  // Voa em espiral, no mesmo sentido do giro, até a sua casa: primeiro se recolhe um pouco
-  // (antecipação); o contorno do triângulo sai antes e o miolo depois, de dentro para fora. Ao pousar
-  // o glifo dá um brilho e volta a ser o glifo do cromo da casa, com os reflexos da face. Os tempos
-  // ficam em frações do progresso (uAssemble.x).
+  // Loading da abertura, em três tempos (frações do progresso uAssemble.x):
+  // 1. a faixa do contorno acende como uma linha fina no círculo do loading, enquanto os pontos dele
+  //    (em CSS, por cima) apagam;
+  // 2. a linha se deforma toda junta até o contorno do triângulo: cada glifo anda em linha reta, para
+  //    fora, na direção do seu ângulo (o círculo é o inscrito, então ninguém sai da face);
+  // 3. o miolo acende numa onda da borda até o centro, e a linha vira o cromo da face.
   vec2 assembleOffset = vec2(0.0);
   if (uAssemble.x < 0.999) {
     // Centro do círculo inscrito do triângulo (no buffer o y cresce para cima).
-    vec2 center = uResolution * 0.5 - vec2(0.0, uAssemble.w);
+    vec2 center = uResolution * 0.5 - vec2(0.0, uAssemble.z);
     vec2 fromCenter = home - center;
-    float turn = fract(atan(fromCenter.x, fromCenter.y) / 6.28318 + 1.0);
+    float homeRadius = length(fromCenter);
+    vec2 direction = homeRadius > 0.001 ? fromCenter / homeRadius : vec2(0.0, 1.0);
+    float borderRadius = max(getBorderRadius(center, direction, uAssemble.w), uCell);
+    // 0 na borda, 1 no centro.
+    float depth = clamp(1.0 - homeRadius / borderRadius, 0.0, 1.0);
     // Contorno: alguma vizinha a duas células já fica fora da face.
     vec2 edgeStep = texel * 2.0;
     float outside = min(
       min(texture2D(uPrism, homeUv + vec2(edgeStep.x, 0.0)).a, texture2D(uPrism, homeUv - vec2(edgeStep.x, 0.0)).a),
       min(texture2D(uPrism, homeUv + vec2(0.0, edgeStep.y)).a, texture2D(uPrism, homeUv - vec2(0.0, edgeStep.y)).a));
-    float isEdge = step(outside, 0.02);
-    // O ponto de saída fica alguns pontos atrás da casa, no sentido do giro (mais no contorno): a
-    // espiral segue girando como o loading e termina exatamente na casa.
-    float swirlDots = ASSEMBLE_SWIRL_DOTS + ASSEMBLE_SWIRL_DOTS * isEdge;
-    float dotIndex = mod(floor(turn * DOT_COUNT + 0.5 - swirlDots + (cellHash(cellIndex + 3.1) - 0.5) * 2.0), DOT_COUNT);
-    float dotAngle = dotIndex / DOT_COUNT * 6.28318;
-    vec2 dotCenter = center + vec2(sin(dotAngle), cos(dotAngle)) * uAssemble.z;
-    // O ponto solta os glifos quando é a cabeça do giro: sempre com o disco do tamanho maior.
-    float dotRadius = uCell * DOT_RADIUS_LARGE;
-    float spreadAngle = cellHash(cellIndex + 7.7) * 6.28318;
-    vec2 origin = dotCenter + vec2(cos(spreadAngle), sin(spreadAngle)) * sqrt(cellHash(cellIndex + 9.3)) * dotRadius - center;
-    float reach = clamp(length(fromCenter) / (uAssemble.z * 3.5), 0.0, 1.0);
-    float delay = getDotRelease(dotIndex, uAssemble.y) + (isEdge > 0.5
-      ? cellHash(cellIndex + 5.5) * ASSEMBLE_EDGE_JITTER
-      : ASSEMBLE_FILL_LAG + reach * ASSEMBLE_FILL_SPREAD + cellHash(cellIndex + 5.5) * ASSEMBLE_FILL_JITTER);
-    float local = clamp((uAssemble.x - delay) / ASSEMBLE_FLIGHT, 0.0, 1.0);
-    // Antes de sair o glifo não aparece: muitos esperariam na mesma célula do ponto e virariam um
-    // borrão. Quem mostra o ponto até ali é o loading em CSS por cima, que o apaga quando ele solta.
-    if (local <= 0.0) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
-      return;
-    }
-    // Ângulo e raio andam juntos (espiral). O ângulo só avança no sentido do giro até a casa; o raio
-    // primeiro encolhe e no fim passa um pouco da casa e volta.
-    float startAngle = atan(origin.x, origin.y);
-    float homeAngle = turn * 6.28318;
-    float angleDelta = mod(homeAngle - startAngle, 6.28318);
-    float startRadius = length(origin);
-    float homeRadius = length(fromCenter);
-    vec2 point = getAssemblePoint(local, startAngle, angleDelta, startRadius, homeRadius);
-    vec2 travel = getCellInsidePrism(center, point);
-    assembleOffset = travel - home;
-    if (local < 1.0) {
-      // Voando: um traço na direção do voo, mais forte no contorno, que puxa o desenho.
-      vec2 direction = getAssemblePoint(min(local + 0.04, 1.0), startAngle, angleDelta, startRadius, homeRadius) - point;
-      vFlow = length(direction) > 0.001 ? normalize(direction) : vec2(0.0, 1.0);
+    bool isEdge = outside <= 0.02;
+    if (isEdge && uAssemble.x < ASSEMBLE_FILL_START) {
+      // A faixa do contorno guarda a espessura relativa: no círculo fica tão fina quanto na borda.
+      float morph = clamp((uAssemble.x - ASSEMBLE_MORPH_START) / ASSEMBLE_MORPH_LENGTH, 0.0, 1.0);
+      morph = morph < 0.5 ? 4.0 * morph * morph * morph : 1.0 - pow(-2.0 * morph + 2.0, 3.0) * 0.5;
+      float ringRadius = uAssemble.y * homeRadius / borderRadius;
+      vec2 point = center + direction * mix(ringRadius, homeRadius, morph);
+      assembleOffset = (floor(point / uCell) + 0.5) * uCell - home;
+      // Linha: o traço segue a volta do círculo, num tom só, sem os reflexos da face.
+      vFlow = vec2(-direction.y, direction.x);
       vBrightness = 0.55;
       vEnergy = 0.6;
-      vLevel = 1.05 + 0.35 * isEdge;
-      vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.9, 0.96), isEdge);
-      vAlpha = 1.0;
+      vLevel = 1.1;
+      vInk = vec3(0.84, 0.88, 0.94);
+      vAlpha = smoothstep(0.0, ASSEMBLE_RING_IN, uAssemble.x);
     }
-    else {
-      // Acabou de pousar: um brilho curto de estrela que se apaga no glifo da face.
-      float landed = uAssemble.x - (delay + ASSEMBLE_FLIGHT);
-      float flash = 1.0 - smoothstep(0.0, ASSEMBLE_FLASH, landed);
-      vEnergy = max(vEnergy, flash * 0.95);
-      vLevel = vLevel * (1.0 + 1.1 * flash) + 0.35 * flash;
-      vInk = mix(vInk, vec3(0.95, 0.97, 0.9), flash * 0.7);
+    else if (!isEdge) {
+      float fill = smoothstep(0.0, ASSEMBLE_FILL_FADE, uAssemble.x - (ASSEMBLE_FILL_START + depth * ASSEMBLE_FILL_SPREAD));
+      if (fill <= 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        return;
+      }
+      vAlpha *= fill;
     }
   }
 

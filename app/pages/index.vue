@@ -13,7 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
-import { LOADER_ASSEMBLE_SECONDS, LOADER_DOT_COUNT, LOADER_MIN_SPIN_MS, getDotOpacityDuringAssemble, getNextAssembleElapsedMs, getSpinnerHead } from '~/utils/ascii-loader'
+import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS, getNextAssembleElapsedMs, getSpinnerOpacityDuringAssemble } from '~/utils/ascii-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { getScrollFriction } from '~/utils/scroll-friction'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
@@ -93,19 +93,15 @@ const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
  * Loading em ASCII da abertura: o círculo de pontos vem no HTML e gira só com CSS enquanto o 3D
- * carrega. Com a cena pronta, o círculo dá uma última volta e cada ponto, quando a cabeça chega
- * nele, apaga e solta os glifos do prisma em ASCII da cena (assemble de 0 a 1), que voam até a sua
- * casa na face. Começa ligado para já sair do servidor.
+ * carrega. Com a cena pronta, os pontos viram uma linha de glifos do prisma em ASCII da cena no mesmo
+ * círculo, a linha se deforma até o contorno do triângulo e o miolo acende (assemble de 0 a 1).
+ * Começa ligado para já sair do servidor.
  */
 const isLoaderActive = ref(true)
 const isLoaderAssembling = ref(false)
 const assemble = ref(0)
-/** Onde estava a cabeça do círculo (em pontos) quando a transformação começou. */
-const assembleStartHead = ref(0)
-/** Opacidade de cada ponto do círculo: tirada do mesmo assemble que o shader lê, para não descolar. */
-const spinnerDotOpacities = computed(() => isLoaderAssembling.value
-  ? Array.from({ length: LOADER_DOT_COUNT }, (_, index) => getDotOpacityDuringAssemble(index, assembleStartHead.value, assemble.value))
-  : undefined)
+/** Opacidade do círculo em CSS: tirada do mesmo assemble que o shader lê, para não descolar da linha. */
+const spinnerOpacity = computed(() => isLoaderAssembling.value ? getSpinnerOpacityDuringAssemble(assemble.value) : undefined)
 /**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
@@ -659,16 +655,15 @@ function getSpinnerStartTime() {
 }
 
 /**
- * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende (ainda sem glifos) e o
- * círculo dá a última volta: cada ponto apaga quando a cabeça chega nele e os glifos que ele solta
- * voam até a face. Com o prisma formado, a abertura segue.
+ * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende (ainda sem glifos), os
+ * pontos apagam enquanto a linha acende no lugar deles e o prisma se forma. Com o prisma formado, a
+ * abertura segue.
  */
 async function assembleFromLoader() {
   const startTime = getSpinnerStartTime()
   const waitMs = LOADER_MIN_SPIN_MS - (performance.now() - startTime)
   if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
   if (!isLoaderActive.value) return
-  assembleStartHead.value = getSpinnerHead((performance.now() - startTime) / 1000)
   isLoaderAssembling.value = true
   // Relógio próprio, e não um tween: o voo começa com o 3D ainda travando o navegador, e um tween
   // contaria esse tempo parado e chegaria ao fim sem mostrar o voo.
@@ -793,9 +788,9 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :assemble-start-head="assembleStartHead" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <AsciiSpinner v-if="isLoaderActive" :dot-opacities="spinnerDotOpacities" />
+      <AsciiSpinner v-if="isLoaderActive" :style="{ opacity: spinnerOpacity }" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <LiquidGlassFilter v-if="rayCardGlass" :id="RAY_CARD_GLASS_ID" v-bind="rayCardGlass" />
@@ -1013,10 +1008,11 @@ onBeforeUnmount(() => {
 .is-scene-ready .landing-veil { opacity: 0; }
 /* Durante o loading em ASCII: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e
    o canvas da cena acende de uma vez quando o prisma começa a nascer dos pontos do círculo (antes de
-   sair do ponto nenhum glifo aparece). O círculo em CSS apaga ponto a ponto (spinnerDotOpacities). */
+   a linha acender nenhum glifo aparece). O círculo em CSS apaga junto (spinnerOpacity). */
 .is-loader-active .landing-veil { opacity: 0; transition: none; }
 .is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
 .is-loader-assembling .landing-stage :deep(.prism-scene) { transition: none; }
+.is-loader-assembling .ascii-spinner { transition: none; }
 
 .landing-topbar {
   position: fixed;

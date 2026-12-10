@@ -268,9 +268,8 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  /** Nascimento do prisma a partir do loading em ASCII (1 = pronto) e a cabeça do loading no começo dele. */
+  /** Nascimento do prisma a partir do loading em ASCII (1 = pronto). */
   private assemble = 1
-  private assembleStartHead = 0
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   /** Distância 3D fixa de cada moeda ao longo do seu raio, calculada uma única vez (nunca se re-empacota). */
   private readonly rayAnchorDistances = composeFixedRayAnchors(this.rays)
@@ -1645,13 +1644,12 @@ export class PrismScene {
   }
 
   /**
-   * Loading da abertura (0..1): cada ponto do círculo solta os seus glifos quando a cabeça do giro,
-   * que estava em `startHead` (em pontos) no começo, chega nele; em 1 cada glifo está em casa.
+   * Loading da abertura (0..1): em 0 o contorno do prisma é uma linha no círculo do loading; ele vira
+   * o triângulo e o miolo acende da borda ao centro. Em 1 cada glifo está em casa.
    */
-  setAssemble(assemble: number, startHead: number) {
-    if (assemble === this.assemble && startHead === this.assembleStartHead) return
+  setAssemble(assemble: number) {
+    if (assemble === this.assemble) return
     this.assemble = assemble
-    this.assembleStartHead = startHead
     this.needsRender = true
     this.requestFrame()
   }
@@ -1731,9 +1729,9 @@ export class PrismScene {
     const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
     this.asciiParticles.uniforms.uAssemble!.value.set(
       this.assemble,
-      this.assembleStartHead,
       triangleHeight * LOADER_RADIUS_RATIO,
       triangleHeight * LOADER_CENTER_DROP_RATIO,
+      triangleHeight,
     )
     this.placeExitImpact(lightAmount)
     this.updateStageEngravings(focus, time, deltaSeconds, pixelRatio)

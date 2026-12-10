@@ -17,9 +17,6 @@ import {
   type SpinnerDotSize,
 } from '~/utils/ascii-loader'
 
-// dotOpacities: na transformação, a opacidade de cada ponto (apaga quando solta os glifos).
-const props = defineProps<{ dotOpacities?: readonly number[] }>()
-
 const SIZES: SpinnerDotSize[] = ['large', 'medium', 'small']
 const INK = 'rgb(206 218 235)'
 /** Largura de cada camada em células: a maior tem 5 × 5. */
@@ -58,7 +55,7 @@ const rootStyle = {
 
 <template>
   <div class="ascii-spinner" :style="rootStyle" aria-hidden="true">
-    <div v-for="(dot, index) in dots" :key="index" class="ascii-spinner-dot" :style="{ '--angle': `${dot.angle}deg`, '--delay': `${dot.delay}s`, opacity: props.dotOpacities?.[index] }">
+    <div v-for="(dot, index) in dots" :key="index" class="ascii-spinner-dot" :style="{ '--angle': `${dot.angle}deg`, '--delay': `${dot.delay}s` }">
       <svg
         v-for="layer in layers"
         :key="layer.size"
