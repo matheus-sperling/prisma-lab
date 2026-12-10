@@ -92,9 +92,9 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
- * Loading em ASCII da abertura: o círculo de pontos vem no HTML e gira só com CSS enquanto o 3D
- * carrega. Com a cena pronta, os pontos viram uma linha de glifos do prisma em ASCII da cena no mesmo
- * círculo, que segue girando, freia enquanto se estica até o contorno do triângulo, e o miolo acende
+ * Loading em ASCII da abertura: o anel de traços vem no HTML e gira só com CSS enquanto o 3D
+ * carrega. Com a cena pronta, os glifos do contorno do prisma em ASCII da cena desenham o mesmo anel,
+ * que segue girando, freia enquanto se estica até o contorno do triângulo, e o miolo acende
  * (assemble de 0 a 1).
  * Começa ligado para já sair do servidor.
  */
@@ -102,7 +102,7 @@ const isLoaderActive = ref(true)
 const isLoaderAssembling = ref(false)
 const assemble = ref(0)
 /** Opacidade do círculo em CSS: tirada do mesmo assemble que o shader lê, para não descolar da linha. */
-/** Onde estava a cabeça do loading (em pontos) no começo da transformação: a linha acende com ela ali. */
+/** Onde estava a cabeça do anel (em voltas) no começo da transformação: a linha acende com ela ali. */
 const assembleStartHead = ref(0)
 const spinnerOpacity = computed(() => isLoaderAssembling.value ? getSpinnerOpacityDuringAssemble(assemble.value) : undefined)
 /**
@@ -650,16 +650,16 @@ function handleSceneReady() {
 
 let assembleFrame = 0
 
-/** Quando o círculo começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
+/** Quando o anel começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
 function getSpinnerStartTime() {
-  const layer = page.value?.querySelector('.ascii-spinner-layer')
-  const startTime = layer?.getAnimations()[0]?.startTime
+  const glyph = page.value?.querySelector('.ascii-spinner-glyph')
+  const startTime = glyph?.getAnimations()[0]?.startTime
   return typeof startTime === 'number' ? startTime : performance.now()
 }
 
 /**
- * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende (ainda sem glifos), os
- * pontos apagam enquanto a linha acende no lugar deles e o prisma se forma. Com o prisma formado, a
+ * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende (ainda sem glifos), o
+ * anel em CSS dá lugar ao mesmo anel desenhado pela cena e o prisma se forma. Com o prisma formado, a
  * abertura segue.
  */
 async function assembleFromLoader() {
@@ -1011,8 +1011,8 @@ onBeforeUnmount(() => {
    achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
 .is-scene-ready .landing-veil { opacity: 0; }
 /* Durante o loading em ASCII: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e
-   o canvas da cena acende de uma vez quando o prisma começa a nascer dos pontos do círculo (antes de
-   a linha acender nenhum glifo aparece). O círculo em CSS apaga junto (spinnerOpacity). */
+   o canvas da cena acende de uma vez quando o prisma começa a nascer do anel (antes de a linha
+   acender nenhum glifo aparece). O anel em CSS apaga junto (spinnerOpacity). */
 .is-loader-active .landing-veil { opacity: 0; transition: none; }
 .is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
 .is-loader-assembling .landing-stage :deep(.prism-scene) { transition: none; }

@@ -5,15 +5,15 @@ import {
   LOADER_ASSEMBLE_SECONDS,
   LOADER_TURN_SECONDS,
   LOADER_CENTER_DROP_RATIO,
-  LOADER_DOT_COUNT,
   LOADER_MAX_FRAME_STEP_MS,
   LOADER_RADIUS_RATIO,
-  SPINNER_DOT_RADIUS_CELLS,
+  LOADER_CELL_PX,
+  LOADER_RING_GLYPH_COUNT,
   composeIntroTriangleHeightCss,
-  composeSpinnerCluster,
-  composeSpinnerKeyframes,
-  getDotSize,
-  getDotWeight,
+  composeRingGlyphs,
+  composeRingKeyframes,
+  getRingOpacity,
+  getRingWeight,
   getIntroTriangleHeight,
   getNextAssembleElapsedMs,
   getSpinnerHead,
@@ -68,49 +68,53 @@ describe('loading em ASCII da abertura: onde o prisma vai acender', () => {
     }
   })
 
-  it('de um notebook para cima, todo ponto do círculo, com o disco maior, fica dentro da face', () => {
+  it('de um notebook para cima, o anel inteiro (com meia célula de traço) fica dentro da face', () => {
     const maxCellPx = Math.max(...Object.values(PRISM_CELL_PX))
     for (const [width, height] of [SCREENS.desktop, SCREENS.wide, [1280, 720]]) {
       const triangleHeight = getIntroTriangleHeight(width, height)
-      const dotReach = triangleHeight * LOADER_RADIUS_RATIO + (SPINNER_DOT_RADIUS_CELLS.large + 0.5) * maxCellPx
-      expect(dotReach).toBeLessThan(triangleHeight / 3)
+      expect(triangleHeight * LOADER_RADIUS_RATIO + maxCellPx / 2).toBeLessThan(triangleHeight / 3)
     }
   })
 })
 
-describe('loading em ASCII da abertura: o círculo de pontos', () => {
-  it('a cabeça dá uma volta por segundo e é o ponto mais forte, caindo pela cauda', () => {
-    expect(getSpinnerHead(1)).toBeCloseTo(LOADER_DOT_COUNT)
-    expect(getDotWeight(0)).toBe(1)
-    for (let behind = 1; behind < LOADER_DOT_COUNT; behind++) expect(getDotWeight(behind)).toBeLessThan(getDotWeight(behind - 1))
-    expect(getDotWeight(LOADER_DOT_COUNT)).toBe(1)
-    expect(getDotWeight(-1)).toBe(getDotWeight(LOADER_DOT_COUNT - 1))
+describe('loading em ASCII da abertura: o anel de traços', () => {
+  it('a cabeça dá uma volta por segundo e é o traço mais forte, apagando pela cauda', () => {
+    expect(getSpinnerHead(1)).toBeCloseTo(1)
+    expect(getRingWeight(0)).toBe(1)
+    for (let step = 1; step < 20; step++) expect(getRingWeight(step / 20)).toBeLessThan(getRingWeight((step - 1) / 20))
+    expect(getRingWeight(1)).toBe(1)
+    expect(getRingOpacity(1)).toBeCloseTo(1)
+    expect(getRingOpacity(0)).toBeCloseTo(0.0625)
   })
 
-  it('a cauda passa pelos três tamanhos, do maior ao menor', () => {
-    const sizes = Array.from({ length: LOADER_DOT_COUNT }, (_, behind) => getDotSize(getDotWeight(behind)))
-    expect(sizes[0]).toBe('large')
-    expect(sizes).toContain('medium')
-    expect(sizes.at(-1)).toBe('small')
+  it('os traços cobrem a volta por igual em dois fios, cada um na tangente arredondada de 45 em 45 graus', () => {
+    const glyphs = composeRingGlyphs()
+    expect(glyphs).toHaveLength(LOADER_RING_GLYPH_COUNT * 2)
+    expect(glyphs[0]).toMatchObject({ turn: 0, x: 0, y: -1, strokeAngle: 0, inset: 0 })
+    expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]).toMatchObject({ turn: 0.25, strokeAngle: 90 })
+    expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]!.x).toBeCloseTo(1)
+    expect(glyphs[LOADER_RING_GLYPH_COUNT / 8]).toMatchObject({ strokeAngle: 45 })
+    expect(glyphs[LOADER_RING_GLYPH_COUNT]).toMatchObject({ turn: 0, inset: 1 })
+    for (const glyph of glyphs) expect([0, 45, 90, 135]).toContain(glyph.strokeAngle)
   })
 
-  it('cada ponto é um disco de glifos ASCII, com `+` só no miolo do maior', () => {
-    const large = composeSpinnerCluster('large')
-    expect(large.filter(glyph => glyph.glyph === '+')).toEqual([expect.objectContaining({ column: 0, row: 0 })])
-    expect(composeSpinnerCluster('medium').every(glyph => glyph.glyph === '.')).toBe(true)
-    expect(composeSpinnerCluster('small')).toHaveLength(1)
-    for (const glyph of large) expect(Math.hypot(glyph.column, glyph.row)).toBeLessThanOrEqual(SPINNER_DOT_RADIUS_CELLS.large)
+  it('cada fio tem mais de um traço por célula da volta, até numa tela larga', () => {
+    const [width, height] = SCREENS.wide
+    const circumference = 2 * Math.PI * getIntroTriangleHeight(width, height) * LOADER_RADIUS_RATIO
+    expect(LOADER_RING_GLYPH_COUNT).toBeGreaterThan(circumference / LOADER_CELL_PX)
   })
 
-  it('em cada degrau da volta só a camada do tamanho certo aparece', () => {
-    const opacities = (size: 'large' | 'medium' | 'small') => [...composeSpinnerKeyframes(size).matchAll(/opacity: ([\d.]+)/g)].map(match => Number(match[1]))
-    const large = opacities('large')
-    const medium = opacities('medium')
-    const small = opacities('small')
-    expect(large[0]).toBe(1)
-    for (let step = 0; step < LOADER_DOT_COUNT; step++) {
-      expect([large[step], medium[step], small[step]].filter(value => value! > 0)).toHaveLength(1)
-    }
+  it('os quadros-chave começam na cabeça acesa e apagam até a ponta da cauda', () => {
+    const opacities = [...composeRingKeyframes().matchAll(/opacity: ([\d.]+)/g)].map(match => Number(match[1]))
+    expect(opacities[0]).toBe(1)
+    for (let index = 1; index < opacities.length; index++) expect(opacities[index]).toBeLessThanOrEqual(opacities[index - 1]!)
+    expect(opacities.at(-1)).toBeLessThan(0.1)
+  })
+
+  it('o shader desenha a linha com a mesma cauda do anel em CSS', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('pow(1.0 - behind, 1.6)')
+    expect(ASCII_PARTICLE_VERTEX).toContain('0.3 + 0.9 * weight')
+    expect(ASCII_PARTICLE_VERTEX).toContain('mix(0.25, 1.0, weight)')
   })
 
   it('o shader do prisma desloca os glifos do loading', () => {
@@ -154,8 +158,6 @@ describe('tempos da transformação em prisma', () => {
     expect(getRingSpin(spinEnd)).toBeCloseTo(getRingSpinTotal())
     expect(getRingSpin(spinEnd) - getRingSpin(spinEnd - step)).toBeLessThan(1e-4)
     expect(getRingSpin(1)).toBe(getRingSpin(spinEnd))
-    // A linha fica um tempo só girando antes de se deformar, para o loading ser reconhecido nela.
-    expect(ASSEMBLE_TIMING.morphStart * LOADER_ASSEMBLE_SECONDS).toBeGreaterThanOrEqual(0.4)
     expect(ASSEMBLE_TIMING.morphLength * LOADER_ASSEMBLE_SECONDS).toBeGreaterThanOrEqual(1)
   })
 

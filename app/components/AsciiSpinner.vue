@@ -1,48 +1,33 @@
 <script setup lang="ts">
-// Círculo de pontos em ASCII da abertura da landing. Vem pronto no HTML do servidor e gira só com
-// CSS (opacidade em degraus, que o navegador anima fora do JavaScript): não trava enquanto o
-// three.js baixa e a cena compila. Cada ponto tem as três camadas de tamanho empilhadas; a
-// animação acende só a do degrau atual. O centro e o raio batem com o prisma da abertura, que
-// depois nasce destes mesmos pontos (uAssemble no shader do prisma). O círculo fica no círculo
-// inscrito do triângulo, para os glifos nascerem exatamente sobre os pontos dentro da face.
+// Loading da abertura da landing: um anel fino de traços ASCII (- / | \) com a cabeça acesa girando
+// e a cauda apagando atrás. Vem pronto no HTML do servidor e gira só com CSS (opacidade de cada
+// traço, que o navegador anima fora do JavaScript): não trava enquanto o three.js baixa e a cena
+// compila. O centro e o raio são os do círculo inscrito do prisma da abertura. Cada traço cai numa
+// célula de uma grade, como os glifos da cena, o que dá o mesmo anel facetado em dois fios; quando a
+// cena fica pronta, os glifos do contorno do prisma desenham este anel e o esticam até o triângulo
+// (uAssemble no shader do prisma).
 import {
   LOADER_CELL_PX,
   LOADER_CENTER_DROP_RATIO,
-  LOADER_DOT_COUNT,
   LOADER_RADIUS_RATIO,
+  LOADER_RING_INK,
   LOADER_TURN_SECONDS,
   composeIntroTriangleHeightCss,
-  composeSpinnerCluster,
-  composeSpinnerKeyframes,
-  type SpinnerDotSize,
+  composeRingGlyphs,
+  composeRingKeyframes,
 } from '~/utils/ascii-loader'
 
-const SIZES: SpinnerDotSize[] = ['large', 'medium', 'small']
-const INK = 'rgb(206 218 235)'
-/** Largura de cada camada em células: a maior tem 5 × 5. */
-const LAYER_CELLS = 5
+// A cabeça do shader brilha 1.2 × a tinta, o que satura perto do branco; a cauda apaga pela opacidade.
+const INK = `rgb(${LOADER_RING_INK.map(channel => Math.min(255, Math.round(channel * 1.2 * 255))).join(' ')})`
 
-const layers = SIZES.map(size => ({
-  size,
-  glyphs: composeSpinnerCluster(size).map(glyph => ({
-    ...glyph,
-    x: (glyph.column + LAYER_CELLS / 2) * LOADER_CELL_PX,
-    y: (glyph.row + LAYER_CELLS / 2) * LOADER_CELL_PX,
-  })),
+const glyphs = composeRingGlyphs().map(glyph => ({
+  ...glyph,
+  // O traço é a cabeça quando a volta passa pela sua fração dela.
+  delay: (glyph.turn - 1) * LOADER_TURN_SECONDS,
 }))
-const dots = Array.from({ length: LOADER_DOT_COUNT }, (_, index) => ({
-  angle: (index / LOADER_DOT_COUNT) * 360,
-  // O ponto `index` é a cabeça no degrau `index` de cada volta (sentido horário a partir do topo).
-  delay: (index / LOADER_DOT_COUNT - 1) * LOADER_TURN_SECONDS,
-}))
-const layerSize = LAYER_CELLS * LOADER_CELL_PX
-const plusHalf = LOADER_CELL_PX * 0.36
 
 useHead({
-  style: [{
-    key: 'ascii-spinner-keyframes',
-    innerHTML: SIZES.map(size => `@keyframes ascii-spinner-${size} { ${composeSpinnerKeyframes(size)} }`).join('\n'),
-  }],
+  style: [{ key: 'ascii-spinner-keyframes', innerHTML: `@keyframes ascii-spinner-tail { ${composeRingKeyframes()} }` }],
 })
 
 const rootStyle = {
@@ -50,54 +35,44 @@ const rootStyle = {
   '--radius': `calc(var(--triangle-height) * ${LOADER_RADIUS_RATIO})`,
   '--center-drop': `calc(var(--triangle-height) * ${LOADER_CENTER_DROP_RATIO.toFixed(5)})`,
   '--turn': `${LOADER_TURN_SECONDS}s`,
+  '--cell': `${LOADER_CELL_PX}px`,
+  // Traço do glifo de linha do shader: meio-comprimento 0,36 e espessura ~0,07 da célula.
+  '--stroke-length': `${(LOADER_CELL_PX * 0.72).toFixed(2)}px`,
+  '--stroke-width': `${(LOADER_CELL_PX * 0.14).toFixed(2)}px`,
+  '--ink': INK,
 }
 </script>
 
 <template>
   <div class="ascii-spinner" :style="rootStyle" aria-hidden="true">
-    <div v-for="(dot, index) in dots" :key="index" class="ascii-spinner-dot" :style="{ '--angle': `${dot.angle}deg`, '--delay': `${dot.delay}s` }">
-      <svg
-        v-for="layer in layers"
-        :key="layer.size"
-        class="ascii-spinner-layer"
-        :class="`is-${layer.size}`"
-        :width="layerSize"
-        :height="layerSize"
-        :viewBox="`0 0 ${layerSize} ${layerSize}`"
-      >
-        <template v-for="glyph in layer.glyphs" :key="`${glyph.column}:${glyph.row}`">
-          <path
-            v-if="glyph.glyph === '+'"
-            :d="`M${glyph.x - plusHalf} ${glyph.y}h${plusHalf * 2}M${glyph.x} ${glyph.y - plusHalf}v${plusHalf * 2}`"
-            :stroke="INK"
-            :stroke-width="LOADER_CELL_PX * 0.13"
-          />
-          <circle v-else :cx="glyph.x" :cy="glyph.y" :r="LOADER_CELL_PX * (0.07 + 0.27 * glyph.size)" :fill="INK" />
-        </template>
-      </svg>
-    </div>
+    <span
+      v-for="(glyph, index) in glyphs"
+      :key="index"
+      class="ascii-spinner-glyph"
+      :style="{ '--x': glyph.x.toFixed(5), '--y': glyph.y.toFixed(5), '--inset': glyph.inset, '--stroke-angle': `${glyph.strokeAngle}deg`, '--delay': `${glyph.delay}s` }"
+    />
   </div>
 </template>
 
 <style scoped>
 .ascii-spinner { position: absolute; inset: 0; pointer-events: none; transition: opacity .3s ease; }
-.ascii-spinner-dot {
+.ascii-spinner-glyph {
   position: absolute;
   left: 50%;
   top: calc(50% + var(--center-drop));
-  translate: -50% -50%;
-  transform: rotate(var(--angle)) translateY(calc(-1 * var(--radius))) rotate(calc(-1 * var(--angle)));
-}
-.ascii-spinner-layer {
-  display: block;
+  width: var(--stroke-length);
+  height: var(--stroke-width);
+  border-radius: var(--stroke-width);
+  background: var(--ink);
+  --strand: calc(var(--radius) - var(--inset) * var(--cell));
+  /* Sem round() (navegador antigo) o traço fica no círculo exato; com ele, na célula da grade. */
+  translate: calc(-50% + var(--strand) * var(--x)) calc(-50% + var(--strand) * var(--y));
+  translate: calc(-50% + round(nearest, var(--strand) * var(--x), var(--cell))) calc(-50% + round(nearest, var(--strand) * var(--y), var(--cell)));
+  rotate: var(--stroke-angle);
   opacity: 0;
   will-change: opacity;
-  animation: var(--turn) step-end var(--delay) infinite both;
+  animation: ascii-spinner-tail var(--turn) linear var(--delay) infinite both;
 }
-.ascii-spinner-layer + .ascii-spinner-layer { position: absolute; inset: 0; }
-.ascii-spinner-layer.is-large { animation-name: ascii-spinner-large; }
-.ascii-spinner-layer.is-medium { animation-name: ascii-spinner-medium; }
-.ascii-spinner-layer.is-small { animation-name: ascii-spinner-small; }
 @media (prefers-reduced-motion: reduce) {
   .ascii-spinner { display: none; }
 }

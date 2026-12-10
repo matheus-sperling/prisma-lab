@@ -1,17 +1,16 @@
 // Loading da abertura da landing, sempre em ASCII. Duas metades que precisam bater:
-// - o círculo de pontos girando é HTML e CSS que vem pronto do servidor (AsciiSpinner.vue). O
-//   navegador o anima sozinho, sem depender do JavaScript, que fica preso baixando e montando o 3D;
-// - quando a cena fica pronta, os pontos se fundem numa linha fina de glifos do próprio prisma em
-//   ASCII da cena (shader ASCII_PARTICLE_VERTEX), no mesmo círculo, que segue girando com a cabeça
-//   acesa e a cauda apagando como o loading. Ela freia enquanto se estica até virar o contorno do
-//   triângulo, e o brilho da cauda se iguala. Dali o miolo acende numa onda que corre da borda para
-//   o centro, já com os reflexos e traços do cromo. O círculo é o inscrito do triângulo: a linha só
-//   cresce para fora até encostar nas bordas.
+// - o loading é um anel fino de traços ASCII (- / | \) com a cabeça acesa girando e a cauda
+//   apagando atrás. É HTML e CSS que vem pronto do servidor (AsciiSpinner.vue): o navegador o anima
+//   sozinho, sem depender do JavaScript, que fica preso baixando e montando o 3D;
+// - quando a cena fica pronta, o mesmo anel passa a ser desenhado pelos glifos do contorno do
+//   próprio prisma em ASCII da cena (shader ASCII_PARTICLE_VERTEX), no mesmo raio, cabeça e giro.
+//   Ele freia enquanto se estica até virar o contorno do triângulo, e o brilho da cauda se iguala.
+//   Dali o miolo acende numa onda que corre da borda para o centro, já com os reflexos e traços do
+//   cromo. O anel é o inscrito do triângulo: a linha só cresce para fora até encostar nas bordas.
 // Aqui ficam as contas que os dois lados usam iguais. Sem DOM nem three.js, para rodar no Vitest.
 import { PRISM_DEPTH, PRISM_HEIGHT, INTRO_CAMERA_POSE, MAX_FOV, REFERENCE_ASPECT } from './prism-scene/model'
 
-export const LOADER_DOT_COUNT = 12
-/** Uma volta por segundo, como um spinner comum: a cabeça pula de ponto em ponto. */
+/** Uma volta por segundo, como um spinner comum. */
 export const LOADER_TURN_SECONDS = 1
 /** O loading gira pelo menos isto antes de virar prisma, mesmo com a cena pronta antes. */
 export const LOADER_MIN_SPIN_MS = 1000
@@ -19,8 +18,8 @@ export const LOADER_MIN_SPIN_MS = 1000
 export const LOADER_ASSEMBLE_SECONDS = 2.6
 /**
  * Tempos da transformação, em frações dela (o shader lê estes valores):
- * - ringIn: os pontos do loading em CSS apagam enquanto a linha de glifos acende no mesmo círculo;
- *   até morphStart ela é só o círculo girando, para o olho reconhecer o loading nela;
+ * - ringIn: o anel em CSS dá lugar ao mesmo anel desenhado pelos glifos da cena (troca rápida, os
+ *   dois iguais); até morphStart ele só gira;
  * - morphStart/morphLength: a linha se deforma, toda junta, do círculo até o contorno do triângulo,
  *   freando o giro até parar no fim (getRingSpin);
  * - fillStart/fillSpread: o miolo acende da borda (em fillStart) até o centro (fillStart + fillSpread),
@@ -28,11 +27,11 @@ export const LOADER_ASSEMBLE_SECONDS = 2.6
  * O glifo do centro termina de acender até o fim (1).
  */
 export const ASSEMBLE_TIMING = {
-  ringIn: 0.1,
-  morphStart: 0.2,
-  morphLength: 0.42,
-  fillStart: 0.64,
-  fillSpread: 0.25,
+  ringIn: 0.06,
+  morphStart: 0.06,
+  morphLength: 0.46,
+  fillStart: 0.56,
+  fillSpread: 0.3,
   fillFade: 0.1,
 } as const
 /**
@@ -40,11 +39,7 @@ export const ASSEMBLE_TIMING = {
  * avança o voo no máximo isto, para um quadro atrasado não pular a transformação inteira.
  */
 export const LOADER_MAX_FRAME_STEP_MS = 1000 / 30
-/**
- * Raio do círculo em fração da altura do triângulo da abertura. Com o disco do ponto maior, cabe no
- * círculo inscrito do triângulo (raio de 1/3 da altura) de um notebook para cima. No celular o
- * triângulo é menor que o próprio loading: ali o glifo é puxado para dentro da face no voo.
- */
+/** Raio do anel em fração da altura do triângulo da abertura: folgado dentro do inscrito (1/3). */
 export const LOADER_RADIUS_RATIO = 0.22
 /**
  * Quanto o centro do círculo fica abaixo do meio da tela, em fração da altura do triângulo: a câmera
@@ -52,44 +47,58 @@ export const LOADER_RADIUS_RATIO = 0.22
  * inscrito fica 1/6 da altura abaixo disso.
  */
 export const LOADER_CENTER_DROP_RATIO = 1 / 6
-/** Lado da célula dos glifos do círculo em CSS (a cena usa de 7 a 10 px). */
+/** Lado da célula dos glifos do anel em CSS (a cena usa de 7 a 10 px). */
 export const LOADER_CELL_PX = 8
+/**
+ * Quantos traços formam cada fio do anel em CSS: mais de um por célula da volta até numa tela larga.
+ * Os que caem na mesma célula se sobrepõem, como no shader.
+ */
+export const LOADER_RING_GLYPH_COUNT = 96
+/**
+ * Fios do anel, em células para dentro do raio: o contorno do prisma tem duas células de espessura,
+ * e o shader encolhe essa faixa junto com o anel, o que dá dois fios colados.
+ */
+export const LOADER_RING_STRAND_INSETS = [0, 1] as const
+/** Tinta da linha do anel (a mesma do shader, vec3(0.84, 0.88, 0.94)). */
+export const LOADER_RING_INK: readonly [number, number, number] = [0.84, 0.88, 0.94]
 
-export type SpinnerDotSize = 'large' | 'medium' | 'small'
-/** Raio de cada tamanho de ponto em células (o shader usa os mesmos). */
-export const SPINNER_DOT_RADIUS_CELLS: Record<SpinnerDotSize, number> = { large: 2.24, medium: 1.42, small: 0.5 }
-
-/** Peso do ponto: 1 na cabeça, caindo pela cauda em 12 degraus. */
-export function getDotWeight(stepsBehind: number): number {
-  const behind = ((Math.floor(stepsBehind) % LOADER_DOT_COUNT) + LOADER_DOT_COUNT) % LOADER_DOT_COUNT
-  return (1 - behind / LOADER_DOT_COUNT) ** 1.6
+/**
+ * Peso de um traço do anel que está `behind` voltas atrás da cabeça (0 a 1): 1 na cabeça, caindo
+ * pela cauda. O shader usa a mesma curva.
+ */
+export function getRingWeight(behind: number): number {
+  const fraction = ((behind % 1) + 1) % 1
+  return (1 - fraction) ** 1.6
 }
 
-export function getDotSize(weight: number): SpinnerDotSize {
-  return weight > 0.6 ? 'large' : weight > 0.25 ? 'medium' : 'small'
+/**
+ * Opacidade relativa do traço com esse peso, a mesma que o shader dá à linha: transparência
+ * mix(0.25, 1, peso) vezes brilho 0.3 + 0.9 × peso, dividida pelo brilho da cabeça (1.2).
+ */
+export function getRingOpacity(weight: number): number {
+  return (0.25 + 0.75 * weight) * (0.3 + 0.9 * weight) / 1.2
 }
 
-/** Brilho da tinta do glifo do ponto (mesma escala do vLevel do shader). */
-export function getDotLevel(weight: number): number {
-  return 0.35 + 0.95 * weight
+export interface RingGlyph {
+  /** Fração da volta (0 a 1), no sentido horário a partir do topo: o traço é a cabeça nela. */
+  turn: number
+  /** Direção da casa a partir do centro, em coordenadas de tela (y para baixo). */
+  x: number
+  y: number
+  /** Direção do traço, a tangente do anel arredondada de 45 em 45 graus como no shader. */
+  strokeAngle: number
+  /** Quantas células para dentro do raio fica o fio deste traço. */
+  inset: number
 }
 
-export interface SpinnerGlyph { column: number; row: number; glyph: '.' | '+'; size: number }
-
-/** Glifos de um ponto do círculo: um disco de células com `+` no centro do maior. */
-export function composeSpinnerCluster(size: SpinnerDotSize): SpinnerGlyph[] {
-  const radius = SPINNER_DOT_RADIUS_CELLS[size]
-  const reach = Math.floor(radius)
-  const weight = size === 'large' ? 1 : size === 'medium' ? 0.45 : 0.15
-  const glyphs: SpinnerGlyph[] = []
-  for (let row = -reach; row <= reach; row++) {
-    for (let column = -reach; column <= reach; column++) {
-      if (column * column + row * row > radius * radius) continue
-      const isCore = size === 'large' && column === 0 && row === 0
-      glyphs.push({ column, row, glyph: isCore ? '+' : '.', size: 0.2 + 0.6 * weight })
-    }
-  }
-  return glyphs
+/** Traços do anel: cada fio com os seus igualmente espaçados. */
+export function composeRingGlyphs(): RingGlyph[] {
+  return LOADER_RING_STRAND_INSETS.flatMap(inset => Array.from({ length: LOADER_RING_GLYPH_COUNT }, (_, index) => {
+    const turn = index / LOADER_RING_GLYPH_COUNT
+    const angle = turn * 360
+    const radians = turn * 2 * Math.PI
+    return { turn, x: Math.sin(radians), y: -Math.cos(radians), strokeAngle: (Math.round(angle / 45) * 45) % 180, inset }
+  }))
 }
 
 /**
@@ -123,27 +132,23 @@ export function getIntroTriangleHeight(width: number, height: number): number {
   return Math.max(ratios.cappedHeight * height, Math.min(ratios.landscapeHeight * height, ratios.portraitWidth * width))
 }
 
-/** Posição da cabeça do spinner, em pontos, após `elapsedSeconds` da animação CSS. */
+/** Posição da cabeça do anel, em voltas a partir do topo, após `elapsedSeconds` da animação CSS. */
 export function getSpinnerHead(elapsedSeconds: number): number {
   const elapsed = Number.isFinite(elapsedSeconds) ? Math.max(0, elapsedSeconds) : 0
-  return (elapsed / LOADER_TURN_SECONDS) * LOADER_DOT_COUNT
+  return elapsed / LOADER_TURN_SECONDS
 }
 
 /**
- * Quadros-chave CSS de um tamanho de ponto ao longo de uma volta: em cada degrau o ponto mostra
- * só a camada do seu tamanho, com a opacidade do seu brilho (relativa à cabeça).
+ * Quadros-chave CSS da opacidade de um traço ao longo de uma volta: em 0% ele é a cabeça, e a
+ * cauda apaga até 100%. Cada traço roda com um atraso igual à sua fração da volta.
  */
-export function composeSpinnerKeyframes(size: SpinnerDotSize): string {
-  const stops: string[] = []
-  for (let behind = 0; behind < LOADER_DOT_COUNT; behind++) {
-    const weight = getDotWeight(behind)
-    const opacity = getDotSize(weight) === size ? getDotLevel(weight) / getDotLevel(1) : 0
-    stops.push(`${(behind / LOADER_DOT_COUNT * 100).toFixed(3)}% { opacity: ${opacity.toFixed(3)} }`)
-  }
-  const lastWeight = getDotWeight(LOADER_DOT_COUNT - 1)
-  const lastOpacity = getDotSize(lastWeight) === size ? getDotLevel(lastWeight) / getDotLevel(1) : 0
-  stops.push(`100% { opacity: ${lastOpacity.toFixed(3)} }`)
-  return stops.join(' ')
+export function composeRingKeyframes(): string {
+  const stopCount = 24
+  return Array.from({ length: stopCount + 1 }, (_, index) => {
+    const behind = index / stopCount
+    const opacity = getRingOpacity(index === stopCount ? getRingWeight(0.9999) : getRingWeight(behind))
+    return `${(behind * 100).toFixed(3)}% { opacity: ${opacity.toFixed(3)} }`
+  }).join(' ')
 }
 
 /** Tempo do voo depois de um quadro de deltaMs, com o passo limitado a LOADER_MAX_FRAME_STEP_MS. */
