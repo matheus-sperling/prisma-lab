@@ -62,7 +62,7 @@ async function openMarket(symbol: string) {
     <section class="panel">
       <div class="panel-header">
         <h2>Últimas ordens demo</h2>
-        <NuxtLink to="/operacoes#historico" class="text-link">Ver histórico <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+        <NuxtLink to="/operacoes#historico" class="text-link">Ver histórico</NuxtLink>
       </div>
       <OrderTable :limit="5" />
     </section>
@@ -73,7 +73,7 @@ async function openMarket(symbol: string) {
             <h2>Carteira de pesquisa</h2>
             <p>Primeiros ativos da seleção por liquidez e frequência.</p>
           </div>
-          <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink to="/carteira" class="text-link">Ver os 40 ativos</NuxtLink>
         </div>
         <div class="table-wrapper">
           <table class="data-table responsive-table" role="table" aria-label="Resumo da carteira de pesquisa" data-rows="simple">
@@ -109,7 +109,7 @@ async function openMarket(symbol: string) {
             </tbody>
           </table>
         </div>
-        <div class="table-footer"><span>Fonte das cotações · Binance Spot</span></div>
+        <div class="table-footer"><span class="inline-facts"><span>Fonte das cotações</span><span>Binance Spot</span></span></div>
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -131,7 +131,7 @@ async function openMarket(symbol: string) {
           <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-radio" /></span>
           <h3>Nenhum sinal registrado</h3>
           <p>Os sinais e seus motivos aparecem quando um experimento começa a avaliar as regras da estratégia.</p>
-          <NuxtLink to="/estrategias" class="text-link">Explorar estratégias <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink to="/estrategias" class="text-link">Explorar estratégias</NuxtLink>
         </div>
         <div v-if="state" class="table-footer">
           <span>{{ state?.settings.isTradingEnabled ? 'Envio demo habilitado' : 'Envio demo suspenso' }}</span>

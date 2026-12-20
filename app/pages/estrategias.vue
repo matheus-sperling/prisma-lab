@@ -116,12 +116,9 @@ async function save() {
     <LoadingSkeleton v-else-if="!state" variant="cards" :quantity="3" class="strategy-grid" label="Carregando estratégias…" />
     <ul v-else-if="strategies.length" class="strategy-grid" aria-label="Estratégias salvas">
       <li v-for="row in strategies" :key="row.id" class="panel strategy-card">
-        <div class="strategy-card-top">
-          <span class="strategy-monogram" aria-hidden="true"><UIcon name="i-lucide-workflow" /></span>
-          <div class="strategy-meta">
-            <span class="tag">v{{ row.currentVersion }}</span>
-            <span class="tag">Velas de {{ row.definition.interval }}</span>
-          </div>
+        <div class="strategy-meta">
+          <span class="tag">v{{ row.currentVersion }}</span>
+          <span class="tag">Velas de {{ row.definition.interval }}</span>
         </div>
         <div class="strategy-summary">
           <h2>{{ row.name }}</h2>
@@ -136,8 +133,7 @@ async function save() {
             :to="{ path: '/backtests', query: { strategy: row.id } }"
             color="primary"
             variant="soft"
-            size="sm"
-            trailing-icon="i-lucide-arrow-right">{{ canManage ? 'Testar estratégia' : 'Ver testes históricos' }}</UButton>
+            size="sm">{{ canManage ? 'Testar estratégia' : 'Ver testes históricos' }}</UButton>
         </div>
       </li>
     </ul>
@@ -149,7 +145,7 @@ async function save() {
     <div v-if="strategies.length" class="notice">
       <UIcon name="i-lucide-git-branch" aria-hidden="true" />
       <p class="notice-message">Cada alteração gera uma versão. Os testes guardam as regras usadas no momento da criação.</p>
-      <NuxtLink to="/metodologia#sinais" class="text-link">Como os sinais são calculados <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+      <NuxtLink to="/metodologia#sinais" class="text-link">Como os sinais são calculados</NuxtLink>
     </div>
   </div>
 </template>
@@ -164,20 +160,7 @@ async function save() {
 .strategy-rules > .help { margin-bottom: .8rem; padding-inline-start: 2.3rem; }
 .strategy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .strategy-card { display: flex; flex-direction: column; gap: .9rem; padding: 1.25rem var(--panel-gap) 1rem; }
-.strategy-card-top { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.strategy-monogram {
-  display: inline-grid;
-  place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  border: 1px solid var(--accent-line);
-  border-radius: .75rem;
-  background: radial-gradient(circle at 30% 20%, rgb(var(--accent-rgb) / .2), transparent 70%), var(--elevated-panel);
-  color: var(--accent);
-  font-size: 1.125rem;
-  font-weight: 620;
-}
-.strategy-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
+.strategy-meta { display: flex; flex-wrap: wrap; gap: .35rem; }
 .strategy-summary { min-width: 0; overflow-wrap: anywhere; }
 .strategy-summary h2 { font-size: 1.0625rem; }
 .strategy-summary p { margin-top: .35rem; }

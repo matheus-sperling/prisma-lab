@@ -139,7 +139,7 @@ async function close() {
     <div v-if="state && !state.settings.hasDemoCredentials" class="notice">
       <UIcon name="i-lucide-unplug" aria-hidden="true" />
       <span class="notice-message">A conta Binance Demo precisa estar conectada para enviar ordens.</span>
-      <NuxtLink v-if="canManage" to="/configuracoes#conexao" class="text-link">Configurar conexão <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+      <NuxtLink v-if="canManage" to="/configuracoes#conexao" class="text-link">Configurar conexão</NuxtLink>
     </div>
     <div v-if="state?.settings.lastWorkerError" class="notice notice-error" role="status">
       <UIcon name="i-lucide-triangle-alert" aria-hidden="true" />
@@ -165,13 +165,13 @@ async function close() {
           </div>
           <div class="allocation-preview">
             <div><span>Reserva por ativo</span><strong>{{ formatMoney(Number(budget) / 40) }} <small>USDT</small></strong></div>
-            <p>40 partes iguais · Sem alavancagem</p>
+            <p class="inline-facts"><span>40 partes iguais</span><span>Sem alavancagem</span></p>
           </div>
         </div>
         <div class="section-actions">
           <div class="help creation-status" role="status">
             <p>{{ isCreationBlocked?.message ?? creationHint }}</p>
-            <NuxtLink v-if="isCreationBlocked?.to" :to="isCreationBlocked.to" class="text-link">{{ isCreationBlocked.linkLabel }} <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+            <NuxtLink v-if="isCreationBlocked?.to" :to="isCreationBlocked.to" class="text-link">{{ isCreationBlocked.linkLabel }}</NuxtLink>
           </div>
           <UButton type="button" color="neutral" variant="outline" :disabled="isBusy" @click="closeCreation">Cancelar</UButton>
           <UButton type="submit" :loading="isBusy" :disabled="!state || Boolean(isCreationBlocked)" icon="i-lucide-play">Reservar capital e iniciar</UButton>
@@ -224,7 +224,7 @@ async function close() {
           <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-flask-conical" /></span>
           <h3>Nenhum experimento demo</h3>
           <p>{{ canManage ? 'Conecte a Binance Demo e escolha uma estratégia para começar. Cada teste tem um orçamento próprio, dividido entre os 40 ativos.' : 'Os experimentos e suas posições aparecerão aqui quando o laboratório começar a operar na Demo.' }}</p>
-          <NuxtLink to="/backtests" class="text-link">Explorar testes históricos <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink to="/backtests" class="text-link">Explorar testes históricos</NuxtLink>
         </div>
       </section>
 

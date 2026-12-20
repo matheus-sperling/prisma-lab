@@ -874,7 +874,7 @@ onBeforeUnmount(() => {
 
     <header class="landing-topbar" :style="{ opacity: 1 - doorReveal, visibility: doorReveal >= 1 ? 'hidden' : undefined }">
       <LabBrand />
-      <UButton v-if="loggedIn" to="/painel" size="md" trailing-icon="i-lucide-arrow-right" data-scramble-hover><span data-scramble-label>Abrir o laboratório</span></UButton>
+      <UButton v-if="loggedIn" to="/painel" size="md" data-scramble-hover><span data-scramble-label>Abrir o laboratório</span></UButton>
       <!-- No celular vai para a página de login: o pulo de rolagem até o fim da landing deixava o Chrome
            com a barra de endereço desatualizada e a página descida até o primeiro toque. -->
       <UButton v-else :to="isNarrow ? '/entrar' : '#porta'" size="md" color="neutral" variant="outline" data-scramble-hover><span data-scramble-label>Pular introdução</span></UButton>
@@ -976,7 +976,7 @@ onBeforeUnmount(() => {
       <!-- Fim do voo: a tela de login de sempre, com o tecido de candles surgindo por trás. -->
       <section :id="door.id" class="landing-stop landing-door" :class="{ 'is-active': activeStop === STOP_COUNT - 1 }" :style="{ '--door-reveal': doorReveal }" aria-label="Entrar no laboratório">
         <AccessScreen v-if="hasDoor" :title="door.title" :description="door.text" :is-fabric-paused="!isDoorNear" is-embedded>
-          <UButton v-if="loggedIn" to="/painel" size="lg" block trailing-icon="i-lucide-arrow-right">Abrir o laboratório</UButton>
+          <UButton v-if="loggedIn" to="/painel" size="lg" block>Abrir o laboratório</UButton>
           <GoogleSignInButton v-else to="/api/auth/google" />
         </AccessScreen>
       </section>

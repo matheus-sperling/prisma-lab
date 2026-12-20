@@ -8,7 +8,7 @@ const route = useRoute()
 const isMenuOpen = ref(false)
 const groups = NAVIGATION_GROUPS
 useSurfaceLight()
-const pageTitle = computed(() => getNavigationSection(route.path).label || 'Prisma Lab')
+const pageTitle = computed(() => getNavigationLabel(route.path) || 'Prisma Lab')
 useHead({ title: () => `${pageTitle.value} · Prisma Lab` })
 
 const statusLabel = computed(() => ({
@@ -139,8 +139,8 @@ async function signOut() {
         <slot />
       </main>
       <footer class="app-footer">
-        <span>Prisma Lab · Pesquisa com dados Binance</span>
-        <span>Horário de Cuiabá · USDT</span>
+        <span class="inline-facts"><span>Prisma Lab</span><span>Pesquisa com dados Binance</span></span>
+        <span class="inline-facts"><span>Horário de Cuiabá</span><span>USDT</span></span>
       </footer>
     </div>
   </div>

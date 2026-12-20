@@ -145,7 +145,7 @@ async function showScheduler() {
     <span class="empty-icon" aria-hidden="true"><UIcon name="i-lucide-lock-keyhole" /></span>
     <h2>Acesso de leitura</h2>
     <p>Avaliadores acompanham a pesquisa sem alterar o laboratório. Você pode consultar a carteira, os testes e as operações.</p>
-    <NuxtLink to="/painel" class="text-link">Voltar para a visão geral <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+    <NuxtLink to="/painel" class="text-link">Voltar para a visão geral</NuxtLink>
   </section>
   <div v-else ref="content" class="detail-layout">
     <SectionNavigation :sections="sections" />
@@ -240,7 +240,7 @@ async function showScheduler() {
             <UButton color="primary" variant="soft" size="sm" :loading="pendingAction === 'connection'" :disabled="Boolean(pendingAction) || !state.settings.hasDemoCredentials" icon="i-lucide-plug" @click="connect">Validar conexão</UButton>
           </div>
           <div v-if="connection">
-            <p class="compact-info" role="status"><UIcon name="i-lucide-circle-check" aria-hidden="true" />Conta Demo validada · Permissão Spot {{ connection.canTrade ? 'ativa' : 'indisponível' }}</p>
+            <p class="compact-info" role="status"><UIcon name="i-lucide-circle-check" aria-hidden="true" /><span class="inline-facts"><span>Conta Demo validada</span><span>Permissão Spot {{ connection.canTrade ? 'ativa' : 'indisponível' }}</span></span></p>
             <dl class="detail-list mt-3">
               <div v-for="balance in connection.balances.slice(0, 12)" :key="balance.asset" class="detail-row"><dt>{{ balance.asset }}</dt><dd>{{ formatMoney(balance.free, 6) }} <small class="muted">disponível</small></dd></div>
             </dl>

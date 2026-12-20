@@ -136,7 +136,7 @@ const isProcessing = (backtest: BacktestSummary) => ['queued', 'running'].includ
 
 <template>
   <PageTitle title="Testes históricos" description="Compare estratégias usando a mesma carteira de 40 ativos, com custos e períodos explícitos.">
-    <NuxtLink to="/metodologia#backtests" class="text-link">Metodologia dos testes <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+    <NuxtLink to="/metodologia#backtests" class="text-link">Metodologia dos testes</NuxtLink>
   </PageTitle>
   <div class="page-stack">
     <section v-if="canManage" class="panel">
@@ -180,7 +180,7 @@ const isProcessing = (backtest: BacktestSummary) => ['queued', 'running'].includ
           </details>
         </div>
         <div class="section-actions">
-          <NuxtLink v-if="!state?.strategies.length" to="/estrategias" class="text-link mr-auto">Criar uma estratégia <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+          <NuxtLink v-if="!state?.strategies.length" to="/estrategias" class="text-link mr-auto">Criar uma estratégia</NuxtLink>
           <p v-else class="help">Escolha até 180 dias completos. As ordens são simuladas na abertura da vela seguinte ao sinal.</p>
           <UButton type="submit" icon="i-lucide-play" :loading="isBusy" :disabled="!selectedVersion">Executar backtest</UButton>
         </div>
@@ -250,7 +250,7 @@ const isProcessing = (backtest: BacktestSummary) => ['queued', 'running'].includ
                   type="button"
                   class="text-link"
                   :aria-current="selectedId === backtest.id ? 'true' : undefined"
-                  @click="open(backtest.id)">{{ backtest.status === 'completed' ? 'Ver resultado' : 'Ver status' }} <span class="sr-only">de {{ backtest.definition.name }}</span><UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></button>
+                  @click="open(backtest.id)">{{ backtest.status === 'completed' ? 'Ver resultado' : 'Ver status' }} <span class="sr-only">de {{ backtest.definition.name }}</span></button>
               </td>
             </tr>
           </tbody>
@@ -271,7 +271,7 @@ const isProcessing = (backtest: BacktestSummary) => ['queued', 'running'].includ
         <div class="result-header">
           <div>
             <h2>{{ selectedBacktest.definition.name }}</h2>
-            <p class="help">{{ backtestDate.format(selectedBacktest.options.startTime) }} a {{ backtestDate.format(selectedBacktest.options.endTime) }} (UTC) · Velas de {{ selectedBacktest.definition.interval }} · Custos incluídos</p>
+            <p class="help inline-facts"><span>{{ backtestDate.format(selectedBacktest.options.startTime) }} a {{ backtestDate.format(selectedBacktest.options.endTime) }} (UTC)</span><span>Velas de {{ selectedBacktest.definition.interval }}</span><span>Custos incluídos</span></p>
           </div>
           <div class="result-exports">
             <UButton :to="`/api/lab/backtests/${selectedId}/export?format=csv`" external color="neutral" variant="outline" size="sm" icon="i-lucide-download">Operações CSV</UButton>

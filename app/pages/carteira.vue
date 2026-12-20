@@ -133,8 +133,8 @@ async function openMarket(symbol: string) {
         <button type="button" class="text-link" @click="reset">Limpar filtros</button>
       </div>
       <div class="table-footer">
-        <span>Ranking da pesquisa · Volume acumulado × aparições ÷ 7</span>
-        <NuxtLink to="/metodologia#universo" class="text-link">Como a carteira foi selecionada <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></NuxtLink>
+        <span class="inline-facts"><span>Ranking da pesquisa</span><span>Volume acumulado × aparições ÷ 7</span></span>
+        <NuxtLink to="/metodologia#universo" class="text-link">Como a carteira foi selecionada</NuxtLink>
       </div>
     </section>
   </div>

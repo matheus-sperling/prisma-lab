@@ -36,7 +36,6 @@ onBeforeUnmount(() => {
       <span class="access-border" aria-hidden="true" />
       <LabBrand />
       <div class="access-header">
-        <p class="access-eyebrow">Laboratório de estratégias cripto</p>
         <component :is="isEmbedded ? 'h2' : 'h1'" class="access-title">{{ title }}</component>
         <p v-if="description" class="access-description">{{ description }}</p>
       </div>
@@ -46,9 +45,7 @@ onBeforeUnmount(() => {
     </main>
     <footer class="access-footer">
       <span>Binance Spot</span>
-      <span aria-hidden="true">·</span>
       <span>Ambiente Demo</span>
-      <span aria-hidden="true">·</span>
       <span>Pesquisa acadêmica</span>
     </footer>
   </div>
@@ -170,13 +167,6 @@ onBeforeUnmount(() => {
 .access-card > :not(.access-border) { position: relative; z-index: 1; }
 
 .access-header { display: grid; gap: .75rem; }
-.access-eyebrow {
-  color: var(--accent);
-  font-size: .75rem;
-  font-weight: 620;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
 .access-card .access-title { font-size: 2.125rem; font-weight: 600; line-height: 1.1; letter-spacing: -.04em; text-wrap: balance; }
 .access-description { color: var(--muted); font-size: .9375rem; max-width: 36ch; }
 
@@ -188,7 +178,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: .25rem .6rem;
+  gap: .25rem 1.25rem;
   padding-top: 1.5rem;
   color: var(--dimmed);
   font-size: .75rem;

@@ -46,7 +46,7 @@ async function send() {
     <div v-if="!state" class="loading-line" role="status">{{ error ? 'Ordem demo indisponível.' : 'Aguardando dados do laboratório…' }}</div>
     <div v-else-if="!canManage" class="panel-body">
       <p class="help">Seu acesso é de leitura. Acompanhe as execuções no histórico de ordens.</p>
-      <NuxtLink to="/operacoes" class="text-link">Ver operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" /></NuxtLink>
+      <NuxtLink to="/operacoes" class="text-link">Ver operações demo</NuxtLink>
     </div>
     <div v-else class="panel-body order-form">
       <SegmentedControl v-model="side" :options="sides" block label="Tipo de operação" />
@@ -76,10 +76,10 @@ async function send() {
             v-if="!state.settings.hasDemoCredentials || !state.settings.isTradingAllowedHere || !state.settings.isTradingEnabled"
             :to="state.settings.hasDemoCredentials ? '/configuracoes#execucao' : '/configuracoes#conexao'"
             class="text-link">
-            Abrir configurações <UIcon name="i-lucide-arrow-right" aria-hidden="true" />
+            Abrir configurações
           </NuxtLink>
           <NuxtLink v-else-if="!fills.length" to="/operacoes" class="text-link">
-            Abrir operações demo <UIcon name="i-lucide-arrow-right" aria-hidden="true" />
+            Abrir operações demo
           </NuxtLink>
         </div>
       </div>

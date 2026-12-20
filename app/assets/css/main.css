@@ -440,15 +440,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   gap: 1rem 1.5rem;
   margin-bottom: 1.75rem;
 }
-.page-eyebrow {
-  margin-bottom: .6rem;
-  color: var(--accent);
-  font-size: .6875rem;
-  font-weight: 600;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-}
-.page-header p:not(.page-eyebrow) { max-width: 62ch; margin-top: .6rem; color: var(--muted); }
+.page-header p { max-width: 62ch; margin-top: .6rem; color: var(--muted); }
 .page-stack { display: grid; gap: var(--section-gap); min-width: 0; }
 .page-stack > *, .chart-layout > *, .bottom-grid > * { min-width: 0; }
 
@@ -525,6 +517,8 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .numeric { font-variant-numeric: tabular-nums; }
 .align-right { text-align: right; }
 .meta-text { color: var(--dimmed); font-size: .8125rem; }
+/* Informações curtas lado a lado, separadas só por espaço. */
+.inline-facts { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
 .text-link {
   display: inline-flex;
   align-items: center;
@@ -541,7 +535,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .text-link:hover { color: var(--accent-highlight); text-decoration: underline; text-decoration-color: rgb(var(--accent-rgb) / .45); }
 .text-link:disabled { opacity: .5; }
 .text-link > span.iconify { flex: none; transition: transform .16s; }
-.text-link:hover > span.iconify:last-child { transform: translate(1px, -1px); }
+.text-link[target="_blank"]:hover > span.iconify:last-child { transform: translate(1px, -1px); }
 
 /* Pílulas: estado (com ponto), etiquetas e variações. */
 .status-badge, .tag, .card-sheet {
@@ -987,13 +981,14 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
     padding-bottom: max(.9rem, env(safe-area-inset-bottom));
     text-align: center;
   }
+  .app-footer .inline-facts { justify-content: center; }
 }
 
 @media (max-width: 35rem) {
   :root, .dark { --page-margin: 1rem; }
   h1 { font-size: 1.75rem; }
   .page-header { gap: .9rem; }
-  .page-header p:not(.page-eyebrow) { font-size: .875rem; }
+  .page-header p { font-size: .875rem; }
   /* Ação principal do título: largura total, fácil de alcançar com o polegar. */
   .page-actions, .page-actions > :is(a, button) { width: 100%; }
   .page-actions > :is(a, button):not(.text-link) { justify-content: center; min-height: 2.75rem; }

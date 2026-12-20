@@ -82,26 +82,16 @@ const sections = [
 </template>
 
 <style scoped>
-/* Documento de leitura: uma superfície só, seções numeradas e coluna confortável (~68ch). */
-.methodology { grid-column: 1; grid-row: 1; min-width: 0; padding: .5rem clamp(1.25rem, 3vw, 2.5rem) 1rem; counter-reset: section; }
-.methodology section { max-width: 68ch; padding: 1.75rem 0 1.9rem; counter-increment: section; }
+/* Documento de leitura: uma superfície só, seções separadas por linha e coluna confortável (~68ch). */
+.methodology { grid-column: 1; grid-row: 1; min-width: 0; padding: .5rem clamp(1.25rem, 3vw, 2.5rem) 1rem; }
+.methodology section { max-width: 68ch; padding: 1.75rem 0 1.9rem; }
 .methodology section + section { border-top: 1px solid var(--soft-line); }
-.methodology h2 { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .85rem; font-size: 1.375rem; letter-spacing: -.025em; }
-.methodology h2::before {
-  content: counter(section, decimal-leading-zero);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: .8125rem;
-  font-weight: 500;
-  letter-spacing: 0;
-}
+.methodology h2 { margin-bottom: .85rem; font-size: 1.375rem; letter-spacing: -.025em; }
 .methodology h3 {
   margin: 1.5rem 0 .45rem;
   color: var(--text);
-  font-size: .75rem;
+  font-size: .9375rem;
   font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
 }
 .methodology p, .methodology li { color: var(--muted-text); line-height: 1.75; }
 .methodology p + p { margin-top: .8rem; }
@@ -114,8 +104,7 @@ const sections = [
   height: .3rem;
   border-radius: 50%;
   content: '';
-  background: var(--accent);
-  box-shadow: 0 0 8px rgb(var(--accent-rgb) / .6);
+  background: var(--dimmed);
 }
 .methodology-links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
 @media (max-width: 48rem) { .methodology { grid-row: 2; } }

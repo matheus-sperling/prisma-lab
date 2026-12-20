@@ -120,7 +120,7 @@ const skeleton = Array.from({ length: 42 }, (_, index) => {
         <span v-if="showEma" class="slow-ema"><i aria-hidden="true" />EMA 21</span>
         <span v-if="showRsi" class="slow-ema"><i aria-hidden="true" />RSI 14</span>
       </div>
-      <span>Velas UTC · Horários de Cuiabá</span>
+      <span class="inline-facts"><span>Velas UTC</span><span>Horários de Cuiabá</span></span>
     </div>
     <details v-if="recentMarkers.length" class="chart-markers">
       <summary>Marcações recentes</summary>

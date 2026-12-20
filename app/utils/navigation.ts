@@ -1,4 +1,4 @@
-// Navegação do laboratório: a mesma fonte alimenta a sidebar e o "eyebrow" dos títulos.
+// Navegação do laboratório: a mesma fonte alimenta a sidebar e o título da aba.
 export interface NavigationLink { to: string; label: string; icon: string }
 export interface NavigationGroup { title: string; links: NavigationLink[] }
 
@@ -22,10 +22,7 @@ export const NAVIGATION_GROUPS: NavigationGroup[] = [
   },
 ]
 
-export function getNavigationSection(path: string): { group: string; label: string } {
-  for (const group of NAVIGATION_GROUPS) {
-    const link = group.links.find(item => item.to === path)
-    if (link) return { group: group.title, label: link.label }
-  }
-  return path === '/configuracoes' ? { group: 'Administração', label: 'Configurações' } : { group: '', label: '' }
+export function getNavigationLabel(path: string): string {
+  if (path === '/configuracoes') return 'Configurações'
+  return NAVIGATION_GROUPS.flatMap(group => group.links).find(link => link.to === path)?.label ?? ''
 }
