@@ -862,7 +862,7 @@ onBeforeUnmount(() => {
 
             <footer class="landing-ray-card-footer">
               <span class="landing-ray-card-live">
-                <span class="landing-ray-card-dot" :class="{ 'is-live': !!hoveredCoin.ticker }" aria-hidden="true" />
+                <LiveSignal :key="hoveredCoin.asset" class="landing-ray-card-signal" :is-live="!!hoveredCoin.ticker" :price="hoveredCoin.ticker?.price" />
                 {{ hoveredCoin.ticker ? 'Ao vivo' : 'Aguardando' }}
               </span>
               <span class="landing-ray-card-source">Binance</span>
@@ -906,8 +906,8 @@ onBeforeUnmount(() => {
           <p class="landing-text" data-read>{{ stop.text }}</p>
 
           <!-- Mercado: a cotação de agora, direto da Binance. Sem conexão, diz que está conectando. -->
-          <p v-if="stop.id === 'luz'" class="landing-detail landing-ticker" :class="{ 'is-live': !!ticker }" data-detail aria-live="off">
-            <span class="landing-ticker-signal" aria-hidden="true" />
+          <p v-if="stop.id === 'luz'" class="landing-detail landing-ticker" data-detail aria-live="off">
+            <LiveSignal class="landing-ticker-signal" :is-live="!!ticker" :price="ticker?.price" />
             <span class="landing-ticker-pair">{{ tickerPair }}</span>
             <template v-if="ticker">
               <span :ref="setTickerPrice" class="landing-ticker-price">{{ priceFormat.format(ticker.price) }}</span>
@@ -1314,13 +1314,8 @@ onBeforeUnmount(() => {
   gap: .3125rem;
   color: var(--muted);
 }
-.landing-ray-card-dot {
-  width: .3125rem;
-  height: .3125rem;
-  border-radius: 50%;
-  background: var(--dimmed);
-}
-.landing-ray-card-dot.is-live { background: var(--green); }
+.landing-ray-card-signal { width: 20px; height: 10px; color: var(--dimmed); }
+.landing-ray-card-signal.is-live { color: var(--accent); }
 .landing-ray-card-source { color: var(--dimmed); }
 .is-reduced .landing-ray-card { scale: 1; transition: opacity .1s linear; }
 @media (prefers-reduced-motion: reduce) {
@@ -1330,9 +1325,9 @@ onBeforeUnmount(() => {
 /* Detalhe de cada parada, embaixo do parágrafo. */
 .landing-detail { margin-top: 1.75rem; }
 .landing-ticker { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .9rem; font-family: var(--font-mono); font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.landing-ticker-signal { align-self: center; width: .45rem; height: .45rem; border-radius: 50%; background: var(--dimmed); }
-.landing-ticker.is-live .landing-ticker-signal { background: var(--accent); box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / .5); animation: landing-ticker-live 2s ease-out infinite; }
-@keyframes landing-ticker-live { to { box-shadow: 0 0 0 .5rem rgb(var(--accent-rgb) / 0); } }
+/* O triângulo se alinha ao texto da parada; o feixe entra pela margem. */
+.landing-ticker-signal { align-self: center; margin-inline: -7px -5px; color: var(--dimmed); }
+.landing-ticker-signal.is-live { color: var(--accent); }
 .landing-ticker-pair { letter-spacing: .04em; }
 .landing-ticker-price { color: var(--text); font-size: 1.375rem; font-weight: 500; letter-spacing: -.02em; }
 .landing-ticker-change.is-up { color: var(--green); }

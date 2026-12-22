@@ -378,15 +378,9 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 }
 .environment-label strong { color: var(--text); font-weight: 560; }
 .environment-label > :first-child { color: var(--accent); font-size: .9375rem; }
-.status-dot { display: inline-block; width: .4rem; height: .4rem; flex: none; border-radius: 50%; background: currentColor; }
 .market-status.connected { color: var(--green); border-color: rgb(120 218 176 / .22); }
-.market-status.connected .status-dot { box-shadow: 0 0 0 0 rgb(120 218 176 / .5); animation: live-pulse 2.4s ease-out infinite; }
 .market-status.disconnected { color: var(--amber); border-color: rgb(235 196 128 / .25); }
 .market-updated { color: var(--dimmed); font-family: var(--font-mono); font-size: .75rem; }
-@keyframes live-pulse {
-  0% { box-shadow: 0 0 0 0 rgb(120 218 176 / .55); }
-  70%, 100% { box-shadow: 0 0 0 .45rem rgb(120 218 176 / 0); }
-}
 .mobile-controls { display: none; }
 .skip-to-content {
   position: fixed;
@@ -537,7 +531,7 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
 .text-link > span.iconify { flex: none; transition: transform .16s; }
 .text-link[target="_blank"]:hover > span.iconify:last-child { transform: translate(1px, -1px); }
 
-/* Pílulas: estado (com ponto), etiquetas e variações. */
+/* Pílulas: estado, etiquetas e variações. */
 .status-badge, .tag, .card-sheet {
   display: inline-flex;
   align-items: center;
@@ -556,7 +550,6 @@ label, .field-label { display: block; margin-bottom: .45rem; color: var(--muted)
   white-space: nowrap;
 }
 .tag { border-radius: .375rem; }
-.status-badge .status-dot { width: .375rem; height: .375rem; }
 .status-badge.positive, .status-badge.negative, .status-badge.alert,
 .card-sheet.positive, .card-sheet.negative, .card-sheet.alert {
   border-color: color-mix(in srgb, currentColor 24%, transparent);

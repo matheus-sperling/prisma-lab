@@ -228,7 +228,7 @@ async function showScheduler() {
         <div class="panel-header">
           <h2>Binance Spot Demo</h2>
           <span class="status-badge" :class="state.settings.hasDemoCredentials ? 'positive' : 'alert'">
-            <span class="status-dot" aria-hidden="true" />{{ state.settings.hasDemoCredentials ? 'Chaves configuradas' : 'Aguardando chaves' }}
+            {{ state.settings.hasDemoCredentials ? 'Chaves configuradas' : 'Aguardando chaves' }}
           </span>
         </div>
         <div class="panel-body settings-section">
@@ -252,7 +252,7 @@ async function showScheduler() {
         <div class="panel-header">
           <h2>Controle de execução</h2>
           <span class="status-badge" :class="state.settings.isTradingEnabled ? 'positive' : 'alert'">
-            <span class="status-dot" aria-hidden="true" />{{ state.settings.isTradingEnabled ? 'Envios habilitados' : 'Envios suspensos' }}
+            {{ state.settings.isTradingEnabled ? 'Envios habilitados' : 'Envios suspensos' }}
           </span>
         </div>
         <div class="panel-body settings-section">
@@ -299,7 +299,7 @@ async function showScheduler() {
         <div class="panel-header">
           <h2>Neon Free</h2>
           <span class="status-badge" :class="storageStatus === 'ready' ? 'positive' : 'alert'">
-            <span class="status-dot" aria-hidden="true" />{{ storageStatus === 'ready' ? 'Banco conectado' : storageStatus === 'error' ? 'Uso indisponível' : 'Verificando' }}
+            {{ storageStatus === 'ready' ? 'Banco conectado' : storageStatus === 'error' ? 'Uso indisponível' : 'Verificando' }}
           </span>
         </div>
         <div class="panel-body settings-section">

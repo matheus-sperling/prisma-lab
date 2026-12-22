@@ -121,7 +121,7 @@ async function signOut() {
             class="market-status"
             :class="{ connected: market.status.value === 'live', disconnected: market.status.value === 'disconnected' }"
             role="status"
-            :title="statusLabel"><span class="status-dot" aria-hidden="true" /><span class="status-long">{{ statusLabel }}</span><span class="status-short">{{ shortStatus }}</span></span>
+            :title="statusLabel"><LiveSignal :key="market.symbol.value" :is-live="market.status.value === 'live'" :price="market.tickers.value[market.symbol.value]?.price" :min-interval-ms="6000" /><span class="status-long">{{ statusLabel }}</span><span class="status-short">{{ shortStatus }}</span></span>
           <button
             type="button"
             class="icon-button"
