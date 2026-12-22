@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { LOADER_FILL_TIMING } from '../prism-loader'
+import { LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN } from '../prism-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -192,8 +192,8 @@ uniform vec4 uRuleFlashOrigin;
 // Centro (xy) e meia largura/altura (zw) das cápsulas de VENDA e COMPRA, em px do buffer.
 uniform vec4 uRuleSellLabel;
 uniform vec4 uRuleBuyLabel;
-// Nascimento do prisma a partir das três peças do loading: x = progresso (1 = tudo aceso), y = altura
-// da silhueta e z = quanto o centro dela fica abaixo do meio da tela, em px do buffer.
+// União dos símbolos do loading: x = segundos desde o começo (>= 100: prisma inteiro), y = altura da
+// silhueta e z = quanto o centro dela fica abaixo do meio da tela, em px do buffer.
 uniform vec3 uAssemble;
 varying float vBrightness;
 varying float vEnergy;
@@ -204,8 +204,9 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
-const float FILL_SPREAD = ${glslFloat(LOADER_FILL_TIMING.spread)};
-const float FILL_FADE = ${glslFloat(LOADER_FILL_TIMING.fade)};
+const float JOIN_SPREAD = ${glslFloat(LOADER_JOIN.spread)};
+const float JOIN_FADE = ${glslFloat(LOADER_JOIN.fade)};
+const float JOIN_LANDING = ${glslFloat(LOADER_FIRST_LANDING_SECONDS)};
 const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
 const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
@@ -264,27 +265,20 @@ void main() {
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
 
-  // Abertura: as três peças do loading encaixaram e sobrou o vão do meio, um triângulo de cabeça para
-  // baixo. Ele acende de uma vez e cresce até as pontas, com a frente mais clara.
-  if (uAssemble.x < 0.999) {
+  // Abertura: em cada casa, o cromo só acende depois de o símbolo do loading pousar nela, na mesma
+  // ordem (getJoinDelay e getRevealProgress): o meio primeiro, as pontas por último.
+  if (uAssemble.x < 100.0) {
     // Centro do triângulo (no buffer o y cresce para cima).
     vec2 fromCenter = (home - uResolution * 0.5 + vec2(0.0, uAssemble.z)) / uAssemble.y;
-    // Avanço na direção da ponta mais próxima: 1/6 na borda do vão e 2/3 na ponta.
-    float reach = max(fromCenter.y, abs(fromCenter.x) * 0.8660254 - fromCenter.y * 0.5);
-    float delay = clamp((reach - 0.1666667) * 2.0, 0.0, 1.0) * FILL_SPREAD;
-    float fill = clamp((uAssemble.x - delay) / FILL_FADE, 0.0, 1.0);
-    if (fill <= 0.0) {
+    float tipReach = clamp(max(fromCenter.y, abs(fromCenter.x) * 0.8660254 - fromCenter.y * 0.5) * 1.5, 0.0, 1.0);
+    float reveal = clamp((uAssemble.x - JOIN_LANDING - JOIN_SPREAD * tipReach) / JOIN_FADE, 0.0, 1.0);
+    if (reveal <= 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       gl_PointSize = 0.0;
       return;
     }
-    float glow = (1.0 - fill) * (1.0 - fill);
-    vAlpha *= min(1.0, fill * 2.5);
-    // Na frente da onda o glifo é um traço cheio, e não o ponto apagado das sombras do cromo.
-    vEnergy = max(vEnergy, glow);
-    vBrightness = max(vBrightness, glow);
-    vLevel += glow * 1.6;
-    vInk = mix(vInk, vec3(1.0), glow);
+    // Acende por inteiro na primeira metade; na outra, o símbolo do loading se apaga por cima.
+    vAlpha *= min(1.0, reveal * 2.0);
   }
 
   float stageStrength = uRulePulse.w;

@@ -8,9 +8,10 @@ import type { StageRevealPatch, TestLiveMarketSnapshot } from '~/utils/prism-sce
 
 // rayChanges: variação de 24 h de cada moeda, na ordem dos raios (null = sem cotação ainda);
 // rayCandles: candles de hora em hora das últimas 24 h de cada uma (null = ainda sem).
-// assemble: o cromo que se espalha quando as peças do loading encaixam (0 = nada aceso, 1 = prisma inteiro).
+// assemble: o cromo que acende onde os símbolos do loading pousam (0 = nada aceso, 1 = prisma inteiro).
+// isHeld: a cena só começa a carregar quando soltar (abrir o 3D prende a página, e o loading entra antes).
 // onMarks é função, não evento: chega a cada quadro e a página move o cartão do raio sob o cursor sem reatividade.
-const props = defineProps<{ progress: number; intro: number; assemble: number; isReduced: boolean; isPaused: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
+const props = defineProps<{ progress: number; intro: number; assemble: number; isReduced: boolean; isPaused: boolean; isHeld?: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
 const emit = defineEmits<{ ready: []; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
@@ -23,7 +24,15 @@ function hasWebgl2() {
   catch { return false }
 }
 
-onMounted(async () => {
+onMounted(() => {
+  if (!props.isHeld) return void load()
+  const unwatch = watch(() => props.isHeld, () => {
+    unwatch()
+    void load()
+  })
+})
+
+async function load() {
   if (!hasWebgl2()) return emit('fallback')
   try {
     const { PrismScene } = await import('~/utils/prism-scene/engine')
@@ -44,7 +53,7 @@ onMounted(async () => {
   catch {
     emit('fallback')
   }
-})
+}
 
 /** Só o mouse move o prisma: no toque, o dedo rolando a página não deve girá-lo. */
 function handlePointerMove(event: PointerEvent) {

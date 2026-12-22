@@ -45,12 +45,13 @@ import {
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
-import { LOADER_CENTER_DROP_RATIO, LOADER_SILHOUETTE_SCALE, createWarmup, getIntroTriangleHeight } from '../prism-loader'
-import { waitForProgramLink } from '../shader-program'
+import { LOADER_CENTER_DROP_RATIO, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN_SECONDS, LOADER_SILHOUETTE_SCALE, getIntroTriangleHeight } from '../prism-loader'
+import { createGpuProbe, waitForProgramLink } from '../shader-program'
 
-/** Um shader que passa disto segurou a tela, e o loading ganha COMPILE_REST_MS para andar antes do próximo. */
-const HEAVY_COMPILE_MS = 40
-const COMPILE_REST_MS = 90
+/** Aquecimento: a cena é desenhada escondida até um quadro voltar da placa de vídeo abaixo disto. */
+const WARM_FRAME_MS = 40
+/** Num aparelho lento demais para isso, a abertura segue assim mesmo. */
+const WARM_MAX_FRAMES = 6
 
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
 const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
@@ -274,7 +275,7 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  /** O cromo que se espalha quando as peças do loading encaixam (0 = nada aceso, 1 = prisma inteiro). */
+  /** O cromo que acende onde os símbolos do loading pousam (0 = nada aceso, 1 = prisma inteiro). */
   private assemble = 1
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   /** Distância 3D fixa de cada moeda ao longo do seu raio, calculada uma única vez (nunca se re-empacota). */
@@ -359,11 +360,9 @@ export class PrismScene {
   private isVisible = !document.hidden
   private isPaused = false
   private frame = 0
-  /** Os shaders já compilaram: antes disso o primeiro quadro travaria a página. */
-  private isCompiled = false
-  /** Já desenhou aquecida e avisou a página (ver createWarmup). */
+  /** Já compilou, desenhou aquecida e avisou a página (ver prepare). */
   private isReady = false
-  private isWarm = createWarmup()
+  private gpuProbe = createGpuProbe()
   private startTime = performance.now()
   private lastFrameTime = 0
   private frameTimes: number[] = []
@@ -607,7 +606,7 @@ export class PrismScene {
         uRuleFlashOrigin: { value: new Vector4(0, 0, -1, 0) },
         uRuleSellLabel: { value: new Vector4() },
         uRuleBuyLabel: { value: new Vector4() },
-        uAssemble: { value: new Vector3(1, 1, 0) },
+        uAssemble: { value: new Vector3(100, 1, 0) },
       },
       transparent: true,
       depthWrite: false,
@@ -1580,21 +1579,40 @@ export class PrismScene {
   }
 
   attach(host: HTMLElement) {
-    host.append(this.canvas)
     this.observer = new ResizeObserver(() => this.resize(host))
     this.observer.observe(host)
     this.resize(host)
-    void this.compileShaders().then(() => {
-      if (this.isDisposed) return
-      this.isCompiled = true
-      this.requestFrame()
-    }).catch(() => { if (!this.isDisposed) this.onFallback() })
+    void this.prepare(host).catch(() => { if (!this.isDisposed) this.onFallback() })
     return this
   }
 
   /**
-   * Compila todos os materiais em paralelo, fora do JavaScript, enquanto o loading gira. No primeiro
-   * quadro eles compilariam em fila, com a página parada por cerca de um segundo.
+   * Compila e desenha os primeiros quadros com o canvas ainda fora da página, e só o põe nela pronto.
+   * Um canvas WebGL na tela, esperando a placa de vídeo, seguraria também os quadros do loading.
+   */
+  private async prepare(host: HTMLElement) {
+    await this.compileShaders()
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    for (let frame = 0; frame < WARM_MAX_FRAMES && !this.isDisposed; frame++) {
+      const startTime = performance.now()
+      this.needsRender = true
+      this.render(startTime)
+      await this.gpuProbe.wait(gl)
+      if (performance.now() - startTime < WARM_FRAME_MS) break
+    }
+    this.gpuProbe.discard()
+    if (this.isDisposed) return
+    host.append(this.canvas)
+    this.isReady = true
+    this.canvas.dataset.ready = ''
+    this.onReady()
+    this.needsRender = true
+    this.requestFrame()
+  }
+
+  /**
+   * Compila todos os materiais fora do JavaScript, enquanto o loading corre. No primeiro quadro eles
+   * compilariam em fila, com a página parada por cerca de um segundo.
    */
   private async compileShaders() {
     // Com a geometria dos glifos ainda vazia, o three compilaria outra variante e repetiria tudo no
@@ -1611,34 +1629,13 @@ export class PrismScene {
     ]
     const gl = this.renderer.getContext() as WebGL2RenderingContext
     const getPrograms = () => (this.renderer.info.programs ?? []).map(({ program }) => program as WebGLProgram)
-    if (gl.getExtension('KHR_parallel_shader_compile')) {
-      for (const [scene, camera, target] of passes) {
-        this.renderer.setRenderTarget(target)
-        this.renderer.compile(scene, camera)
-      }
-      this.renderer.setRenderTarget(null)
-      await Promise.all(getPrograms().map(program => waitForProgramLink(gl, program)))
+    for (const [scene, camera, target] of passes) {
+      this.renderer.setRenderTarget(target)
+      this.renderer.compile(scene, camera)
     }
-    else {
-      // Sem compilação paralela (Firefox) a tela para enquanto um shader compila. Um de cada vez, com um
-      // respiro depois dos pesados, viram pausas curtas e o loading segue andando entre elas.
-      const finished = new Set<WebGLProgram>()
-      for (const [scene, camera, target] of passes) {
-        for (const object of [...scene.children]) {
-          const startTime = performance.now()
-          this.renderer.setRenderTarget(target)
-          this.renderer.compile(object, camera, scene)
-          this.renderer.setRenderTarget(null)
-          for (const program of getPrograms()) {
-            if (finished.has(program)) continue
-            finished.add(program)
-            gl.getProgramParameter(program, gl.LINK_STATUS)
-          }
-          if (performance.now() - startTime > HEAVY_COMPILE_MS) await new Promise(resolve => setTimeout(resolve, COMPILE_REST_MS))
-          if (this.isDisposed) return
-        }
-      }
-    }
+    this.renderer.setRenderTarget(null)
+    if (gl.getExtension('KHR_parallel_shader_compile')) await Promise.all(getPrograms().map(program => waitForProgramLink(gl, program)))
+    else await this.gpuProbe.wait(gl)
     if (this.isDisposed || gl.isContextLost()) return
     if (getPrograms().some(program => !gl.getProgramParameter(program, gl.LINK_STATUS))) throw new Error('Shader da cena não compilou')
   }
@@ -1718,8 +1715,8 @@ export class PrismScene {
   }
 
   /**
-   * O cromo depois que as peças do loading encaixam: em 0 nada aceso (e a cena espera parada); dali o
-   * vão do meio acende e a onda corre até as pontas. Em 1 o prisma está inteiro.
+   * União dos símbolos do loading (0..1): o cromo acende em cada casa depois de o símbolo pousar nela.
+   * Até o primeiro pouso a cena espera parada; em 1 o prisma está inteiro.
    */
   setAssemble(assemble: number) {
     if (assemble === this.assemble) return
@@ -1748,9 +1745,9 @@ export class PrismScene {
   }
 
   private requestFrame() {
-    // Aquecida, a cena espera parada as peças do loading voarem: a placa de vídeo fica só para elas.
-    const isWaitingLoader = this.isReady && this.assemble === 0
-    if (this.isCompiled && !isWaitingLoader && !this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
+    // Aquecida, a cena espera parada até o primeiro símbolo do loading pousar.
+    const isWaitingLoader = this.assemble * LOADER_JOIN_SECONDS < LOADER_FIRST_LANDING_SECONDS - 0.05
+    if (this.isReady && !isWaitingLoader && !this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
   }
 
   private render = (now: number) => {
@@ -1804,7 +1801,7 @@ export class PrismScene {
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
     this.asciiParticles.uniforms.uAssemble!.value.set(
-      this.assemble,
+      this.assemble < 1 ? this.assemble * LOADER_JOIN_SECONDS : 100,
       triangleHeight * LOADER_SILHOUETTE_SCALE,
       triangleHeight * LOADER_CENTER_DROP_RATIO,
     )
@@ -1832,11 +1829,6 @@ export class PrismScene {
     this.renderer.setClearColor(0x07080a, 1)
     if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
     this.renderer.render(this.scene, this.camera)
-    if (!this.isReady && (!isAnimated || this.isWarm(now))) {
-      this.isReady = true
-      this.canvas.dataset.ready = ''
-      this.onReady()
-    }
     this.reportMarks()
     this.needsRender = false
     // A abertura não conta: os quadros atrasados pelos shaders derrubariam a qualidade à toa.
@@ -2168,6 +2160,7 @@ export class PrismScene {
     cancelAnimationFrame(this.frame)
     this.frame = 0
     this.observer?.disconnect()
+    this.gpuProbe.discard()
     document.removeEventListener('visibilitychange', this.handleVisibility)
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
     this.labelAtlas?.dispose()

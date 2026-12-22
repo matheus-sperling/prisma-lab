@@ -2,11 +2,10 @@
 // malha de pontos nas sombras, veios de - / | \ seguindo a borda dos reflexos, manchas de + × * no
 // brilho e a borda quebrada em glifos. As regras são as de glyphCoverage (candle-fabric/shader.ts); só
 // o reflexo é inventado aqui, porque a cena ainda está carregando. Sem DOM, para rodar no servidor
-// (primeiro quadro, em SVG) e no navegador (os outros, em canvas).
+// (primeiro quadro, em SVG) e no worker que anima (loader-renderer.ts).
 
-/** Quadros do cromo escorrendo; o último emenda no primeiro. */
-export const GLYPH_FRAME_COUNT = 40
-export const GLYPH_FRAME_MS = 75
+/** Quanto o cromo leva para dar a volta. */
+export const CHROME_LOOP_SECONDS = 3.6
 
 /** Cada tom é um traçado só: cor e espessura em frações da célula. As cores são as tintas da cena. */
 export const GLYPH_TONES = [
@@ -37,39 +36,100 @@ const BUBBLES = [
 ] as const
 
 /**
- * Brilho do metal num ponto da peça (altura 1, centro em 0): veios entre as bolhas, um redemoinho no
- * miolo de algumas e uma mancha acesa que passeia pela base. O tempo só entra em senos, em voltas inteiras.
+ * Brilho do metal num instante, por ponto da peça (altura 1, centro em 0): veios entre as bolhas, um
+ * redemoinho no miolo de algumas e uma mancha acesa que passeia pela base. O tempo, em radianos, só
+ * entra em senos: o cromo escorre sem emenda.
  */
-function getChromeBrightness(x: number, y: number, time: number) {
-  const warpedX = x + 0.035 * Math.sin(11 * y + time)
-  const warpedY = y + 0.035 * Math.sin(10 * x - time)
-  let nearest = Infinity
-  let second = Infinity
-  let nearestIndex = 0
-  BUBBLES.forEach(([centerX, centerY, radius, phase], index) => {
-    const distance = Math.hypot(warpedX - centerX - radius * Math.cos(time + phase), warpedY - centerY - radius * Math.sin(time + phase))
-    if (distance < nearest) {
-      second = nearest
-      nearest = distance
-      nearestIndex = index
+export function createChromeField(time: number): (x: number, y: number) => number {
+  const centers = BUBBLES.map(([x, y, radius, phase]) => [x + radius * Math.cos(time + phase), y + radius * Math.sin(time + phase)] as const)
+  const patchShiftX = 0.36 * Math.cos(time)
+  const patchShiftY = 0.05 * Math.sin(time) - 0.27
+  return (x, y) => {
+    const warpedX = x + 0.035 * Math.sin(11 * y + time)
+    const warpedY = y + 0.035 * Math.sin(10 * x - time)
+    let nearest = Infinity
+    let second = Infinity
+    let nearestIndex = 0
+    for (let index = 0; index < centers.length; index++) {
+      const offsetX = warpedX - centers[index]![0]
+      const offsetY = warpedY - centers[index]![1]
+      const distance = Math.sqrt(offsetX * offsetX + offsetY * offsetY)
+      if (distance < nearest) {
+        second = nearest
+        nearest = distance
+        nearestIndex = index
+      }
+      else if (distance < second) second = distance
     }
-    else if (distance < second) second = distance
-  })
-  const vein = (0.29 + 0.08 * Math.sin(7 * x + 5 * y + time)) * Math.exp(-(((second - nearest) / 0.06) ** 2))
-  const eddy = nearestIndex % 2 ? 0.34 * Math.exp(-(((nearest - 0.045) / 0.028) ** 2)) : 0
-  const patchX = warpedX + 0.36 * Math.cos(time)
-  const patchY = warpedY - 0.27 + 0.05 * Math.sin(time)
-  const patch = 0.95 * Math.exp(-((Math.hypot(patchX, patchY * 1.2) / 0.13) ** 4))
-  return 0.1 + Math.max(vein, eddy, patch)
+    const veinOffset = (second - nearest) / 0.06
+    const vein = veinOffset > 3 ? 0 : (0.29 + 0.08 * Math.sin(7 * x + 5 * y + time)) * Math.exp(-veinOffset * veinOffset)
+    const eddyOffset = (nearest - 0.045) / 0.028
+    const eddy = nearestIndex % 2 && Math.abs(eddyOffset) < 3 ? 0.34 * Math.exp(-eddyOffset * eddyOffset) : 0
+    const patchX = warpedX + patchShiftX
+    const patchY = (warpedY + patchShiftY) * 1.2
+    const patchReach = (patchX * patchX + patchY * patchY) / (0.13 * 0.13)
+    const patch = patchReach > 2 ? 0 : 0.95 * Math.exp(-patchReach * patchReach)
+    return 0.1 + Math.max(vein, eddy, patch)
+  }
+}
+
+export interface PieceCell {
+  row: number
+  /** Centro da célula, com a peça de altura 1 e o centro dela em 0 (y para baixo). */
+  x: number
+  y: number
+  /** Brilho mínimo da célula: o chanfro pega luz aos pedaços, quase tudo traço solto. */
+  floor: number
+  /** Direção fixa do traço do chanfro, em radianos; null no miolo, onde ele segue o reflexo. */
+  bevelAngle: number | null
+}
+
+/** Células de uma peça com esta altura em células (pode ser quebrada), de cima para baixo. */
+export function getPieceCells(rowCount: number): PieceCell[] {
+  const cells: PieceCell[] = []
+  const columnCount = Math.ceil(rowCount / SQRT3)
+  for (let row = 0; row + 0.5 < rowCount; row++) {
+    const y = -2 / 3 + (row + 0.5) / rowCount
+    for (let column = -columnCount; column <= columnCount; column++) {
+      const x = column / rowCount
+      // Distância até o lado inclinado, em células.
+      const sideDistance = ((y + 2 / 3) / SQRT3 - Math.abs(x)) * SQRT3 / 2 * rowCount
+      if (sideDistance < 0.42) continue
+      if (sideDistance >= 1.25) {
+        cells.push({ row, x, y, floor: 0, bevelAngle: null })
+        continue
+      }
+      const noise = getCellNoise(column, row)
+      cells.push({
+        row,
+        x,
+        y,
+        floor: noise > 0.8 ? 0.45 + (noise - 0.8) : noise > 0.25 ? 0.33 : 0.1,
+        bevelAngle: noise * 10 % 1 > 0.5 ? Math.atan2(SQRT3 * Math.sign(x || 1), 1) : Math.floor(noise * 40) * Math.PI / 4,
+      })
+    }
+  }
+  return cells
+}
+
+/** Energia do glifo, como no shader da cena: até GLYPH_DOT_LIMIT é ponto; dali para cima, traço, + e *. */
+export const getGlyphEnergy = (brightness: number) => smoothstep(0.04, 0.62, brightness)
+export const GLYPH_DOT_LIMIT = 0.42
+
+/** Direção do traço num ponto: ao longo da borda do reflexo. */
+export function getFlowAngle(field: (x: number, y: number) => number, x: number, y: number, step: number) {
+  const slopeX = field(x + step, y) - field(x - step, y)
+  const slopeY = field(x, y + step) - field(x, y - step)
+  return Math.atan2(slopeX, -slopeY)
 }
 
 /**
- * Glifos de uma peça num quadro: um caminho SVG por tom de GLYPH_TONES, num triângulo de altura 100
- * com o centro em 0.
+ * Primeiro quadro de uma peça, para o HTML do servidor: um caminho SVG por tom de GLYPH_TONES, num
+ * triângulo de altura 100 com o centro em 0.
  */
-export function composePieceGlyphs(rowCount: number, frame = 0): string[] {
-  const time = (frame % GLYPH_FRAME_COUNT) / GLYPH_FRAME_COUNT * 2 * Math.PI
+export function composePieceGlyphs(rowCount: number): string[] {
   const cell = 100 / rowCount
+  const field = createChromeField(0)
   const paths = GLYPH_TONES.map(() => '')
   const round = (value: number) => Number(value.toFixed(1))
   const addStroke = (tone: number, x: number, y: number, angle: number, half: number) => {
@@ -77,40 +137,18 @@ export function composePieceGlyphs(rowCount: number, frame = 0): string[] {
     const halfY = Math.sin(angle) * half * cell
     paths[tone] += `M${round(x - halfX)} ${round(y - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
   }
-  const columnCount = Math.ceil(rowCount / SQRT3)
-  for (let row = 0; row < rowCount; row++) {
-    const y = -200 / 3 + (row + 0.5) * cell
-    for (let column = -columnCount; column <= columnCount; column++) {
-      const x = column * cell
-      // Distância até o lado inclinado, em células.
-      const sideDistance = ((y + 200 / 3) / SQRT3 - Math.abs(x)) * SQRT3 / 2 / cell
-      if (sideDistance < 0.42) continue
-      const noise = getCellNoise(column, row)
-      let brightness = getChromeBrightness(x / 100, y / 100, time)
-      // O chanfro pega luz aos pedaços: quase tudo traço solto, e um ou outro + e *.
-      const isBevel = sideDistance < 1.25
-      if (isBevel) brightness = Math.max(brightness, noise > 0.8 ? 0.45 + (noise - 0.8) : noise > 0.25 ? 0.33 : 0.1)
-      const energy = smoothstep(0.04, 0.62, brightness)
-      if (energy < 0.42) {
-        paths[energy < 0.1 ? 0 : 1] += `M${round(x)} ${round(y)}h.1`
-        continue
-      }
-      // O traço corre ao longo da borda do reflexo; no chanfro, ao longo do lado ou solto.
-      const step = 0.6 / rowCount
-      const slopeX = getChromeBrightness(x / 100 + step, y / 100, time) - getChromeBrightness(x / 100 - step, y / 100, time)
-      const slopeY = getChromeBrightness(x / 100, y / 100 + step, time) - getChromeBrightness(x / 100, y / 100 - step, time)
-      const flow = isBevel ? (noise * 10 % 1 > 0.5 ? Math.atan2(SQRT3 * Math.sign(x || 1), 1) : Math.floor(noise * 40) * Math.PI / 4) : Math.atan2(slopeX, -slopeY)
-      const angle = Math.round(flow / (Math.PI / 4)) * Math.PI / 4
-      const tone = energy > 0.78 ? 4 : energy > 0.6 ? 3 : 2
-      addStroke(tone, x, y, angle, 0.36)
-      if (energy > 0.78) addStroke(tone, x, y, angle + Math.PI / 2, 0.36)
-      if (energy > 0.92 && (!isBevel || noise > 0.9)) addStroke(tone, x, y, angle + Math.PI / 4, 0.3)
+  for (const { x, y, floor, bevelAngle } of getPieceCells(rowCount)) {
+    const energy = getGlyphEnergy(Math.max(field(x, y), floor))
+    if (energy < GLYPH_DOT_LIMIT) {
+      paths[energy < 0.1 ? 0 : 1] += `M${round(x * 100)} ${round(y * 100)}h.1`
+      continue
     }
+    const flow = bevelAngle ?? getFlowAngle(field, x, y, 0.6 / rowCount)
+    const angle = Math.round(flow / (Math.PI / 4)) * Math.PI / 4
+    const tone = energy > 0.78 ? 4 : energy > 0.6 ? 3 : 2
+    addStroke(tone, x * 100, y * 100, angle, 0.36)
+    if (energy > 0.78) addStroke(tone, x * 100, y * 100, angle + Math.PI / 2, 0.36)
+    if (energy > 0.92) addStroke(tone, x * 100, y * 100, angle + Math.PI / 4, 0.3)
   }
   return paths
-}
-
-/** Linhas de glifos para uma peça com esta altura em px: célula pequena o bastante para o detalhe do prisma grande. */
-export function getGlyphRowCount(pieceHeight: number): number {
-  return Math.round(Math.min(56, Math.max(16, pieceHeight / 5.5)))
 }

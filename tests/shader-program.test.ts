@@ -20,7 +20,10 @@ function createContext({ hasParallelCompile, pendingCheckCount = 0 }: { hasParal
 
 describe('espera do shader sem travar a página', () => {
   beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   it('só termina quando a compilação paralela acaba, sem perguntar pelo resultado antes (a pergunta trava)', async () => {
     const { gl, queries } = createContext({ hasParallelCompile: true, pendingCheckCount: 3 })
@@ -33,8 +36,30 @@ describe('espera do shader sem travar a página', () => {
     expect(queries).not.toContain(LINK_STATUS)
   })
 
-  it('sem a extensão, solta a página uma vez e segue', async () => {
+  it('sem a extensão (Firefox), quem pergunta é um worker, depois de a página mandar tudo à placa de vídeo', async () => {
+    const calls: string[] = []
+    let answer = () => {}
+    vi.stubGlobal('Worker', class {
+      onmessage = () => {}
+      postMessage() { calls.push('pergunta'); answer = () => this.onmessage() }
+      terminate() { calls.push('fim') }
+    })
     const { gl, queries } = createContext({ hasParallelCompile: false })
+    Object.assign(gl, { flush: () => calls.push('envio') })
+    let isLinked = false
+    const link = waitForProgramLink(gl, {}).then(() => { isLinked = true })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(isLinked).toBe(false)
+    answer()
+    await link
+    expect(calls).toEqual(['envio', 'pergunta', 'fim'])
+    expect(queries).toEqual([])
+  })
+
+  it('sem worker, solta a página uma vez e segue', async () => {
+    vi.stubGlobal('Worker', undefined)
+    const { gl, queries } = createContext({ hasParallelCompile: false })
+    Object.assign(gl, { flush: () => {} })
     const link = waitForProgramLink(gl, {})
     await vi.advanceTimersByTimeAsync(20)
     await link

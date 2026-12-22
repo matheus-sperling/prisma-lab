@@ -1,32 +1,24 @@
-// Loading da abertura da landing: três prismas pequenos que se encaixam e viram o prisma grande.
-// - carregando, eles flutuam afastados do centro, com o cromo líquido escorrendo dentro, quadro a
-//   quadro. Enquanto um shader compila, há navegador (o Firefox) que não pinta quadro nenhum: um giro
-//   liso apareceria travado, e um passo marcado e devagar, não;
-// - com a cena compilada e já desenhando sem atraso (createWarmup), eles voam e se encaixam, cada um
-//   numa ponta. O vão que sobra no meio, um triângulo de cabeça para baixo, acende num clarão, e o
-//   cromo em ASCII da cena se espalha dele até as pontas (ASCII_PARTICLE_VERTEX), por baixo das peças.
-// As peças são HTML e SVG prontos do servidor (PrismLoader.vue). Aqui ficam as contas, sem DOM nem
-// three.js, para rodar no Vitest.
+// Loading da abertura da landing: três prismas pequenos cujos símbolos fluem e viram o prisma grande.
+// - carregando, eles flutuam afastados do centro, com o cromo líquido escorrendo dentro;
+// - com a cena compilada, cada ponto e traço deles voa em curva até a casa dele no prisma grande. O
+//   meio fecha primeiro e as pontas por último, e em cada casa o cromo da cena acende no lugar do
+//   símbolo que pousou (ASCII_PARTICLE_VERTEX).
+// Quem desenha é loader-renderer.ts, num worker. Aqui ficam as contas, sem DOM nem three.js, para
+// rodar no Vitest, no worker e no shader da cena.
 import { PRISM_BEVEL, PRISM_DEPTH, PRISM_HEIGHT, INTRO_CAMERA_POSE, MAX_FOV, REFERENCE_ASPECT } from './prism-scene/model'
+import { getPieceCells } from './loader-glyphs'
 
-/** Os três prismas ficam à vista pelo menos isto antes de voar, mesmo com a cena pronta antes. */
-export const LOADER_MIN_HOLD_MS = 600
-/** Voo de cada peça, do recuo ao encaixe, e o atraso de uma para a outra. */
-export const LOADER_FLIGHT_MS = 680
-export const LOADER_STAGGER_MS = 60
-/** Do clarão até o cromo começar a se espalhar. */
-export const LOADER_FLASH_MS = 110
-/** Quanto o cromo leva do vão do meio até as pontas. */
-export const LOADER_FILL_SECONDS = 0.75
+/** Os três prismas ficam à vista pelo menos isto antes de se unirem, mesmo com a cena pronta antes. */
+export const LOADER_MIN_HOLD_MS = 900
 /**
- * Tempos do cromo, em frações de LOADER_FILL_SECONDS (o shader lê estes valores): a frente da onda
- * chega às pontas em `spread`, e cada glifo acende em `fade`.
+ * Tempos da união, em segundos (o shader da cena lê estes valores). Cada símbolo sai com um atraso de
+ * até `spread`, conforme a distância da casa dele ao meio, mais um sorteio de até `jitter`; voa por
+ * `flight` e, pousado, dá lugar ao cromo da cena em `fade`.
  */
-export const LOADER_FILL_TIMING = { spread: 0.7, fade: 0.3 } as const
-/**
- * Cada quadro avança a onda no máximo isto, para um quadro atrasado não pular a transformação.
- */
-export const LOADER_MAX_FRAME_STEP_MS = 1000 / 30
+export const LOADER_JOIN = { spread: 0.45, jitter: 0.1, flight: 0.95, fade: 0.3 } as const
+export const LOADER_JOIN_SECONDS = LOADER_JOIN.spread + LOADER_JOIN.jitter + LOADER_JOIN.flight + LOADER_JOIN.fade
+/** Quando o primeiro símbolo pousa: antes disso a cena não tem o que desenhar. */
+export const LOADER_FIRST_LANDING_SECONDS = LOADER_JOIN.jitter + LOADER_JOIN.flight
 /**
  * Quanto o centro das peças fica abaixo do meio da tela, em fração da altura do triângulo: a câmera
  * da abertura centraliza o triângulo pela altura (meio da tela a meia altura), e o centro dele fica
@@ -46,12 +38,10 @@ function getSilhouetteScale() {
 
 /** Direção de cada peça a partir do centro, em voltas a partir do topo: ponta de cima, esquerda e direita. */
 export const LOADER_PIECES = [0, -1 / 3, 1 / 3] as const
-/** Distância do centro da peça encaixada ao centro do prisma, em alturas do prisma. */
-const SETTLED_REACH = 1 / 3
 /**
- * Enquanto carregam, as peças ficam maiores que no encaixe, para o cromo delas ter o detalhe do
- * prisma grande, e encolhem no voo. No celular em pé sobra altura, e elas crescem mais. `scale` é o
- * tamanho em relação ao encaixe e `reach` a distância do centro.
+ * Tamanho dos três na espera: grandes o bastante para o cromo ter o detalhe do prisma grande, e maiores
+ * no celular em pé, onde sobra altura. `scale` é a altura em meios prismas grandes e `reach` a distância
+ * do centro, em prismas grandes.
  */
 export const LOADER_HOLDS = {
   regular: { scale: 1.45, reach: 0.6 },
@@ -62,59 +52,130 @@ export type LoaderHold = (typeof LOADER_HOLDS)[keyof typeof LOADER_HOLDS]
 /** O prisma pronto fica abaixo do meio da tela; o conjunto afastado desce mais, para ficar no meio dela. */
 const getHoldDrop = ({ scale, reach }: LoaderHold) => (reach + scale / 3) / 4 - LOADER_CENTER_DROP_RATIO / LOADER_SILHOUETTE_SCALE
 
-/** Parte do voo gasta no recuo, e quanto a peça recua. */
-const WIND_UP = { length: 0.2, reach: 0.045, turn: 0.02 } as const
-/** Curva do voo, em voltas: o caminho sai da reta e volta a ela. */
-const FLIGHT_SWIRL = 0.07
-/** Em que parte do avanço a peça termina de girar: antes de encostar. */
-const TURN_END = 0.78
+export interface LoaderLayout {
+  /** Buffer da cena e lado da célula dela, em px do buffer. */
+  width: number
+  height: number
+  cell: number
+  /** Altura do prisma formado e o centro dele, em px do buffer (y para baixo). */
+  unit: number
+  centerX: number
+  centerY: number
+  hold: LoaderHold
+}
 
-export interface PiecePose { x: number; y: number; turn: number; scale: number }
+/** Onde tudo fica numa tela de `width` × `height` px CSS. A célula e o buffer são os da cena. */
+export function composeLoaderLayout({ width, height, pixelRatio, cell }: { width: number; height: number; pixelRatio: number; cell: number }): LoaderLayout {
+  const triangleHeight = getIntroTriangleHeight(width, height) * pixelRatio
+  return {
+    width: Math.floor(width * pixelRatio),
+    height: Math.floor(height * pixelRatio),
+    cell,
+    unit: triangleHeight * LOADER_SILHOUETTE_SCALE,
+    centerX: width * pixelRatio / 2,
+    centerY: height * pixelRatio / 2 + triangleHeight * LOADER_CENTER_DROP_RATIO,
+    // A mesma condição do @container de PrismLoader.vue.
+    hold: width <= 640 && height > width ? LOADER_HOLDS.portrait : LOADER_HOLDS.regular,
+  }
+}
+
+/** Centro de um dos três na espera, em prismas grandes, a partir do centro do prisma (y para baixo). */
+export function getHoldOffset(index: number, hold: LoaderHold) {
+  const angle = LOADER_PIECES[index]! * 2 * Math.PI
+  return { x: Math.sin(angle) * hold.reach, y: -Math.cos(angle) * hold.reach + getHoldDrop(hold) }
+}
+
+export function getHoldCenter(index: number, { hold, unit, centerX, centerY }: LoaderLayout) {
+  const offset = getHoldOffset(index, hold)
+  return { x: centerX + offset.x * unit, y: centerY + offset.y * unit }
+}
+
+/** Distância até as pontas, de 0 (meio) a 1, num ponto em prismas grandes a partir do centro (y para baixo). */
+function getTipReach(x: number, y: number) {
+  return Math.min(1, Math.max(0, Math.max(-y, Math.abs(x) * 0.8660254 + y * 0.5) * 1.5))
+}
+
+/** Atraso de uma casa do prisma grande: o meio fecha primeiro. */
+export const getJoinDelay = (x: number, y: number) => LOADER_JOIN.spread * getTipReach(x, y)
+
+/** Avanço (0..1) de um símbolo com esse atraso: parte e chega parado. */
+export function getGlyphProgress(time: number, delay: number): number {
+  const ratio = Math.min(1, Math.max(0, (time - delay) / LOADER_JOIN.flight))
+  return ratio * ratio * ratio * (ratio * (ratio * 6 - 15) + 10)
+}
+
+/** Quanto (0..1) o cromo da cena já tomou o lugar do símbolo numa casa com esse atraso. */
+export function getRevealProgress(time: number, delay: number): number {
+  return Math.min(1, Math.max(0, (time - delay - LOADER_FIRST_LANDING_SECONDS) / LOADER_JOIN.fade))
+}
+
+export interface GlyphRoute {
+  piece: number
+  /** Célula de origem, na lista de getPieceCells. */
+  source: number
+  /** Casa de destino, em px do buffer. */
+  toX: number
+  toY: number
+  /** 0: divide a origem com outro símbolo e acende no caminho. */
+  startAlpha: 0 | 1
+  /** 0: a casa já tem símbolo, e este se apaga ao pousar. */
+  endAlpha: 0 | 1
+}
+
+/** Reparte `items` em `count` grupos seguidos de tamanho parecido. */
+function getShare<T>(items: T[], index: number, count: number): T[] {
+  return items.slice(Math.round(index * items.length / count), Math.round((index + 1) * items.length / count))
+}
 
 /**
- * Posição do centro da peça (em alturas do prisma, a partir do centro dele, y para baixo), giro (em
- * voltas) e tamanho (1 = o da espera) no instante `progress` do voo. Recua, acelera em curva girando um
- * terço de volta (o triângulo fica igual), encolhe e bate no encaixe.
+ * Quem vai para onde. Cada um dos três forma a parte do prisma grande mais perto da ponta dele; dentro
+ * dela, a ordem de cima para baixo e da esquerda para a direita se mantém, e a forma se estica em vez
+ * de se embaralhar. Os três têm mais símbolos que o grande: os que sobram pousam junto de um vizinho.
  */
-export function getPiecePose(index: number, progress: number, hold: LoaderHold = LOADER_HOLDS.regular): PiecePose {
-  const direction = LOADER_PIECES[index]!
-  let reach: number
-  let turn: number
-  let swirl = 0
-  let settle = 0
-  if (progress < WIND_UP.length) {
-    const pull = 1 - (1 - progress / WIND_UP.length) ** 2
-    reach = hold.reach + WIND_UP.reach * pull
-    turn = -WIND_UP.turn * pull
+export function composeGlyphRoutes(layout: LoaderLayout): GlyphRoute[] {
+  const { cell, unit, centerX, centerY, height, hold } = layout
+  const targets: { x: number; y: number }[][][] = LOADER_PIECES.map(() => [])
+  // A grade da cena conta as linhas de baixo para cima; aqui o y desce.
+  const lastRow = Math.floor((height - centerY + unit * 2 / 3) / cell)
+  for (let row = lastRow; row >= 0; row--) {
+    const y = height - (row + 0.5) * cell
+    const localY = (y - centerY) / unit
+    if (localY < -2 / 3 || localY > 1 / 3) continue
+    const halfWidth = (localY + 2 / 3) / Math.sqrt(3)
+    const bands: { x: number; y: number }[][] = LOADER_PIECES.map(() => [])
+    for (let column = Math.max(0, Math.floor((centerX - halfWidth * unit) / cell)); (column + 0.5) * cell <= centerX + halfWidth * unit; column++) {
+      const x = (column + 0.5) * cell
+      const localX = (x - centerX) / unit
+      if (Math.abs(localX) > halfWidth) continue
+      // A ponta mais próxima: a de cima ou a do lado.
+      const piece = -localY > Math.abs(localX) * 0.8660254 + localY * 0.5 ? 0 : localX < 0 ? 1 : 2
+      bands[piece]!.push({ x, y })
+    }
+    bands.forEach((band, piece) => { if (band.length) targets[piece]!.push(band) })
   }
-  else {
-    const advance = Math.min(1, (progress - WIND_UP.length) / (1 - WIND_UP.length))
-    const start = hold.reach + WIND_UP.reach
-    reach = start + (SETTLED_REACH - start) * advance ** 2.6
-    const spin = Math.min(1, advance / TURN_END)
-    settle = spin * spin * (3 - 2 * spin)
-    turn = -WIND_UP.turn + (1 / 3 + WIND_UP.turn) * settle
-    swirl = FLIGHT_SWIRL * Math.sin(Math.PI * advance)
-  }
-  const angle = (direction + swirl) * 2 * Math.PI
-  return {
-    x: Math.sin(angle) * reach,
-    y: -Math.cos(angle) * reach + getHoldDrop(hold) * (1 - settle),
-    turn,
-    scale: 1 + (1 / hold.scale - 1) * settle,
-  }
-}
-
-/** O transform da peça; 1em é a altura do prisma formado (PrismLoader.vue). */
-export function composePieceTransform({ x, y, turn, scale }: PiecePose): string {
-  const round = (value: number) => String(Number(value.toFixed(5)) + 0)
-  return `translate(${round(x)}em, ${round(y)}em) rotate(${round(turn)}turn) scale(${round(scale)})`
-}
-
-/** Quadros do voo da peça, já com a aceleração dentro: a animação corre linear entre eles. */
-export function composePieceFrames(index: number, hold: LoaderHold): { transform: string }[] {
-  const frameCount = 32
-  return Array.from({ length: frameCount + 1 }, (_, frame) => ({ transform: composePieceTransform(getPiecePose(index, frame / frameCount, hold)) }))
+  const cells = getPieceCells(unit * hold.scale / 2 / cell).map((pieceCell, source) => ({ ...pieceCell, source }))
+  return targets.flatMap((bands, piece) => {
+    const total = bands.reduce((sum, band) => sum + band.length, 0)
+    let taken = 0
+    return bands.flatMap((band) => {
+      const from = Math.round(taken * cells.length / total)
+      taken += band.length
+      const group = cells.slice(from, Math.round(taken * cells.length / total)).sort((first, second) => first.x - second.x)
+      if (!group.length) return []
+      const routes: GlyphRoute[] = []
+      if (group.length >= band.length) {
+        band.forEach(({ x, y }, index) => getShare(group, index, band.length).forEach(({ source }, order) => {
+          routes.push({ piece, source, toX: x, toY: y, startAlpha: 1, endAlpha: order ? 0 : 1 })
+        }))
+      }
+      else {
+        group.forEach(({ source }, index) => getShare(band, index, group.length).forEach(({ x, y }, order) => {
+          routes.push({ piece, source, toX: x, toY: y, startAlpha: order ? 0 : 1, endAlpha: 1 })
+        }))
+      }
+      return routes
+    })
+  })
 }
 
 /**
@@ -147,49 +208,4 @@ export function composeIntroTriangleHeightCss(): string {
 export function getIntroTriangleHeight(width: number, height: number): number {
   const ratios = getIntroTriangleHeightRatios()
   return Math.max(ratios.cappedHeight * height, Math.min(ratios.landscapeHeight * height, ratios.portraitWidth * width))
-}
-
-/** Tempo da onda depois de um quadro de deltaMs, com o passo limitado a LOADER_MAX_FRAME_STEP_MS. */
-export function getNextAssembleElapsedMs(elapsedMs: number, deltaMs: number) {
-  return elapsedMs + Math.min(Math.max(deltaMs, 0), LOADER_MAX_FRAME_STEP_MS)
-}
-
-/** Opacidade das peças enquanto o cromo se espalha por baixo delas: somem depois de a onda passar. */
-export function getLoaderOpacity(assemble: number): number {
-  const progress = Math.min(1, Math.max(0, (assemble - 0.25) / 0.6))
-  return 1 - progress * progress * (3 - 2 * progress)
-}
-
-/** Um quadro acima disto conta como atraso. */
-const WARMUP_SLOW_FRAME_MS = 45
-/** Trecho sem atraso que mostra que os shaders acabaram: um quadro bom sozinho pode cair entre dois deles. */
-const WARMUP_CALM_MS = 110
-const WARMUP_CALM_FRAMES = 4
-/** Num aparelho lento demais para isso, a abertura segue assim mesmo. */
-const WARMUP_LIMIT_MS = 2500
-
-/**
- * Aquecimento da cena, desenhada escondida logo depois de compilar: a função recebe a hora de cada
- * quadro e devolve true quando já dá para começar a mexer na tela sem travar.
- */
-export function createWarmup(): (now: number) => boolean {
-  let startTime: number | undefined
-  let previousTime = 0
-  let calmStartTime = 0
-  let calmFrameCount = 0
-  return (now) => {
-    if (startTime === undefined) {
-      startTime = previousTime = calmStartTime = now
-      return false
-    }
-    if (now - previousTime > WARMUP_SLOW_FRAME_MS) {
-      calmStartTime = now
-      calmFrameCount = 0
-    }
-    else {
-      calmFrameCount++
-    }
-    previousTime = now
-    return (calmFrameCount >= WARMUP_CALM_FRAMES && now - calmStartTime >= WARMUP_CALM_MS) || now - startTime >= WARMUP_LIMIT_MS
-  }
 }

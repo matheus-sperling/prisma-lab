@@ -13,7 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
-import { LOADER_FILL_SECONDS, LOADER_MIN_HOLD_MS, getLoaderOpacity, getNextAssembleElapsedMs } from '~/utils/prism-loader'
+import { LOADER_JOIN_SECONDS, LOADER_MIN_HOLD_MS } from '~/utils/prism-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { getScrollFriction } from '~/utils/scroll-friction'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
@@ -92,17 +92,15 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
- * Loading da abertura: três prismas pequenos vêm no HTML e ficam parados enquanto o 3D carrega. Com a
- * cena pronta, eles se encaixam (PrismLoader.vue), o vão do meio acende num clarão e o cromo da cena
- * se espalha dele até as pontas (assemble de 0 a 1).
+ * Loading da abertura: três prismas pequenos vêm no HTML e se animam enquanto o 3D carrega. Com a cena
+ * pronta, os símbolos deles voam até formar o prisma grande (PrismLoader.vue), e o cromo da cena acende
+ * em cada casa em que um pousa (assemble de 0 a 1).
  * Começa ligado para já sair do servidor.
  */
 const isLoaderActive = ref(true)
 const isLoaderAssembling = ref(false)
 const assemble = ref(0)
-const loader = useTemplateRef<{ play: () => Promise<void> }>('loader')
-/** Tirada do mesmo assemble que o shader lê, para as peças só sumirem com o cromo já por baixo. */
-const loaderOpacity = computed(() => getLoaderOpacity(assemble.value))
+const loader = useTemplateRef<{ join: () => Promise<number>; setReveal: (time: number) => void }>('loader')
 /**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
@@ -649,36 +647,55 @@ async function playIntro(isAfterLoader = false) {
 
 function handleSceneReady() {
   isSceneReady.value = true
-  // Com o loading na tela, a abertura espera as peças formarem o prisma (assembleFromLoader).
+  // Com o loading na tela, a abertura espera os símbolos formarem o prisma (assembleFromLoader).
   if (isLoaderActive.value) void assembleFromLoader()
   else void playIntro()
 }
 
 let assembleFrame = 0
 
-/** Quando a página montou com as peças à vista (elas já vinham no HTML). */
+/** Desde quando os três prismas se mexem na tela. */
 let loaderStartTime = 0
+/** Abrir a cena e o login prende a página: os dois esperam o loading desenhar o primeiro quadro. */
+const isHeavyHeld = ref(true)
+/** Sem notícia do loading até aqui, a página segue assim mesmo. */
+const HEAVY_HOLD_LIMIT_MS = 800
+let heavyTimer: ReturnType<typeof setTimeout> | undefined
+
+function releaseHeavy() {
+  clearTimeout(heavyTimer)
+  if (!isHeavyHeld.value) return
+  loaderStartTime = performance.now()
+  isHeavyHeld.value = false
+  // Monta o login já agora (ver hasDoor) e recalcula os gatilhos com a altura final da página.
+  if (hasDoor.value) return
+  hasDoor.value = true
+  void nextTick(() => {
+    lenis?.resize()
+    ScrollTrigger.refresh()
+  })
+}
+
+/** Maior avanço de assemble por quadro, em segundos: um quadro atrasado não pula a chegada do cromo. */
+const MAX_ASSEMBLE_STEP = 1 / 15
 
 /**
- * Depois de pelo menos LOADER_MIN_HOLD_MS à vista, as peças voam e se encaixam. No clarão, o canvas da
- * cena acende por baixo e o cromo se espalha. Com o prisma formado, a abertura segue.
+ * Depois de pelo menos LOADER_MIN_HOLD_MS à vista, os símbolos dos três partem para o prisma grande, e o
+ * cromo da cena acende onde eles pousam. Com o prisma formado, a abertura segue.
  */
 async function assembleFromLoader() {
   const waitMs = LOADER_MIN_HOLD_MS - (performance.now() - loaderStartTime)
   if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
-  if (!isLoaderActive.value) return
-  // Cancelado (abertura pulada ou página trocada): quem cancelou já cuidou do resto.
-  try { await loader.value?.play() }
-  catch { return }
+  if (!isLoaderActive.value || !loader.value) return
+  const startTime = await loader.value.join()
+  // Abertura pulada ou página trocada nesse meio-tempo.
   if (!isLoaderActive.value) return
   isLoaderAssembling.value = true
-  // Relógio próprio, e não um tween: um quadro atrasado não pode pular a onda.
-  let elapsedMs = 0
-  let previousTime: number | undefined
+  let elapsed = 0
   const step = (time: number) => {
-    if (previousTime !== undefined) elapsedMs = getNextAssembleElapsedMs(elapsedMs, time - previousTime)
-    previousTime = time
-    assemble.value = Math.min(elapsedMs / (LOADER_FILL_SECONDS * 1000), 1)
+    elapsed = Math.max(elapsed, Math.min((time - startTime) / 1000, elapsed + MAX_ASSEMBLE_STEP))
+    loader.value?.setReveal(elapsed)
+    assemble.value = Math.min(elapsed / LOADER_JOIN_SECONDS, 1)
     if (assemble.value < 1) {
       assembleFrame = requestAnimationFrame(step)
       return
@@ -691,6 +708,7 @@ async function assembleFromLoader() {
 }
 
 function stopLoader() {
+  if (isHeavyHeld.value && isMounted.value) releaseHeavy()
   cancelAnimationFrame(assembleFrame)
   assemble.value = 1
   isLoaderActive.value = false
@@ -707,7 +725,6 @@ function handleSceneFallback() {
 let openingContext: gsap.Context | undefined
 let previousScrollRestoration: ScrollRestoration | undefined
 onMounted(() => {
-  loaderStartTime = performance.now()
   gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin)
   if (isTickerNear.value) startTicker()
   narrowQuery = matchMedia('(max-width: 720px)')
@@ -760,14 +777,8 @@ onMounted(() => {
     if (isReduced.value) stopLoader()
     introTimer = setTimeout(skipIntro, INTRO_TIMEOUT_MS)
   }
-  // Monta o login já agora (ver hasDoor) e recalcula os gatilhos com a altura final da página.
-  if (!hasDoor.value) {
-    hasDoor.value = true
-    void nextTick(() => {
-      lenis?.resize()
-      ScrollTrigger.refresh()
-    })
-  }
+  if (isLoaderActive.value) heavyTimer = setTimeout(releaseHeavy, HEAVY_HOLD_LIMIT_MS)
+  else releaseHeavy()
   // Fontes e imagens mudam a altura das seções: recalcula os gatilhos quando terminarem.
   document.fonts?.ready.then(() => ScrollTrigger.refresh())
   if (import.meta.dev) {
@@ -789,6 +800,7 @@ onBeforeUnmount(() => {
   for (const unbind of unbindHoverScrambles) unbind()
   setupRayCardGlass(null)
   clearTimeout(introTimer)
+  clearTimeout(heavyTimer)
   introTween?.kill()
   cancelAnimationFrame(assembleFrame)
   openingContext?.revert()
@@ -802,9 +814,9 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :is-held="isHeavyHeld" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <PrismLoader v-if="isLoaderActive" ref="loader" :style="{ opacity: loaderOpacity }" />
+      <PrismLoader v-if="isLoaderActive" ref="loader" @started="releaseHeavy" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <LiquidGlassFilter v-if="rayCardGlass" :id="RAY_CARD_GLASS_ID" v-bind="rayCardGlass" />
@@ -1026,8 +1038,8 @@ onBeforeUnmount(() => {
 /* Com a cena 3D acesa o véu vem desenhado nela: este em CSS, composto em 8 bits por cima do canvas,
    achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
 .is-scene-ready .landing-veil { opacity: 0; }
-/* Durante o loading: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e o canvas da
-   cena acende de uma vez no clarão do encaixe, antes de o primeiro glifo aparecer. */
+/* Durante o loading: o véu (que em cima do fundo liso vira faixas de preto) fica apagado, e o canvas da
+   cena acende de uma vez, ainda vazio, quando os símbolos partem. */
 .is-loader-active .landing-veil { opacity: 0; transition: none; }
 .is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
 .is-loader-assembling .landing-stage :deep(.prism-scene) { transition: none; }
