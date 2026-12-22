@@ -1,5 +1,5 @@
 // Loading da abertura da landing, sempre em ASCII. Duas metades que precisam bater:
-// - o loading é um anel fino de traços ASCII (- / | \) com a cabeça acesa girando e a cauda
+// - o loading é um anel fino de traços em arco, com a cabeça acesa girando e a cauda
 //   apagando atrás. É HTML e CSS que vem pronto do servidor (AsciiSpinner.vue): o navegador o anima
 //   sozinho, sem depender do JavaScript, que fica preso baixando e montando o 3D;
 // - quando a cena fica pronta, o mesmo anel passa a ser desenhado pelos glifos do contorno do
@@ -50,10 +50,17 @@ export const LOADER_CENTER_DROP_RATIO = 1 / 6
 /** Lado da célula dos glifos do anel em CSS (a cena usa de 7 a 10 px). */
 export const LOADER_CELL_PX = 8
 /**
- * Quantos traços formam cada fio do anel: perto de um por célula da volta num notebook, para ficar
- * um traço tracejado. O shader põe os glifos do contorno nessas mesmas casas enquanto é anel.
+ * Quantos traços formam cada fio do anel: perto de um por célula da volta, para ficar tracejado. Na
+ * tela pequena o anel encolhe e leva menos traços; com os 64, virariam pontinhos, e o contorno do
+ * prisma nem teria glifos para todos. O shader usa essas mesmas casas enquanto é anel.
  */
-export const LOADER_RING_GLYPH_COUNT = 64
+export const LOADER_RING_GLYPH_COUNT = { regular: 64, compact: 24 } as const
+/** Até estas medidas (largura ou altura, em px CSS) vale o anel compacto; AsciiSpinner.vue repete na @container. */
+export const LOADER_COMPACT_MAX_SIZE = { width: 640, height: 480 } as const
+/** Parte da casa ocupada pelo traço; o resto é o vão até o próximo. */
+export const LOADER_RING_DASH_RATIO = 0.7
+/** Espessura do traço do anel, em px CSS. */
+export const LOADER_RING_STROKE_PX = 1.12
 /**
  * Fios do anel, em células para dentro do raio: o contorno do prisma tem duas células de espessura,
  * e o shader encolhe essa faixa junto com o anel, o que dá dois fios colados.
@@ -79,31 +86,43 @@ export function getRingOpacity(weight: number): number {
   return (0.25 + 0.75 * weight) * (0.3 + 0.9 * weight) / 1.2
 }
 
-export interface RingGlyph {
-  /** Fração da volta (0 a 1), no sentido horário a partir do topo: o traço é a cabeça nela. */
-  turn: number
-  /** Direção da casa a partir do centro, em coordenadas de tela (y para baixo). */
-  x: number
-  y: number
-  /** Direção do traço: a tangente exata do anel, para ele ficar redondo. */
-  strokeAngle: number
-  /** Quantas células para dentro do raio fica o fio deste traço. */
-  inset: number
-}
-
-/** Traços do anel: cada fio com os seus igualmente espaçados. */
-export function composeRingGlyphs(): RingGlyph[] {
-  return LOADER_RING_STRAND_INSETS.flatMap(inset => Array.from({ length: LOADER_RING_GLYPH_COUNT }, (_, index) => {
-    const turn = index / LOADER_RING_GLYPH_COUNT
-    const angle = turn * 360
-    const radians = turn * 2 * Math.PI
-    return { turn, x: Math.sin(radians), y: -Math.cos(radians), strokeAngle: angle % 180, inset }
-  }))
+/** Traços por fio do anel nesta tela, a mesma escolha da @container do CSS. */
+export function getRingGlyphCount(width: number, height: number): number {
+  const isCompact = width <= LOADER_COMPACT_MAX_SIZE.width || height <= LOADER_COMPACT_MAX_SIZE.height
+  return isCompact ? LOADER_RING_GLYPH_COUNT.compact : LOADER_RING_GLYPH_COUNT.regular
 }
 
 /**
- * Altura do triângulo da abertura em px CSS como expressão CSS (lvh e vw), para o círculo ser
- * posicionado pelo servidor sem saber o tamanho da tela. Igual à projeção da câmera da abertura:
+ * Máscara dos traços do anel (repeating-conic-gradient): cada um centrado na sua casa, a primeira no
+ * topo. As bordas são uma rampa curta, para a ponta do traço não serrilhar.
+ */
+export function composeRingDashMask(glyphCount: number): string {
+  const period = 360 / glyphCount
+  const dash = period * LOADER_RING_DASH_RATIO
+  const ramp = period * 0.08
+  const degrees = (value: number) => `${value.toFixed(4)}deg`
+  return `repeating-conic-gradient(from ${degrees(-(dash + ramp) / 2)}, #0000 0deg, #000 ${degrees(ramp)}, #000 ${degrees(dash)}, #0000 ${degrees(dash + ramp)}, #0000 ${degrees(period)})`
+}
+
+/**
+ * Máscara dos fios do anel (radial-gradient), de dentro para fora, em volta de var(--radius). O
+ * navegador calcula cada pixel pela distância até o centro, então o círculo é exato.
+ */
+export function composeRingStrandMask(): string {
+  const halfStroke = LOADER_RING_STROKE_PX / 2
+  const halfRamp = 0.5
+  const edges = [[-halfStroke - halfRamp, '#0000'], [-halfStroke + halfRamp, '#000'], [halfStroke - halfRamp, '#000'], [halfStroke + halfRamp, '#0000']] as const
+  const stops = [...LOADER_RING_STRAND_INSETS].reverse().flatMap(inset => edges.map(([edge, color]) => {
+    const offset = edge - inset * LOADER_CELL_PX
+    return `${color} calc(var(--radius) ${offset < 0 ? '-' : '+'} ${Math.abs(offset).toFixed(3)}px)`
+  }))
+  return `radial-gradient(circle, ${stops.join(', ')})`
+}
+
+/**
+ * Altura do triângulo da abertura em px CSS como expressão CSS (lvh e cqw), para o círculo ser
+ * posicionado pelo servidor sem saber o tamanho da tela. A largura é a do contêiner, e não vw, que
+ * conta a barra de rolagem e deixaria o anel maior que o da cena. Igual à projeção da câmera da abertura:
  * deitada, cabe pela altura; em pé, pela largura; muito estreita, o campo de visão trava em 90°.
  */
 export function getIntroTriangleHeightRatios() {
@@ -123,7 +142,7 @@ export function getIntroTriangleHeightRatios() {
 export function composeIntroTriangleHeightCss(): string {
   const ratios = getIntroTriangleHeightRatios()
   const percent = (value: number) => (value * 100).toFixed(3)
-  return `max(${percent(ratios.cappedHeight)}lvh, min(${percent(ratios.landscapeHeight)}lvh, ${percent(ratios.portraitWidth)}vw))`
+  return `max(${percent(ratios.cappedHeight)}lvh, min(${percent(ratios.landscapeHeight)}lvh, ${percent(ratios.portraitWidth)}cqw))`
 }
 
 /** A mesma altura calculada para uma tela, para testar e para o shader. */
@@ -139,16 +158,17 @@ export function getSpinnerHead(elapsedSeconds: number): number {
 }
 
 /**
- * Quadros-chave CSS da opacidade de um traço ao longo de uma volta: em 0% ele é a cabeça, e a
- * cauda apaga até 100%. Cada traço roda com um atraso igual à sua fração da volta.
+ * Paradas da cauda do anel, no sentido horário a partir do topo: a cabeça, acesa, fica no fim da
+ * volta (o topo) e a cauda apaga atrás dela. O CSS gira este degradê inteiro.
  */
-export function composeRingKeyframes(): string {
+export function composeRingSweepStops(): { turn: number; opacity: number }[] {
   const stopCount = 24
   return Array.from({ length: stopCount + 1 }, (_, index) => {
-    const behind = index / stopCount
-    const opacity = getRingOpacity(index === stopCount ? getRingWeight(0.9999) : getRingWeight(behind))
-    return `${(behind * 100).toFixed(3)}% { opacity: ${opacity.toFixed(3)} }`
-  }).join(' ')
+    const turn = index / stopCount
+    // Em 0 já é a ponta da cauda, e não a cabeça da volta seguinte.
+    const weight = getRingWeight(index === 0 ? 0.9999 : 1 - turn)
+    return { turn, opacity: Number(getRingOpacity(weight).toFixed(4)) }
+  })
 }
 
 /** Tempo do voo depois de um quadro de deltaMs, com o passo limitado a LOADER_MAX_FRAME_STEP_MS. */

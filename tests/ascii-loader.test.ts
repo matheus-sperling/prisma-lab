@@ -8,10 +8,13 @@ import {
   LOADER_MAX_FRAME_STEP_MS,
   LOADER_RADIUS_RATIO,
   LOADER_CELL_PX,
-  LOADER_RING_GLYPH_COUNT,
+  LOADER_RING_DASH_RATIO,
+  LOADER_RING_STROKE_PX,
   composeIntroTriangleHeightCss,
-  composeRingGlyphs,
-  composeRingKeyframes,
+  composeRingDashMask,
+  composeRingStrandMask,
+  composeRingSweepStops,
+  getRingGlyphCount,
   getRingOpacity,
   getRingWeight,
   getIntroTriangleHeight,
@@ -50,12 +53,12 @@ describe('loading em ASCII da abertura: onde o prisma vai acender', () => {
     }
   })
 
-  it('a altura do triângulo em CSS (lvh e vw) é a da projeção em qualquer tela', () => {
+  it('a altura do triângulo em CSS (lvh e cqw, a largura do palco sem a barra de rolagem, como na cena) é a da projeção em qualquer tela', () => {
     for (const [width, height] of Object.values(SCREENS)) {
       const [apex, left] = projectIntroFaceCorners(width, height)
       expect(getIntroTriangleHeight(width, height)).toBeCloseTo(left.y - apex.y, 3)
     }
-    expect(composeIntroTriangleHeightCss()).toMatch(/^max\([\d.]+lvh, min\([\d.]+lvh, [\d.]+vw\)\)$/)
+    expect(composeIntroTriangleHeightCss()).toMatch(/^max\([\d.]+lvh, min\([\d.]+lvh, [\d.]+cqw\)\)$/)
   })
 
   it('o centro do círculo é o centro do triângulo: 1/6 da altura abaixo do meio da tela', () => {
@@ -87,34 +90,54 @@ describe('loading em ASCII da abertura: o anel de traços', () => {
     expect(getRingOpacity(0)).toBeCloseTo(0.0625)
   })
 
-  it('os traços cobrem a volta por igual em dois fios, cada um na tangente exata', () => {
-    const glyphs = composeRingGlyphs()
-    expect(glyphs).toHaveLength(LOADER_RING_GLYPH_COUNT * 2)
-    expect(glyphs[0]).toMatchObject({ turn: 0, x: 0, y: -1, strokeAngle: 0, inset: 0 })
-    expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]).toMatchObject({ turn: 0.25, strokeAngle: 90 })
-    expect(glyphs[LOADER_RING_GLYPH_COUNT / 4]!.x).toBeCloseTo(1)
-    expect(glyphs[3]!.strokeAngle).toBeCloseTo(3 / LOADER_RING_GLYPH_COUNT * 360)
-    expect(glyphs[LOADER_RING_GLYPH_COUNT]).toMatchObject({ turn: 0, inset: 1 })
+  it.each([64, 24])('a máscara de %i traços os tem iguais na volta, o primeiro centrado no topo', glyphCount => {
+    const mask = composeRingDashMask(glyphCount)
+    const start = Number(mask.match(/from (-[\d.]+)deg/)![1])
+    const stops = [...mask.matchAll(/(#000|#0000) ([\d.]+)deg/g)].map(match => ({ isInk: match[1] === '#000', angle: Number(match[2]) }))
+    const [off, on, inkEnd, gapStart, period] = stops
+    expect(stops.map(stop => stop.isInk)).toEqual([false, true, true, false, false])
+    expect(period!.angle * glyphCount).toBeCloseTo(360, 1)
+    // Início e fim do traço, na metade de cada borda suave.
+    const dashStart = (off!.angle + on!.angle) / 2
+    const dashEnd = (inkEnd!.angle + gapStart!.angle) / 2
+    expect((dashEnd - dashStart) / period!.angle).toBeCloseTo(LOADER_RING_DASH_RATIO, 3)
+    expect(start + (dashStart + dashEnd) / 2).toBeCloseTo(0, 3)
   })
 
-  it('num notebook os traços ficam perto de um por célula da volta: tracejado, nem colado nem ralo', () => {
-    for (const [width, height] of [SCREENS.desktop, [1280, 720]]) {
-      const spacing = 2 * Math.PI * getIntroTriangleHeight(width, height) * LOADER_RADIUS_RATIO / LOADER_RING_GLYPH_COUNT
-      expect(spacing / LOADER_CELL_PX).toBeGreaterThan(0.75)
+  it('a máscara tem dois fios, cada um centrado no próprio raio', () => {
+    const offsets = [...composeRingStrandMask().matchAll(/calc\(var\(--radius\) ([+-]) ([\d.]+)px\)/g)].map(match => Number(`${match[1]}${match[2]}`))
+    expect(offsets).toHaveLength(8)
+    const centers = [offsets.slice(0, 4), offsets.slice(4)].map(edges => edges.reduce((sum, edge) => sum + edge, 0) / 4)
+    expect(centers[0]).toBeCloseTo(-LOADER_CELL_PX)
+    expect(centers[1]).toBeCloseTo(0)
+    expect(offsets).toEqual([...offsets].sort((first, second) => first - second))
+  })
+
+  it('do celular ao monitor, os traços ficam perto de um por célula da volta: tracejado, nem colado nem ralo', () => {
+    for (const [width, height] of [SCREENS.desktop, SCREENS.wide, SCREENS.tablet, SCREENS.phone, [1280, 720], [320, 568], [844, 390]] as const) {
+      const spacing = 2 * Math.PI * getIntroTriangleHeight(width, height) * LOADER_RADIUS_RATIO / getRingGlyphCount(width, height)
+      expect(spacing / LOADER_CELL_PX).toBeGreaterThan(0.55)
       expect(spacing / LOADER_CELL_PX).toBeLessThan(1.5)
     }
   })
 
-  it('o shader põe o anel nas mesmas casas, com o traço na tangente exata', () => {
-    expect(ASCII_PARTICLE_VERTEX).toContain(`const float RING_GLYPH_COUNT = ${LOADER_RING_GLYPH_COUNT.toFixed(1)}`)
-    expect(ASCII_PARTICLE_FRAGMENT).toContain('if (vRingStroke > 0.5)')
+  it('o shader desenha os mesmos traços, em arco, com as medidas do anel em CSS', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('uniform float uRingGlyphCount;')
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float RING_DASH_RATIO = ${LOADER_RING_DASH_RATIO}`)
+    expect(ASCII_PARTICLE_VERTEX).toContain(`const float RING_STROKE_RATIO = ${LOADER_RING_STROKE_PX / LOADER_CELL_PX}`)
+    expect(ASCII_PARTICLE_VERTEX).toContain('uniform float uRingCell;')
+    expect(ASCII_PARTICLE_FRAGMENT).toContain('arcDistance(')
+    // Um glifo só por casa: sem casa vazia nem traço dobrado.
+    expect(ASCII_PARTICLE_VERTEX).toContain('slotShare')
   })
 
-  it('os quadros-chave começam na cabeça acesa e apagam até a ponta da cauda', () => {
-    const opacities = [...composeRingKeyframes().matchAll(/opacity: ([\d.]+)/g)].map(match => Number(match[1]))
-    expect(opacities[0]).toBe(1)
-    for (let index = 1; index < opacities.length; index++) expect(opacities[index]).toBeLessThanOrEqual(opacities[index - 1]!)
-    expect(opacities.at(-1)).toBeLessThan(0.1)
+  it('a cauda acende até a cabeça, que fica no topo, e segue a opacidade do anel', () => {
+    const stops = composeRingSweepStops()
+    expect(stops[0]!.turn).toBe(0)
+    expect(stops.at(-1)).toEqual({ turn: 1, opacity: 1 })
+    for (const { turn, opacity } of stops.slice(1)) expect(opacity).toBeCloseTo(getRingOpacity(getRingWeight(1 - turn)), 3)
+    for (let index = 1; index < stops.length; index++) expect(stops[index]!.opacity).toBeGreaterThanOrEqual(stops[index - 1]!.opacity)
+    expect(stops[0]!.opacity).toBeLessThan(0.1)
   })
 
   it('o shader desenha a linha com a mesma cauda do anel em CSS', () => {

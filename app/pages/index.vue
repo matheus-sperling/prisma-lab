@@ -658,8 +658,8 @@ let assembleFrame = 0
 
 /** Quando o anel começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
 function getSpinnerStartTime() {
-  const glyph = page.value?.querySelector('.ascii-spinner-glyph')
-  const startTime = glyph?.getAnimations()[0]?.startTime
+  const sweep = page.value?.querySelector('.ascii-spinner-sweep')
+  const startTime = sweep?.getAnimations()[0]?.startTime
   return typeof startTime === 'number' ? startTime : performance.now()
 }
 

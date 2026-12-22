@@ -44,7 +44,7 @@ import {
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
-import { LOADER_CENTER_DROP_RATIO, LOADER_RADIUS_RATIO, getIntroTriangleHeight } from '../ascii-loader'
+import { LOADER_CELL_PX, LOADER_CENTER_DROP_RATIO, LOADER_RADIUS_RATIO, LOADER_RING_GLYPH_COUNT, getIntroTriangleHeight, getRingGlyphCount } from '../ascii-loader'
 
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
 const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
@@ -595,6 +595,8 @@ export class PrismScene {
         uRuleSellLabel: { value: new Vector4() },
         uRuleBuyLabel: { value: new Vector4() },
         uAssemble: { value: new Vector4(1, 0, 0, 0) },
+        uRingCell: { value: LOADER_CELL_PX },
+        uRingGlyphCount: { value: LOADER_RING_GLYPH_COUNT.regular },
       },
       transparent: true,
       depthWrite: false,
@@ -1730,6 +1732,8 @@ export class PrismScene {
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
+    this.asciiParticles.uniforms.uRingCell!.value = LOADER_CELL_PX * pixelRatio
+    this.asciiParticles.uniforms.uRingGlyphCount!.value = getRingGlyphCount(this.cssSize.x, this.cssSize.y)
     this.asciiParticles.uniforms.uAssemble!.value.set(
       this.assemble,
       triangleHeight * LOADER_RADIUS_RATIO,
