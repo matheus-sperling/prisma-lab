@@ -599,6 +599,8 @@ const INTRO_TIMEOUT_MS = 10000
 let introTween: gsap.core.Tween | undefined
 let introTimer: ReturnType<typeof setTimeout> | undefined
 let isIntroStarted = false
+/** Com o JavaScript rodando, quem cuida da abertura é ele: desliga a saída em CSS (landing-rescue). */
+const isMounted = ref(false)
 
 /** O texto da abertura entra (e a abertura acaba). */
 function finishIntro() {
@@ -728,6 +730,10 @@ onMounted(() => {
     window.scrollTo(0, 0)
   }
   const root = page.value
+  // O JavaScript chegou tão tarde que a saída em CSS já mostrou o texto: não o esconde de novo.
+  const heroBlock = root?.querySelector('.landing-hero .landing-block')
+  const isRescued = !!heroBlock && getComputedStyle(heroBlock).visibility === 'visible'
+  isMounted.value = true
   lockScroll()
   releaseChoreography()
   reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
@@ -746,6 +752,9 @@ onMounted(() => {
     if (root) gsap.set(root, { autoAlpha: 0 })
     skipIntro()
     void flyTo(door.id)
+  }
+  else if (isRescued) {
+    skipIntro()
   }
   else {
     if (isReduced.value) stopLoader()
@@ -788,7 +797,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="page" class="landing" :class="{ 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced, 'is-loader-active': isLoaderActive, 'is-loader-pending': isLoaderActive && !isLoaderAssembling, 'is-loader-assembling': isLoaderAssembling }">
+  <div ref="page" class="landing" :class="{ 'is-mounted': isMounted, 'is-scene-ready': isSceneReady, 'is-intro-pending': !isIntroDone, 'is-reduced': isReduced, 'is-loader-active': isLoaderActive, 'is-loader-pending': isLoaderActive && !isLoaderAssembling, 'is-loader-assembling': isLoaderAssembling }">
     <a class="landing-skip" href="#porta">Pular para a entrada do laboratório</a>
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
@@ -997,6 +1006,12 @@ onBeforeUnmount(() => {
 @supports (height: 100lvh) { .landing-stage { bottom: auto; height: 100lvh; } }
 /* Enquanto o prisma está no centro, a abertura espera escondida; o GSAP a faz entrar. */
 .is-intro-pending :is(.landing-topbar, .landing-hero .landing-block, .landing-rail) { visibility: hidden; }
+/* Se o JavaScript não carregar (rede caindo, versão trocada no meio da visita), ninguém fica preso no
+   loading: depois de 12 s ele some e o texto aparece. */
+.landing:not(.is-mounted) :is(.landing-topbar, .landing-hero .landing-block, .landing-rail) { animation: landing-rescue 0s 12s forwards; }
+.landing:not(.is-mounted) .prism-loader { animation: landing-rescue-loader 0s 12s forwards; }
+@keyframes landing-rescue { to { visibility: visible; } }
+@keyframes landing-rescue-loader { to { visibility: hidden; } }
 /* Escurece o lado do texto para ele ler bem sobre o feixe e os raios. */
 .landing-veil {
   position: absolute;
