@@ -5,6 +5,7 @@
 // em volta e, com o mouse em cima, sobe, inclina e espalha uma onda pelo tecido.
 import { CARD_SETTLE_SECONDS, QUALITY_LEVELS, SHOCKWAVE_EVENT, SHOCKWAVE_SECONDS, addWave, boxToFabric, getBufferSize, createEmptyWaves, hasSpotlight, getIntensity, isInside, getNextQualityLevel, getOrbitingLight, getCursorGlow, getRevealAge, getWaveAges, approach, getShockwaveLevel, getTiltDirection, toFabricSpace, getCursorVelocity, isDeliberateEntry } from './model'
 import type { FabricMode, Point } from './model'
+import { waitForProgramLink } from '../shader-program'
 import { FRAGMENT_SHADER_SOURCE, UNIFORM_NAMES, VERTEX_SHADER_SOURCE } from './shader'
 
 const LIGHT_TAU = 0.45
@@ -25,6 +26,8 @@ export class CandleFabric {
   private isReducedMotion: boolean
   private gl: WebGL2RenderingContext | null = null
   private program: WebGLProgram | null = null
+  // O shader já compilou e o tecido pode desenhar.
+  private isBuilt = false
   private vao: WebGLVertexArrayObject | null = null
   private uniforms = {} as Record<UniformName, WebGLUniformLocation | null>
   private listeners: Listener[] = []
@@ -104,29 +107,45 @@ export class CandleFabric {
       [document, 'visibilitychange', () => { if (document.hidden) this.stop(); else this.requestPaint() }],
       [this.canvas, 'webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.stop(); this.canvas.hidden = true }],
       [this.canvas, 'webglcontextrestored', () => {
-        try { this.build(); this.lost = false; this.canvas.hidden = false; this.resize() }
+        try { this.build(); this.lost = false; this.canvas.hidden = false }
         catch { /* continua sem fundo animado */ }
       }],
     ]
     for (const [target, type, handler, options] of this.listeners) target.addEventListener(type, handler, options)
   }
 
+  /** Começa a compilar; o tecido só aparece em finishBuild, quando o shader fica pronto. */
   private build() {
+    this.isBuilt = false
     const gl = this.gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power', preserveDrawingBuffer: false })
     if (!gl) throw new Error('WebGL2 indisponível')
     const compile = (type: number, source: string) => {
       const s = gl.createShader(type)!
       gl.shaderSource(s, source)
       gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader')
       return s
     }
     const program = gl.createProgram()!
     gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE))
     gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE))
     gl.linkProgram(program)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'program')
     this.program = program
+    void waitForProgramLink(gl, program).then(() => {
+      // Descartado, ou o contexto caiu e já há outro programa a caminho.
+      if (this.discarded || this.lost || this.program !== program) return
+      this.finishBuild(gl, program)
+    })
+  }
+
+  private finishBuild(gl: WebGL2RenderingContext, program: WebGLProgram) {
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      if (gl.isContextLost()) return
+      const shaderLogs = (gl.getAttachedShaders(program) ?? []).map(shader => gl.getShaderInfoLog(shader))
+      console.warn('Fundo animado desativado:', gl.getProgramInfoLog(program), ...shaderLogs)
+      this.isActive = false
+      this.canvas.hidden = true
+      return
+    }
     this.vao = gl.createVertexArray()
     gl.bindVertexArray(this.vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
@@ -136,6 +155,8 @@ export class CandleFabric {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
     this.uniforms = Object.fromEntries(UNIFORM_NAMES.map(name => [name, gl.getUniformLocation(program, name)])) as Record<UniformName, WebGLUniformLocation | null>
     gl.bindVertexArray(null)
+    this.isBuilt = true
+    this.resize()
   }
 
   private move(e: PointerEvent) {
@@ -303,7 +324,7 @@ export class CandleFabric {
   private get viewHeight() { return this.cssHeight || innerHeight }
 
   private requestPaint() {
-    if (!this.isActive || this.isReducedMotion || this.isPaused || this.frame || this.lost || this.discarded || document.hidden) return
+    if (!this.isActive || !this.isBuilt || this.isReducedMotion || this.isPaused || this.frame || this.lost || this.discarded || document.hidden) return
     this.last = 0
     this.canvas.dataset.state = this.state
     this.frame = requestAnimationFrame(this.step)
@@ -352,7 +373,7 @@ export class CandleFabric {
 
   private draw() {
     const gl = this.gl
-    if (!gl || this.lost || this.discarded) return
+    if (!gl || !this.isBuilt || this.lost || this.discarded) return
     const u = this.uniforms
     gl.useProgram(this.program)
     gl.bindVertexArray(this.vao)

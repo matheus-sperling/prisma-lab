@@ -8,6 +8,7 @@
 // o cartão do raio sob o cursor (onMarks). A rolagem move a câmera (setProgress), o prisma gira para
 // os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho enquanto a aba está visível.
 // Este é o único arquivo que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
+import type { Camera } from 'three'
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, CustomBlending, DataTexture, DoubleSide, DynamicDrawUsage,
   ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
@@ -354,6 +355,8 @@ export class PrismScene {
   private isVisible = !document.hidden
   private isPaused = false
   private frame = 0
+  /** Os shaders já compilaram: antes disso o primeiro quadro travaria a página. */
+  private isCompiled = false
   private startTime = performance.now()
   private lastFrameTime = 0
   private frameTimes: number[] = []
@@ -673,6 +676,11 @@ export class PrismScene {
     const quad = new Mesh(this.track(new PlaneGeometry(2, 2)), this.scatterSimulation)
     quad.frustumCulled = false
     this.scatterScene.add(quad)
+  }
+
+  /** Lado da célula dos glifos, em px do buffer. */
+  private getCell() {
+    return PRISM_CELL_PX[this.tier] * this.renderer.getPixelRatio()
   }
 
   /** Refaz a grade de glifos (e zera o sopro) quando a tela ou o tamanho da célula muda. */
@@ -1568,8 +1576,37 @@ export class PrismScene {
     this.observer = new ResizeObserver(() => this.resize(host))
     this.observer.observe(host)
     this.resize(host)
-    this.requestFrame()
+    void this.compileShaders().then(() => {
+      if (this.isDisposed) return
+      this.isCompiled = true
+      this.requestFrame()
+    }).catch(() => { if (!this.isDisposed) this.onFallback() })
     return this
+  }
+
+  /**
+   * Compila todos os materiais em paralelo, fora do JavaScript, enquanto o loading gira. No primeiro
+   * quadro eles compilariam em fila, com a página parada por cerca de um segundo.
+   */
+  private async compileShaders() {
+    // Com a geometria dos glifos ainda vazia, o three compilaria outra variante e repetiria tudo no
+    // primeiro quadro.
+    this.setScatterGrid(this.getCell())
+    const compile = (scene: Scene, camera: Camera, target: WebGLRenderTarget | null) => {
+      // O destino muda o shader (cor de saída e tons), então cada cena compila com o seu.
+      this.renderer.setRenderTarget(target)
+      return this.renderer.compileAsync(scene, camera)
+    }
+    const compilations = [
+      compile(this.prismScene, this.camera, this.prismTarget),
+      compile(this.spectrumScene, this.camera, this.spectrumTarget),
+      compile(this.labelMaskScene, this.scatterCamera, this.labelMaskTarget),
+      // Os alvos do sopro têm a mesma cor de saída deste.
+      compile(this.scatterScene, this.scatterCamera, this.spectrumTarget),
+      compile(this.scene, this.camera, null),
+    ]
+    this.renderer.setRenderTarget(null)
+    await Promise.all(compilations)
   }
 
   private resize(host: HTMLElement) {
@@ -1679,7 +1716,7 @@ export class PrismScene {
   }
 
   private requestFrame() {
-    if (!this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
+    if (this.isCompiled && !this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
   }
 
   private render = (now: number) => {
@@ -1718,7 +1755,7 @@ export class PrismScene {
     for (const { material, intensity } of this.lights) material.uniforms.uIntensity!.value = intensity * lightAmount
     this.fanMaterial.uniforms.uIntensity!.value *= 1 + RAY_FLASH_GAIN * this.rayFlash * this.rayFlash
     const pixelRatio = this.renderer.getPixelRatio()
-    const cell = PRISM_CELL_PX[this.tier] * pixelRatio
+    const cell = this.getCell()
     this.setScatterGrid(cell)
     for (const material of this.glyphMaterials) {
       material.uniforms.uResolution!.value.copy(this.drawingSize)
