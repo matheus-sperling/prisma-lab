@@ -68,6 +68,24 @@ describe('prisma em ASCII que o cursor sopra', () => {
     }
   })
 
+  it('escurece o cromo em volta da saída da luz antes de gravar o gráfico, que fica intacto', () => {
+    expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uLightClear', 'uSpectrum', 'uSpectrumGain']))
+    const clearIndex = ASCII_PARTICLE_VERTEX.indexOf('float lightClear =')
+    expect(clearIndex).toBeGreaterThan(ASCII_PARTICLE_VERTEX.indexOf('vLevel = (0.55'))
+    expect(clearIndex).toBeLessThan(ASCII_PARTICLE_VERTEX.indexOf('float stageStrength ='))
+    // Abaixo de 0.42 o glifo é ponto (glyphCoverage): nenhum + × * do metal sobra na saída.
+    const energyLimit = Number(ASCII_PARTICLE_VERTEX.match(/vEnergy = mix\(vEnergy, min\(vEnergy, ([\d.]+)\), lightClear\)/)?.[1])
+    expect(energyLimit).toBeLessThan(0.42)
+    // Só limita o reflexo: a malha escura não muda, para não abrir um buraco redondo no metal.
+    expect(ASCII_PARTICLE_VERTEX).toMatch(/vBrightness = mix\(vBrightness, min\(vBrightness, [\d.]+\), lightClear\)/)
+    expect(ASCII_PARTICLE_VERTEX).toMatch(/vLevel = mix\(vLevel, min\(vLevel, [\d.]+\), lightClear\)/)
+  })
+
+  it('o reflexo também não cobre o arco-íris onde ele passa na frente do metal', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('texture2D(uSpectrum, homeUv)')
+    expect(ASCII_PARTICLE_VERTEX).toMatch(/float lightClear = max\(/)
+  })
+
   it('usa os glifos do tecido do login, sem cópia', () => {
     expect(ASCII_PARTICLE_FRAGMENT).toContain('float glyphCoverage(')
   })
@@ -118,6 +136,8 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('flicker')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('iridescence(')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('exitLevel > spectrumLevel')
+    // O miolo do ponto quente tem a cor do arco-íris; só clareia no instante em que um candle entra.
+    expect(SPECTRUM_PARTICLE_VERTEX).toContain('float colorMix = max(0.9 - 0.6 * fade * fade * fade, waveDominance * 0.92);')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('exitImpact > spectrumLight')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('varying float vLevel')
     expect(SPECTRUM_PARTICLE_FRAGMENT).toContain('varying float vLevel')

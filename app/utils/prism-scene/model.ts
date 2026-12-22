@@ -150,6 +150,15 @@ export function getExitFaceContact(input: ExitFaceContactInput): ExitFaceContact
 export function getExitFaceVisibility(facing: number): { impactAmount: number } {
   return { impactAmount: getFaceImpactAmount(facing) }
 }
+
+/**
+ * Quanto o cromo escurece em volta da saída da luz (0..1), para os reflexos não cobrirem o começo do
+ * arco-íris: inteiro com a face aberta ou de perfil, some quando ela vira de costas e esconde a saída,
+ * e acompanha a luz da cena, apagada na abertura.
+ */
+export function getExitClearAmount(facing: number, lightAmount: number): number {
+  return smoothstep(clamp((facing + 0.5) / 0.35, 0, 1)) * lightAmount
+}
 /**
  * Parte de um segmento que fica na frente da câmera, como frações de 0 (começo) a 1 (fim).
  * As profundidades são a distância de cada ponta à frente da câmera (negativa atrás dela), e

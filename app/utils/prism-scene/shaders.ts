@@ -195,6 +195,11 @@ uniform vec4 uRuleBuyLabel;
 // União dos símbolos do loading: x = segundos desde o começo (>= 100: prisma inteiro), y = altura da
 // silhueta e z = quanto o centro dela fica abaixo do meio da tela, em px do buffer.
 uniform vec3 uAssemble;
+// Saída da luz: centro (xy) e raio (z) em px do buffer, e quanto o cromo escurece em volta dela (w).
+uniform vec4 uLightClear;
+// Luz do leque e o ganho dela: onde ela passa na frente do metal, o cromo também escurece.
+uniform sampler2D uSpectrum;
+uniform float uSpectrumGain;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -264,6 +269,15 @@ void main() {
   vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
+
+  // Em volta da saída da luz e sob o leque, o reflexo se desfaz na malha de pontos e o arco-íris fica
+  // limpo. É um teto: onde o metal já está escuro nada muda, e não aparece um buraco redondo.
+  float exitClear = (1.0 - smoothstep(0.35, 1.0, length(home - uLightClear.xy) / uLightClear.z)) * uLightClear.w;
+  float spectrumOver = sqrt(clamp(getLuminance(texture2D(uSpectrum, homeUv).rgb) * uSpectrumGain, 0.0, 1.0));
+  float lightClear = max(exitClear, smoothstep(0.06, 0.2, spectrumOver));
+  vBrightness = mix(vBrightness, min(vBrightness, 0.2), lightClear);
+  vEnergy = mix(vEnergy, min(vEnergy, 0.2), lightClear);
+  vLevel = mix(vLevel, min(vLevel, 0.55), lightClear);
 
   // Abertura: em cada casa, o cromo só acende depois de o símbolo do loading pousar nela, na mesma
   // ordem (getJoinDelay e getRevealProgress): o meio primeiro, as pontas por último.
@@ -742,7 +756,8 @@ void main() {
         vec3 spectrumTone = pow(max(iridescence(exitHue), vec3(0.001)), vec3(1.4));
         vec3 vividTone = spectrumTone / max(max(spectrumTone.r, max(spectrumTone.g, spectrumTone.b)), 0.0001);
         float waveDominance = step(exitGlow, exitWave);
-        float colorMix = clamp(max(smoothstep(0.2, 0.85, radius) * 0.85, max(isPulse * fade * 0.75, waveDominance * 0.92)), 0.0, 1.0);
+        // O miolo tem a cor do arco-íris e só clareia no instante em que um candle entra.
+        float colorMix = max(0.9 - 0.6 * fade * fade * fade, waveDominance * 0.92);
         exitInk = mix(vec3(1.0, 0.99, 0.96), mix(vec3(1.0), vividTone, 0.9), colorMix);
         exitImpact = max(exitGlow * 1.65, exitWave * 1.45) * faceMask * hasPrism * uExitImpactAmount * uIntensity;
       }

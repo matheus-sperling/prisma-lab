@@ -24,7 +24,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_ANCHORS, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
-  INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
+  INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getExitClearAmount, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
   CANDLE_SLOTS, composeCandleTexels, composeFixedRayAnchors, getRayMarket,
   type CandleInput, type QualityTier, type RayLabelTier, type RayMarket,
 } from './model'
@@ -128,6 +128,9 @@ const ENTRY_FACE_HALF_EXTENT = new Vector2(PRISM_DEPTH / 2 - 0.05, PRISM_SIDE / 
 const EXIT_FACE_HALF_EXTENT = new Vector2(PRISM_DEPTH / 2 - 0.05, PRISM_SIDE / 2 + 0.05)
 /** Raio dos impactos na entrada e na saída (ponto quente e ondas), em unidades da cena. */
 const IMPACT_RADIUS = 0.5
+/** Área em volta da saída da luz em que o cromo escurece: em raios do impacto, e no mínimo em células. */
+const EXIT_CLEAR_RADIUS_SCALE = 1.4
+const EXIT_CLEAR_MIN_CELLS = 6
 /** Micro-deslocamento da raiz do leque para fora da face direita, evitando z-fighting com spectrumDepth. */
 const EXIT_FAN_NORMAL_EPSILON = 0.005
 /** Direção central do leque de saída no plano do mundo, usada para orientar os glifos do núcleo de saída. */
@@ -607,6 +610,9 @@ export class PrismScene {
         uRuleSellLabel: { value: new Vector4() },
         uRuleBuyLabel: { value: new Vector4() },
         uAssemble: { value: new Vector3(100, 1, 0) },
+        uLightClear: { value: new Vector4(0, 0, 1, 0) },
+        uSpectrum: { value: this.spectrumTarget.texture },
+        uSpectrumGain: { value: SPECTRUM_GAIN },
       },
       transparent: true,
       depthWrite: false,
@@ -944,12 +950,20 @@ export class PrismScene {
     if (impactAmount > 0.001 && !this.computeClipToFace(this.exitAxisUWorld, this.exitAxisVWorld, this.exitHitWorld, uniforms.uExitClipToFace!.value as Matrix3)) {
       impactAmount = 0
     }
+    const exitClear = this.asciiParticles.uniforms.uLightClear!.value as Vector4
+    exitClear.w = 0
+    if (exitDepth >= MIN_BEAM_DEPTH) {
+      toBuffer(this.exitHitWorld, this.exitScreenOrigin)
+      const pixelsPerUnit = this.drawingSize.y / (2 * Math.tan(MathUtils.degToRad(this.camera.fov) / 2) * exitDepth)
+      const cell = this.asciiParticles.uniforms.uCell!.value as number
+      const radius = Math.max(IMPACT_RADIUS * EXIT_CLEAR_RADIUS_SCALE * pixelsPerUnit, cell * EXIT_CLEAR_MIN_CELLS)
+      exitClear.set(this.exitScreenOrigin.x, this.exitScreenOrigin.y, radius, getExitClearAmount(contact.facing, lightAmount))
+    }
     // Sentido do raio central do leque na tela: orienta o núcleo de saída.
     const direction = uniforms.uExitDirection!.value as Vector2
     direction.set(1, 0)
     this.exitRayTipWorld.copy(this.exitHitWorld).add(EXIT_CENTER_RAY_DIRECTION)
     if (exitDepth >= MIN_BEAM_DEPTH && getDepth(this.exitRayTipWorld) >= MIN_BEAM_DEPTH) {
-      toBuffer(this.exitHitWorld, this.exitScreenOrigin)
       toBuffer(this.exitRayTipWorld, this.exitScreenTip)
       direction.subVectors(this.exitScreenTip, this.exitScreenOrigin)
       if (direction.lengthSq() > 1e-6) direction.normalize()

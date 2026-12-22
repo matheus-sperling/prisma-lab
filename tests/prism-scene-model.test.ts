@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, RAY_SPREAD, STOP_COUNT, QUALITY_TIERS,
-  getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getInitialTier, getNextTier, getPrismColor, getRayLayout,
+  getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getExitClearAmount, getInitialTier, getNextTier, getPrismColor, getRayLayout,
   getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS,
   MAX_RAY_LABELS, RAY_FEATURED_HYSTERESIS_PERCENT, composeFixedRayAnchors, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
@@ -516,6 +516,24 @@ describe('contato e visibilidade da face de saída do prisma', () => {
     expect(opening.impactAmount).toBeLessThan(1)
     expect(getExitFaceVisibility(0.24)).toEqual({ impactAmount: 1 })
     expect(getExitFaceVisibility(0.89)).toEqual({ impactAmount: 1 })
+  })
+
+  it('o cromo abre espaço para a saída enquanto ela aparece, da face aberta até a silhueta', () => {
+    expect(getExitClearAmount(0.9, 1)).toBe(1)
+    expect(getExitClearAmount(0, 1)).toBe(1)
+    expect(getExitClearAmount(-0.1, 1)).toBe(1)
+  })
+
+  it('o cromo volta aos poucos quando a face vira de costas e esconde a saída', () => {
+    const turning = getExitClearAmount(-0.3, 1)
+    expect(turning).toBeGreaterThan(0)
+    expect(turning).toBeLessThan(1)
+    expect(getExitClearAmount(-0.6, 1)).toBe(0)
+  })
+
+  it('com a luz apagada o cromo fica inteiro, e o espaço abre junto com ela', () => {
+    expect(getExitClearAmount(0.9, 0)).toBe(0)
+    expect(getExitClearAmount(0.9, 0.5)).toBeCloseTo(0.5)
   })
 })
 
