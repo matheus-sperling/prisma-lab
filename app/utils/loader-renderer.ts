@@ -2,8 +2,8 @@
 // WebGL de propósito: enquanto um shader da cena compila, o Firefox segura todo WebGL da página.
 // Roda num worker (loader.worker.ts), para nada do que a página faz ao abrir segurar o movimento.
 // Os glifos seguem as regras e as cores do shader da cena (ASCII_PARTICLE_VERTEX e glyphCoverage).
-import { CHROME_LOOP_SECONDS, GLYPH_DOT_LIMIT, createChromeField, getFlowAngle, getGlyphEnergy, getPieceCells } from './loader-glyphs'
-import { LOADER_JOIN, LOADER_JOIN_SECONDS, LOADER_PIECES, composeGlyphRoutes, getGlyphProgress, getHoldCenter, getJoinDelay, getRevealProgress, type LoaderLayout } from './prism-loader'
+import { CHROME_LOOP_SECONDS, createChromeField, getCellFloor, getFlowAngle, getGlyphEnergy, getGlyphStage, getLoaderLight, getPieceCells } from './loader-glyphs'
+import { LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN, LOADER_JOIN_SECONDS, LOADER_PIECES, composeGlyphRoutes, getGlyphProgress, getHoldCenter, getJoinDelay, getRevealProgress, getSymbolFade, type LoaderLayout } from './prism-loader'
 
 /** Posições de cada carimbo dentro do pixel, por eixo: sem elas o voo andaria de pixel em pixel. */
 const SUBPIXELS = 4
@@ -18,6 +18,12 @@ const SWIRL = 0.42
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 const mix = (from: number, to: number, ratio: number) => from + (to - from) * ratio
+const smooth = (value: number) => clamp(value) ** 2 * (3 - 2 * clamp(value))
+/** Gira de um traço a outro pelo lado mais curto: um traço é o mesmo de ponta-cabeça. */
+const mixAngle = (from: number, to: number, ratio: number) => {
+  const turn = (to - from) / Math.PI
+  return from + (turn - Math.round(turn)) * Math.PI * ratio
+}
 
 /** Distância de um ponto a um traço centrado na origem, de meia largura `half`. */
 function getStrokeDistance(x: number, y: number, angle: number, half: number) {
@@ -124,29 +130,42 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
     }
   }
 
+  /** Carimba um traço, + ou * na direção `flow`; entre duas das quatro direções, um pouco de cada. */
+  const stampStroke = (kind: number, flow: number, x: number, y: number, color: number, alpha: number) => {
+    const turn = flow / (Math.PI / 4)
+    const direction = Math.round(turn)
+    const offset = turn - direction
+    // O * é quase igual nas quatro: misturado, só perderia brilho.
+    const blend = kind === STROKE_KINDS - 1 ? 0 : clamp((Math.abs(offset) - 0.35) / 0.15) * 0.5
+    const getShape = (value: number) => DOT_SIZES + kind * ANGLES + ((value % ANGLES) + ANGLES) % ANGLES
+    stamp(getShape(direction), x, y, color, alpha * (1 - 0.6 * blend))
+    if (blend > 0.02) stamp(getShape(direction + Math.sign(offset)), x, y, color, alpha * 1.4 * blend)
+  }
+
   return {
     draw(time, joinTime, revealTime) {
       pixels.fill(0)
       const angle = time / CHROME_LOOP_SECONDS * 2 * Math.PI
-      // Os três saem iguais ao HTML do servidor e, sem salto, passam a mostrar momentos diferentes.
-      const drift = clamp(time / 2.4)
-      const spread = drift * drift * (3 - 2 * drift) * 2 * Math.PI / 3
-      const fields = LOADER_PIECES.map((_, index) => createChromeField(angle + index * spread))
-      const settledField = createChromeField(angle)
+      // Os três partem apagados, como no HTML do servidor, e cada um já acende num momento do cromo.
+      const light = getLoaderLight(time)
+      const fields = LOADER_PIECES.map((_, index) => createChromeField(angle + index * 2 * Math.PI / 3, light))
+      // Quem pousa forma a mancha no canto de baixo à esquerda, onde a do cromo da cena acende.
+      const settledField = createChromeField(((joinTime ?? 0) - LOADER_FIRST_LANDING_SECONDS - LOADER_JOIN.spread) / CHROME_LOOP_SECONDS * 2 * Math.PI, light)
       const floats = LOADER_PIECES.map((_, index) => Math.sin(time / FLOAT.seconds * 2 * Math.PI * (1 + index * 0.13)) * FLOAT.reach * unit)
       for (const route of joinTime === null ? heldRoutes : routes) {
         const { piece, source, delay, jitter } = route
         const { x: cellX, y: cellY, floor, bevelAngle } = cells[source]!
         const progress = joinTime === null ? 0 : getGlyphProgress(joinTime, delay + jitter)
         let alpha = mix(route.startAlpha, route.endAlpha, clamp(progress * 1.6 - 0.3))
-        if (progress === 1) alpha *= 1 - clamp(getRevealProgress(revealTime, delay) * 2 - 1)
+        if (progress === 1) alpha *= getSymbolFade(getRevealProgress(revealTime, delay))
         if (alpha <= 0.01) continue
         const fromX = centers[piece]!.x + cellX * pieceHeight
         const fromY = centers[piece]!.y + cellY * pieceHeight + floats[piece]!
         let x = fromX
         let y = fromY
-        let brightness = progress < 1 ? Math.max(fields[piece]!(cellX, cellY), floor) : 0
-        let flow = bevelAngle
+        let brightness = progress < 1 ? Math.max(fields[piece]!(cellX, cellY), getCellFloor(floor, light)) : 0
+        let flightAngle = 0
+        let motion = 0
         let glow = 0
         if (progress > 0) {
           const deltaX = route.toX - fromX
@@ -155,26 +174,15 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
           x = fromX + deltaX * progress - deltaY * bend
           y = fromY + deltaY * progress + deltaX * bend
           // No caminho o ponto vira traço, deitado na direção em que voa.
-          const motion = Math.sin(Math.PI * progress)
-          brightness = mix(brightness, settledField(route.localX, route.localY), progress) + 0.24 * motion
+          motion = Math.sin(Math.PI * progress)
+          brightness = mix(brightness, settledField(route.localX, route.localY), progress) + 0.1 * motion
           const turn = Math.PI * Math.cos(Math.PI * progress) * route.swirl
-          if (motion > 0.25) flow = Math.atan2(deltaY + deltaX * turn, deltaX - deltaY * turn)
-          else if (progress > 0.5) flow = null
-          // Um brilho curto ao pousar.
+          flightAngle = Math.atan2(deltaY + deltaX * turn, deltaX - deltaY * turn)
+          // Um brilho leve ao pousar.
           const sinceLanding = joinTime! - delay - jitter - LOADER_JOIN.flight * 0.86
-          glow = 0.5 * Math.exp(-((sinceLanding / 0.12) ** 2)) + 0.25 * motion
+          glow = 0.12 * Math.exp(-((sinceLanding / 0.16) ** 2)) + 0.1 * motion
         }
         const energy = getGlyphEnergy(brightness)
-        let shape: number
-        if (energy < GLYPH_DOT_LIMIT) {
-          const radius = 0.07 + 0.27 * brightness + 0.08 * energy
-          shape = Math.max(0, Math.min(DOT_SIZES - 1, Math.round((radius - DOT_RADIUS_MIN) / DOT_RADIUS_SPAN * (DOT_SIZES - 1))))
-        }
-        else {
-          flow ??= progress > 0.5 ? getFlowAngle(settledField, route.localX, route.localY, 0.6 * cell / unit) : getFlowAngle(fields[piece]!, cellX, cellY, flowStep)
-          const direction = ((Math.round(flow / (Math.PI / 4)) % ANGLES) + ANGLES) % ANGLES
-          shape = DOT_SIZES + (energy > 0.9 ? 2 : energy > 0.78 ? 1 : 0) * ANGLES + direction
-        }
         // Tinta e nível do shader da cena: fria nas sombras, puxando ao verde da marca nas altas luzes.
         const heat = clamp((energy - 0.55) / 0.45)
         const warmth = heat * heat * (3 - 2 * heat)
@@ -182,7 +190,25 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
         const red = Math.min(255, mix(0.62, 0.86, warmth) * level)
         const green = Math.min(255, mix(0.66, 0.97, warmth) * level)
         const blue = Math.min(255, mix(0.72, 0.76, warmth) * level)
-        stamp(shape, x, y, blue << 16 | green << 8 | red, alpha)
+        const color = blue << 16 | green << 8 | red
+        // Perto de um limite, a forma seguinte aparece por cima da atual, em vez de tomar o lugar dela.
+        const stage = getGlyphStage(energy)
+        if (stage < 1) {
+          const radius = 0.07 + 0.27 * brightness + 0.08 * energy
+          const shape = Math.max(0, Math.min(DOT_SIZES - 1, Math.round((radius - DOT_RADIUS_MIN) / DOT_RADIUS_SPAN * (DOT_SIZES - 1))))
+          stamp(shape, x, y, color, alpha * Math.min(1, 2 - 2 * stage))
+        }
+        if (stage === 0) continue
+        const restAngle = progress > 0.5
+          ? getFlowAngle(settledField, route.localX, route.localY, 0.6 * cell / unit)
+          : bevelAngle ?? getFlowAngle(fields[piece]!, cellX, cellY, flowStep)
+        const flow = mixAngle(restAngle, flightAngle, smooth((motion - 0.1) / 0.5))
+        const kind = Math.max(0, Math.ceil(stage) - 2)
+        if (stage < 1) stampStroke(0, flow, x, y, color, alpha * Math.min(1, 2 * stage))
+        else {
+          stampStroke(kind, flow, x, y, color, alpha)
+          if (stage > kind + 1 && kind < STROKE_KINDS - 1) stampStroke(kind + 1, flow, x, y, color, alpha * (stage - kind - 1))
+        }
       }
       context.putImageData(image, 0, 0)
     },

@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN } from '../prism-loader'
+import { LOADER_CROSSFADE, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN } from '../prism-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -277,8 +277,8 @@ void main() {
       gl_PointSize = 0.0;
       return;
     }
-    // Acende por inteiro na primeira metade; na outra, o símbolo do loading se apaga por cima.
-    vAlpha *= min(1.0, reveal * 2.0);
+    // Acende aos poucos enquanto o símbolo do loading, por cima, se apaga (getSymbolFade).
+    vAlpha *= smoothstep(0.0, ${glslFloat(LOADER_CROSSFADE.sceneEnd)}, reveal);
   }
 
   float stageStrength = uRulePulse.w;

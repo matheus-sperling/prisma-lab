@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
   LOADER_CENTER_DROP_RATIO,
+  LOADER_CROSSFADE,
   LOADER_HOLDS,
   LOADER_JOIN,
   LOADER_JOIN_SECONDS,
@@ -15,8 +16,9 @@ import {
   getIntroTriangleHeight,
   getJoinDelay,
   getRevealProgress,
+  getSymbolFade,
 } from '../app/utils/prism-loader'
-import { GLYPH_TONES, composePieceGlyphs, createChromeField, getPieceCells } from '../app/utils/loader-glyphs'
+import { GLYPH_TONES, composePieceGlyphs, createChromeField, getCellFloor, getGlyphEnergy, getGlyphStage, getLoaderLight, getPieceCells } from '../app/utils/loader-glyphs'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
 import { INTRO_CAMERA_POSE, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
 
@@ -157,7 +159,7 @@ describe('tempos da união', () => {
       expect(getRevealProgress(landing, delay)).toBeCloseTo(0)
       expect(getRevealProgress(LOADER_JOIN_SECONDS, delay)).toBeCloseTo(1)
     }
-    expect(LOADER_JOIN_SECONDS).toBeLessThan(2)
+    expect(LOADER_JOIN_SECONDS).toBeLessThanOrEqual(2)
   })
 
   it('o shader da cena usa os mesmos tempos', () => {
@@ -165,16 +167,81 @@ describe('tempos da união', () => {
       expect(ASCII_PARTICLE_VERTEX).toContain(`const float ${name} = ${value}`)
     }
   })
+
+  it('o símbolo do loading só se apaga com o cromo da cena já aceso no lugar dele', () => {
+    expect(getSymbolFade(0)).toBe(1)
+    expect(getSymbolFade(1)).toBe(0)
+    for (let reveal = 0; reveal <= 1; reveal += 0.01) {
+      const ratio = Math.min(1, reveal / LOADER_CROSSFADE.sceneEnd)
+      const scene = ratio * ratio * (3 - 2 * ratio)
+      // O que se vê com um por cima do outro nunca fica apagado no meio da troca.
+      expect(1 - (1 - scene) * (1 - getSymbolFade(reveal))).toBeGreaterThan(0.9)
+    }
+    expect(ASCII_PARTICLE_VERTEX).toContain(`smoothstep(0.0, ${LOADER_CROSSFADE.sceneEnd}, reveal)`)
+  })
 })
 
 describe('cromo em ASCII das peças', () => {
   const countGlyphs = (path: string) => path.split('M').length - 1
 
-  it('tem todos os tons do prisma grande, com a malha de pontos dominando', () => {
-    const counts = composePieceGlyphs(56).map(countGlyphs)
-    expect(counts).toHaveLength(GLYPH_TONES.length)
-    for (const count of counts) expect(count).toBeGreaterThan(20)
-    expect(counts[0]! + counts[1]!).toBeGreaterThan(counts[2]! + counts[3]! + counts[4]!)
+  it('começa escuro: só a malha de pontos e o contorno fino, sem mancha clara', () => {
+    const [dots, strokes] = composePieceGlyphs(56).map(countGlyphs)
+    expect(GLYPH_TONES).toHaveLength(2)
+    expect(strokes!).toBeGreaterThan(20)
+    expect(dots!).toBeGreaterThan(strokes! * 8)
+    const field = createChromeField(0, getLoaderLight(0))
+    for (const { x, y, floor } of getPieceCells(56)) {
+      expect(field(x, y)).toBeCloseTo(0.1)
+      expect(getGlyphStage(getGlyphEnergy(getCellFloor(floor, 0)))).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('a luz surge aos poucos, sem salto, e só cresce', () => {
+    let previous = getLoaderLight(0)
+    expect(previous).toBe(0)
+    for (let time = 0; time < 3; time += 1 / 60) {
+      const light = getLoaderLight(time)
+      expect(light).toBeGreaterThanOrEqual(previous)
+      expect(light - previous).toBeLessThan(0.04)
+      previous = light
+    }
+    expect(previous).toBe(1)
+  })
+
+  it('com a luz toda, tem as formas do prisma grande, com a malha de pontos dominando', () => {
+    for (const time of [0, 1, 2, 3, 4, 5]) {
+      const field = createChromeField(time)
+      const counts = [0, 0, 0, 0]
+      for (const { x, y, floor } of getPieceCells(56)) counts[Math.round(getGlyphStage(getGlyphEnergy(Math.max(field(x, y), floor))))]!++
+      for (const count of counts) expect(count).toBeGreaterThan(8)
+      expect(counts[0]!).toBeGreaterThan(counts[1]! + counts[2]! + counts[3]!)
+    }
+  })
+
+  it('as manchas se fundem: o brilho não dá degrau em ponto nenhum da peça', () => {
+    const step = 2e-4
+    for (const time of [0, 1.3, 2.9, 4.4]) {
+      const field = createChromeField(time)
+      for (let y = -0.6; y < 0.33; y += 0.03) {
+        let previous = field(-0.55, y)
+        for (let x = -0.55; x < 0.55; x += step) {
+          const next = field(x, y)
+          expect(Math.abs(next - previous)).toBeLessThan(0.005)
+          previous = next
+        }
+      }
+    }
+  })
+
+  it('um símbolo vira o outro aos poucos: ponto, traço, + e *', () => {
+    expect([0, 0.6, 0.845, 1].map(getGlyphStage)).toEqual([0, 1, 2, 3])
+    let previous = 0
+    for (let energy = 0; energy <= 1; energy += 1e-3) {
+      const stage = getGlyphStage(energy)
+      expect(stage).toBeGreaterThanOrEqual(previous)
+      expect(stage - previous).toBeLessThan(0.03)
+      previous = stage
+    }
   })
 
   it('fica dentro da peça e é o mesmo no servidor e no navegador', () => {

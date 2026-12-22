@@ -15,8 +15,13 @@ export const LOADER_MIN_HOLD_MS = 900
  * até `spread`, conforme a distância da casa dele ao meio, mais um sorteio de até `jitter`; voa por
  * `flight` e, pousado, dá lugar ao cromo da cena em `fade`.
  */
-export const LOADER_JOIN = { spread: 0.45, jitter: 0.1, flight: 0.95, fade: 0.3 } as const
+export const LOADER_JOIN = { spread: 0.45, jitter: 0.1, flight: 0.95, fade: 0.5 } as const
 export const LOADER_JOIN_SECONDS = LOADER_JOIN.spread + LOADER_JOIN.jitter + LOADER_JOIN.flight + LOADER_JOIN.fade
+/**
+ * Troca do símbolo pousado pelo cromo da cena, em partes de `fade`: a cena acende até `sceneEnd`, e o
+ * símbolo, que está por cima, se apaga a partir de `symbolStart`.
+ */
+export const LOADER_CROSSFADE = { sceneEnd: 0.6, symbolStart: 0.25 } as const
 /** Quando o primeiro símbolo pousa: antes disso a cena não tem o que desenhar. */
 export const LOADER_FIRST_LANDING_SECONDS = LOADER_JOIN.jitter + LOADER_JOIN.flight
 /**
@@ -107,6 +112,12 @@ export function getGlyphProgress(time: number, delay: number): number {
 /** Quanto (0..1) o cromo da cena já tomou o lugar do símbolo numa casa com esse atraso. */
 export function getRevealProgress(time: number, delay: number): number {
   return Math.min(1, Math.max(0, (time - delay - LOADER_FIRST_LANDING_SECONDS) / LOADER_JOIN.fade))
+}
+
+/** Quanto (1..0) resta do símbolo pousado com o cromo da cena nesse ponto da troca. */
+export function getSymbolFade(reveal: number): number {
+  const ratio = Math.min(1, Math.max(0, (reveal - LOADER_CROSSFADE.symbolStart) / (1 - LOADER_CROSSFADE.symbolStart)))
+  return 1 - ratio * ratio * (3 - 2 * ratio)
 }
 
 export interface GlyphRoute {

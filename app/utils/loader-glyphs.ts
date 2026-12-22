@@ -7,13 +7,16 @@
 /** Quanto o cromo leva para dar a volta. */
 export const CHROME_LOOP_SECONDS = 3.6
 
-/** Cada tom é um traçado só: cor e espessura em frações da célula. As cores são as tintas da cena. */
+/** Quanto a luz leva para surgir dentro dos prismas, que começam apagados. */
+const LIGHT_SECONDS = 1.4
+
+/**
+ * Tons do primeiro quadro (malha de pontos e contorno), cada um um traçado só: cor e espessura em
+ * frações da célula. As cores são as tintas da cena.
+ */
 export const GLYPH_TONES = [
-  { color: 'rgb(84 92 98)', width: 0.34 },
-  { color: 'rgb(112 122 130)', width: 0.4 },
+  { color: 'rgb(84 92 98)', width: 0.25 },
   { color: 'rgb(150 160 174)', width: 0.17 },
-  { color: 'rgb(192 204 208)', width: 0.18 },
-  { color: 'rgb(238 246 228)', width: 0.19 },
 ] as const
 
 const SQRT3 = Math.sqrt(3)
@@ -35,12 +38,18 @@ const BUBBLES = [
   [0.03, 0.16, 0.1, 1.2], [0.36, 0.22, 0.09, 3.3],
 ] as const
 
+/** Luz dos reflexos (0..1) desde o primeiro quadro: parte e chega sem salto. */
+export function getLoaderLight(time: number) {
+  const ratio = clamp(time / LIGHT_SECONDS)
+  return ratio * ratio * ratio * (ratio * (ratio * 6 - 15) + 10)
+}
+
 /**
  * Brilho do metal num instante, por ponto da peça (altura 1, centro em 0): veios entre as bolhas, um
  * redemoinho no miolo de algumas e uma mancha acesa que passeia pela base. O tempo, em radianos, só
- * entra em senos: o cromo escorre sem emenda.
+ * entra em senos: o cromo escorre sem emenda. Com `light` 0 sobra só o fundo, igual na peça inteira.
  */
-export function createChromeField(time: number): (x: number, y: number) => number {
+export function createChromeField(time: number, light = 1): (x: number, y: number) => number {
   const centers = BUBBLES.map(([x, y, radius, phase]) => [x + radius * Math.cos(time + phase), y + radius * Math.sin(time + phase)] as const)
   const patchShiftX = 0.36 * Math.cos(time)
   const patchShiftY = 0.05 * Math.sin(time) - 0.27
@@ -61,15 +70,16 @@ export function createChromeField(time: number): (x: number, y: number) => numbe
       }
       else if (distance < second) second = distance
     }
-    const veinOffset = (second - nearest) / 0.06
-    const vein = veinOffset > 3 ? 0 : (0.29 + 0.08 * Math.sin(7 * x + 5 * y + time)) * Math.exp(-veinOffset * veinOffset)
+    const veinOffset = (second - nearest) / 0.075
+    const vein = veinOffset > 3 ? 0 : (0.27 + 0.06 * Math.sin(7 * x + 5 * y + time)) * Math.exp(-veinOffset * veinOffset)
+    // O redemoinho some antes da fronteira da bolha, onde ela dá lugar à vizinha.
     const eddyOffset = (nearest - 0.045) / 0.028
-    const eddy = nearestIndex % 2 && Math.abs(eddyOffset) < 3 ? 0.34 * Math.exp(-eddyOffset * eddyOffset) : 0
+    const eddy = nearestIndex % 2 && Math.abs(eddyOffset) < 3 ? 0.3 * Math.exp(-eddyOffset * eddyOffset) * smoothstep(0, 0.06, second - nearest) : 0
     const patchX = warpedX + patchShiftX
     const patchY = (warpedY + patchShiftY) * 1.2
-    const patchReach = (patchX * patchX + patchY * patchY) / (0.13 * 0.13)
-    const patch = patchReach > 2 ? 0 : 0.95 * Math.exp(-patchReach * patchReach)
-    return 0.1 + Math.max(vein, eddy, patch)
+    const patch = 0.43 * Math.exp(-(patchX * patchX + patchY * patchY) / (0.23 * 0.23))
+    // Soma em quadratura: onde dois reflexos se encontram, um se funde no outro sem quina.
+    return 0.1 + light * Math.sqrt(vein * vein + eddy * eddy + patch * patch)
   }
 }
 
@@ -116,6 +126,17 @@ export function getPieceCells(rowCount: number): PieceCell[] {
 export const getGlyphEnergy = (brightness: number) => smoothstep(0.04, 0.62, brightness)
 export const GLYPH_DOT_LIMIT = 0.42
 
+/** Brilho mínimo da célula com esta luz: no escuro, o contorno fica todo no traço mais fino. */
+export const getCellFloor = (floor: number, light: number) => Math.min(floor, 0.33) + Math.max(0, floor - 0.33) * light
+
+/**
+ * Forma do glifo, de 0 a 3: ponto, traço, + e *. Os limites são os do shader da cena; em volta deles o
+ * valor quebrado diz quanto da forma seguinte já apareceu.
+ */
+export function getGlyphStage(energy: number) {
+  return smoothstep(GLYPH_DOT_LIMIT - 0.07, GLYPH_DOT_LIMIT + 0.07, energy) + smoothstep(0.72, 0.84, energy) + smoothstep(0.85, 0.95, energy)
+}
+
 /** Direção do traço num ponto: ao longo da borda do reflexo. */
 export function getFlowAngle(field: (x: number, y: number) => number, x: number, y: number, step: number) {
   const slopeX = field(x + step, y) - field(x - step, y)
@@ -124,31 +145,23 @@ export function getFlowAngle(field: (x: number, y: number) => number, x: number,
 }
 
 /**
- * Primeiro quadro de uma peça, para o HTML do servidor: um caminho SVG por tom de GLYPH_TONES, num
- * triângulo de altura 100 com o centro em 0.
+ * Primeiro quadro de uma peça, para o HTML do servidor, ainda sem luz: um caminho SVG por tom de
+ * GLYPH_TONES, num triângulo de altura 100 com o centro em 0.
  */
 export function composePieceGlyphs(rowCount: number): string[] {
   const cell = 100 / rowCount
-  const field = createChromeField(0)
-  const paths = GLYPH_TONES.map(() => '')
+  let dots = ''
+  let strokes = ''
   const round = (value: number) => Number(value.toFixed(1))
-  const addStroke = (tone: number, x: number, y: number, angle: number, half: number) => {
-    const halfX = Math.cos(angle) * half * cell
-    const halfY = Math.sin(angle) * half * cell
-    paths[tone] += `M${round(x - halfX)} ${round(y - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
-  }
   for (const { x, y, floor, bevelAngle } of getPieceCells(rowCount)) {
-    const energy = getGlyphEnergy(Math.max(field(x, y), floor))
-    if (energy < GLYPH_DOT_LIMIT) {
-      paths[energy < 0.1 ? 0 : 1] += `M${round(x * 100)} ${round(y * 100)}h.1`
+    if (bevelAngle === null || getGlyphEnergy(getCellFloor(floor, 0)) < GLYPH_DOT_LIMIT) {
+      dots += `M${round(x * 100)} ${round(y * 100)}h.1`
       continue
     }
-    const flow = bevelAngle ?? getFlowAngle(field, x, y, 0.6 / rowCount)
-    const angle = Math.round(flow / (Math.PI / 4)) * Math.PI / 4
-    const tone = energy > 0.78 ? 4 : energy > 0.6 ? 3 : 2
-    addStroke(tone, x * 100, y * 100, angle, 0.36)
-    if (energy > 0.78) addStroke(tone, x * 100, y * 100, angle + Math.PI / 2, 0.36)
-    if (energy > 0.92) addStroke(tone, x * 100, y * 100, angle + Math.PI / 4, 0.3)
+    const angle = Math.round(bevelAngle / (Math.PI / 4)) * Math.PI / 4
+    const halfX = Math.cos(angle) * 0.36 * cell
+    const halfY = Math.sin(angle) * 0.36 * cell
+    strokes += `M${round(x * 100 - halfX)} ${round(y * 100 - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
   }
-  return paths
+  return [dots, strokes]
 }

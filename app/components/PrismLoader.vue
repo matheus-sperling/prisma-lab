@@ -172,8 +172,9 @@ onBeforeUnmount(() => {
 .prism-loader-size { font-size: calc(1em * var(--regular-hold)); }
 .prism-loader-still { position: absolute; left: -.3em; top: -.345em; width: .6em; height: .525em; }
 .prism-loader-piece .is-compact { display: none; }
-.prism-loader :deep(.prism-loader-canvas) { position: absolute; }
-/* O canvas começa no mesmo quadro do SVG, que só então sai de baixo dele. */
+/* O canvas começa no mesmo quadro do SVG. Um entra enquanto o outro sai: somados, clareariam a tela. */
+.prism-loader :deep(.prism-loader-canvas) { position: absolute; opacity: 0; transition: opacity .25s ease-out; }
+.prism-loader.is-drawn :deep(.prism-loader-canvas) { opacity: 1; }
 .is-drawn .prism-loader-center, .is-skipped .prism-loader-center { opacity: 0; }
 @container (max-width: 640px) or (max-height: 480px) {
   .prism-loader-piece .is-regular { display: none; }
