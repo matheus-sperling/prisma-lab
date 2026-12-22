@@ -4,6 +4,7 @@ import {
   LOADER_CENTER_DROP_RATIO,
   LOADER_FILL_TIMING,
   LOADER_FLIGHT_MS,
+  LOADER_GLYPH_FRAME_COUNT,
   LOADER_MAX_FRAME_STEP_MS,
   LOADER_PIECES,
   LOADER_STAGGER_MS,
@@ -126,6 +127,12 @@ describe('loading da abertura: as três peças', () => {
         expect(Math.abs(Number(x))).toBeLessThan((Number(y) + 66.7) / SQRT3)
       }
     }
+  })
+
+  it('o cromo de dentro escorre: cada quadro muda, e a volta emenda sem salto', () => {
+    const frames = Array.from({ length: LOADER_GLYPH_FRAME_COUNT }, (_, frame) => composePieceGlyphs(22, frame).join())
+    expect(new Set(frames).size).toBe(LOADER_GLYPH_FRAME_COUNT)
+    expect(composePieceGlyphs(22, LOADER_GLYPH_FRAME_COUNT)).toEqual(composePieceGlyphs(22, 0))
   })
 })
 

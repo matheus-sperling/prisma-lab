@@ -48,6 +48,10 @@ import {
 import { LOADER_CENTER_DROP_RATIO, LOADER_SILHOUETTE_SCALE, createWarmup, getIntroTriangleHeight } from '../prism-loader'
 import { waitForProgramLink } from '../shader-program'
 
+/** Um shader que passa disto segurou a tela, e o loading ganha COMPILE_REST_MS para andar antes do próximo. */
+const HEAVY_COMPILE_MS = 40
+const COMPILE_REST_MS = 90
+
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
 const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
 /** "Reduzir movimento": os dois sinais acesos e parados, sem cursor nem flash. */
@@ -1596,27 +1600,47 @@ export class PrismScene {
     // Com a geometria dos glifos ainda vazia, o three compilaria outra variante e repetiria tudo no
     // primeiro quadro.
     this.setScatterGrid(this.getCell())
-    const compile = (scene: Scene, camera: Camera, target: WebGLRenderTarget | null) => {
-      // O destino muda o shader (cor de saída e tons), então cada cena compila com o seu.
-      this.renderer.setRenderTarget(target)
-      return this.renderer.compileAsync(scene, camera)
-    }
-    const compilations = [
-      compile(this.prismScene, this.camera, this.prismTarget),
-      compile(this.spectrumScene, this.camera, this.spectrumTarget),
-      compile(this.labelMaskScene, this.scatterCamera, this.labelMaskTarget),
+    // O destino muda o shader (cor de saída e tons), então cada cena compila com o seu.
+    const passes: [Scene, Camera, WebGLRenderTarget | null][] = [
+      [this.prismScene, this.camera, this.prismTarget],
+      [this.spectrumScene, this.camera, this.spectrumTarget],
+      [this.labelMaskScene, this.scatterCamera, this.labelMaskTarget],
       // Os alvos do sopro têm a mesma cor de saída deste.
-      compile(this.scatterScene, this.scatterCamera, this.spectrumTarget),
-      compile(this.scene, this.camera, null),
+      [this.scatterScene, this.scatterCamera, this.spectrumTarget],
+      [this.scene, this.camera, null],
     ]
-    this.renderer.setRenderTarget(null)
-    await Promise.all(compilations)
     const gl = this.renderer.getContext() as WebGL2RenderingContext
-    const programs = (this.renderer.info.programs ?? []).map(({ program }) => program as WebGLProgram)
-    // O three só espera onde há compilação paralela, e não olha se deu certo.
-    await Promise.all(programs.map(program => waitForProgramLink(gl, program)))
+    const getPrograms = () => (this.renderer.info.programs ?? []).map(({ program }) => program as WebGLProgram)
+    if (gl.getExtension('KHR_parallel_shader_compile')) {
+      for (const [scene, camera, target] of passes) {
+        this.renderer.setRenderTarget(target)
+        this.renderer.compile(scene, camera)
+      }
+      this.renderer.setRenderTarget(null)
+      await Promise.all(getPrograms().map(program => waitForProgramLink(gl, program)))
+    }
+    else {
+      // Sem compilação paralela (Firefox) a tela para enquanto um shader compila. Um de cada vez, com um
+      // respiro depois dos pesados, viram pausas curtas e o loading segue andando entre elas.
+      const finished = new Set<WebGLProgram>()
+      for (const [scene, camera, target] of passes) {
+        for (const object of [...scene.children]) {
+          const startTime = performance.now()
+          this.renderer.setRenderTarget(target)
+          this.renderer.compile(object, camera, scene)
+          this.renderer.setRenderTarget(null)
+          for (const program of getPrograms()) {
+            if (finished.has(program)) continue
+            finished.add(program)
+            gl.getProgramParameter(program, gl.LINK_STATUS)
+          }
+          if (performance.now() - startTime > HEAVY_COMPILE_MS) await new Promise(resolve => setTimeout(resolve, COMPILE_REST_MS))
+          if (this.isDisposed) return
+        }
+      }
+    }
     if (this.isDisposed || gl.isContextLost()) return
-    if (programs.some(program => !gl.getProgramParameter(program, gl.LINK_STATUS))) throw new Error('Shader da cena não compilou')
+    if (getPrograms().some(program => !gl.getProgramParameter(program, gl.LINK_STATUS))) throw new Error('Shader da cena não compilou')
   }
 
   private resize(host: HTMLElement) {

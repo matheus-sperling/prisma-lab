@@ -1,6 +1,7 @@
 // Loading da abertura da landing: três prismas pequenos que se encaixam e viram o prisma grande.
-// - carregando, eles ficam parados, afastados do centro, só com um brilho lento. Enquanto os shaders
-//   compilam, há navegador (o Firefox) que não pinta quadro nenhum: qualquer giro apareceria travado;
+// - carregando, eles flutuam afastados do centro, com o cromo líquido escorrendo dentro, quadro a
+//   quadro. Enquanto um shader compila, há navegador (o Firefox) que não pinta quadro nenhum: um giro
+//   liso apareceria travado, e um passo marcado e devagar, não;
 // - com a cena compilada e já desenhando sem atraso (createWarmup), eles voam e se encaixam, cada um
 //   numa ponta. O vão que sobra no meio, um triângulo de cabeça para baixo, acende num clarão, e o
 //   cromo em ASCII da cena se espalha dele até as pontas (ASCII_PARTICLE_VERTEX), por baixo das peças.
@@ -101,11 +102,16 @@ function getCellNoise(column: number, row: number) {
   return value - Math.floor(value)
 }
 
+/** Quadros do metal líquido dentro das peças; o último emenda no primeiro. */
+export const LOADER_GLYPH_FRAME_COUNT = 16
+
 /**
- * Traços ASCII de uma peça, como o cromo da cena: pontos nas sombras e / | \ - nos reflexos. Devolve um
- * caminho SVG por tom, do mais escuro ao mais claro, num triângulo de altura 100 com o centro em 0.
+ * Traços ASCII de uma peça, como o cromo líquido da cena: pontos nas sombras e / | \ - nos reflexos,
+ * que escorrem de um quadro para o outro. Devolve um caminho SVG por tom, do mais escuro ao mais
+ * claro, num triângulo de altura 100 com o centro em 0.
  */
-export function composePieceGlyphs(rowCount: number): string[] {
+export function composePieceGlyphs(rowCount: number, frame = 0): string[] {
+  const time = frame / LOADER_GLYPH_FRAME_COUNT * 2 * Math.PI
   const cell = 100 / rowCount
   const paths = ['', '', '']
   const round = (value: number) => Number(value.toFixed(1))
@@ -116,14 +122,16 @@ export function composePieceGlyphs(rowCount: number): string[] {
       const x = column * cell
       // Folga até a borda, para o traço não encostar no contorno.
       if (Math.abs(x) > (y + 200 / 3) / Math.sqrt(3) - cell * 0.95 || y > 100 / 3 - cell * 0.6) continue
-      const phase = x * 0.055 + y * 0.075 + Math.sin(y * 0.06 + x * 0.03) * 1.5
-      const shine = 0.5 + 0.5 * Math.sin(phase) + (getCellNoise(column, row) - 0.5) * 0.3
-      const level = shine < 0.35 ? 0 : shine < 0.72 ? 1 : 2
+      // As faixas descem e se deformam: o tempo só entra dentro de senos, em voltas inteiras.
+      const warp = Math.sin(y * 0.06 + x * 0.03 + time) * 1.1 + Math.sin(x * 0.07 - y * 0.04 - time) * 0.7
+      const phase = x * 0.05 + y * 0.08 + warp - time
+      const shine = 0.5 + 0.5 * Math.sin(phase) + (getCellNoise(column, row) - 0.5) * 0.2
+      const level = shine < 0.35 ? 0 : shine < 0.74 ? 1 : 2
       if (level === 0) {
         paths[0] += `M${round(x)} ${round(y)}h.1`
         continue
       }
-      const angle = Math.round((Math.cos(phase * 0.5) * 1.5 + 1) * 2) / 4 * Math.PI
+      const angle = Math.round((Math.cos(phase + warp) + 1) * 2) / 4 * Math.PI
       const halfX = Math.cos(angle) * cell * 0.32
       const halfY = Math.sin(angle) * cell * 0.32
       paths[level] += `M${round(x - halfX)} ${round(y - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
