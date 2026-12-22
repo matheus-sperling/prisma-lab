@@ -45,7 +45,7 @@ import {
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
-import { LOADER_CENTER_DROP_RATIO, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN_SECONDS, LOADER_SILHOUETTE_SCALE, getIntroTriangleHeight } from '../prism-loader'
+import { CHROME_FRAME_COUNT, LOADER_CENTER_DROP_RATIO, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN_SECONDS, LOADER_SILHOUETTE_SCALE, composeLoaderLayout, getChromeGrid, getIntroTriangleHeight, type LoaderChrome } from '../prism-loader'
 import { createGpuProbe, waitForProgramLink } from '../shader-program'
 
 /** Aquecimento: a cena é desenhada escondida até um quadro voltar da placa de vídeo abaixo disto. */
@@ -185,7 +185,7 @@ const RAY_FLASH_DECAY_SECONDS = 0.9
 /** O que a página recebe da cena: opacidade do leque das 40 moedas (0..1) e o raio sob o cursor. */
 export interface SceneMarks { opacity: number; hover: SceneMark | null }
 
-export interface PrismSceneOptions { onFallback: () => void; onReady: () => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
+export interface PrismSceneOptions { onFallback: () => void; onReady: (chrome?: LoaderChrome) => void; onMarks?: (marks: SceneMarks) => void; isReduced: boolean }
 
 export class PrismScene {
   readonly canvas = document.createElement('canvas')
@@ -370,7 +370,7 @@ export class PrismScene {
   private observer?: ResizeObserver
   private disposables: { dispose: () => void }[] = []
   private onFallback: () => void
-  private onReady: () => void
+  private onReady: (chrome?: LoaderChrome) => void
   private onMarks?: (marks: SceneMarks) => void
   private hasMarks = false
   private focusPoint = new Vector3()
@@ -1600,14 +1600,53 @@ export class PrismScene {
       await this.gpuProbe.wait(gl)
       if (performance.now() - startTime < WARM_FRAME_MS) break
     }
+    const chrome = this.assemble < 1 && !this.isDisposed ? await this.captureChrome(gl) : undefined
     this.gpuProbe.discard()
     if (this.isDisposed) return
     host.append(this.canvas)
     this.isReady = true
     this.canvas.dataset.ready = ''
-    this.onReady()
+    this.onReady(chrome)
     this.needsRender = true
     this.requestFrame()
+  }
+
+  /**
+   * Brilho do cromo em cada casa da grade ao longo da união, para os símbolos do loading já pousarem
+   * com ele. Na abertura a câmera e o prisma ficam parados e o metal só depende do relógio, que
+   * durante a união é o dela (ver render). Cada instante é um desenho pequeno, com um pixel por casa.
+   */
+  private async captureChrome(gl: WebGL2RenderingContext): Promise<LoaderChrome> {
+    const pixelRatio = this.renderer.getPixelRatio()
+    const layout = composeLoaderLayout({ width: this.cssSize.x, height: this.cssSize.y, pixelRatio, cell: this.getCell() })
+    const { width, height, cell } = layout
+    const { column, row, columns, rows } = getChromeGrid(layout)
+    const camera = this.camera.clone()
+    camera.setViewOffset(width, height, column * cell, height - (row + rows) * cell, columns * cell, rows * cell)
+    camera.aspect = this.camera.aspect
+    camera.updateProjectionMatrix()
+    const target = new WebGLRenderTarget(columns, rows * CHROME_FRAME_COUNT)
+    target.scissorTest = true
+    this.renderer.setClearColor(0x000000, 0)
+    for (let frame = 0; frame < CHROME_FRAME_COUNT; frame++) {
+      this.liquidTime.value = frame / (CHROME_FRAME_COUNT - 1) * LOADER_JOIN_SECONDS
+      target.viewport.set(0, frame * rows, columns, rows)
+      target.scissor.copy(target.viewport)
+      this.renderer.setRenderTarget(target)
+      this.renderer.clear()
+      this.renderer.render(this.prismScene, camera)
+    }
+    this.renderer.setRenderTarget(null)
+    this.renderer.setClearColor(0x07080a, 1)
+    // Ler antes de a placa terminar prenderia a página.
+    await this.gpuProbe.wait(gl)
+    const pixels = new Uint8Array(columns * rows * CHROME_FRAME_COUNT * 4)
+    if (!this.isDisposed) this.renderer.readRenderTargetPixels(target, 0, 0, columns, rows * CHROME_FRAME_COUNT, pixels)
+    target.dispose()
+    // O mesmo brilho percebido de ASCII_PARTICLE_VERTEX.
+    const levels = Uint8Array.from({ length: pixels.length / 4 }, (_, index) =>
+      Math.round(Math.sqrt((0.2126 * pixels[index * 4]! + 0.7152 * pixels[index * 4 + 1]! + 0.0722 * pixels[index * 4 + 2]!) / 255) * 255))
+    return { width, height, cell, column, row, columns, rows, levels }
   }
 
   /**
@@ -1755,6 +1794,8 @@ export class PrismScene {
     // Com "reduzir movimento" nada anda sozinho: a cena só redesenha quando a parada muda.
     const isAnimated = !this.isReduced
     if (!isAnimated && !this.needsRender) return
+    // Na união o relógio da cena é o dela, para o cromo ser o que captureChrome entregou ao loading.
+    if (this.assemble < 1) this.startTime = now - this.assemble * LOADER_JOIN_SECONDS * 1000
     const time = isAnimated ? (now - this.startTime) / 1000 : 0
     const deltaSeconds = this.lastRenderTime ? Math.max(0, Math.min(0.1, (now - this.lastRenderTime) / 1000)) : 0
     this.lastRenderTime = now

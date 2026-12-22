@@ -462,6 +462,11 @@ export function getNextTier(tier: QualityTier, averageFrameMs: number): QualityT
 
 /** Lado de cada célula do prisma em ASCII, em px CSS, por nível de qualidade (o baixo usa células maiores). */
 export const PRISM_CELL_PX: Record<QualityTier, number> = { high: 7, medium: 8, low: 10 }
+/** Script que põe a célula do aparelho em --prism-cell antes da primeira pintura (getInitialTier em JS puro). */
+export function composeCellScript(): string {
+  const { high, medium, low } = PRISM_CELL_PX
+  return `document.documentElement.style.setProperty('--prism-cell',(function(m,c){return m?c>=8?${medium}:${low}:c>4?${high}:${medium}})(matchMedia('(pointer: coarse)').matches,navigator.hardwareConcurrency||4)+'px')`
+}
 /** Quanto o prisma gira na direção do cursor, em radianos, com o cursor na borda da tela. */
 export const POINTER_TILT = { y: 0.5, x: 0.3 }
 /** Rapidez com que o prisma alcança o cursor (amortecimento exponencial, por segundo). */

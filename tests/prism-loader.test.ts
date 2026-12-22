@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
+  CHROME_FRAME_COUNT,
   LOADER_CENTER_DROP_RATIO,
   LOADER_CROSSFADE,
   LOADER_HOLDS,
@@ -11,6 +12,8 @@ import {
   composeGlyphRoutes,
   composeIntroTriangleHeightCss,
   composeLoaderLayout,
+  createChromeSampler,
+  getChromeGrid,
   getGlyphProgress,
   getHoldCenter,
   getIntroTriangleHeight,
@@ -18,9 +21,9 @@ import {
   getRevealProgress,
   getSymbolFade,
 } from '../app/utils/prism-loader'
-import { GLYPH_TONES, composePieceGlyphs, createChromeField, getCellFloor, getGlyphEnergy, getGlyphStage, getLoaderLight, getPieceCells } from '../app/utils/loader-glyphs'
+import { FIRST_FRAME_ROWS, GLYPH_TONES, composePieceGlyphs, createChromeField, getCellFloor, getGlyphEnergy, getGlyphStage, getLoaderLight, getPieceCells } from '../app/utils/loader-glyphs'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
-import { INTRO_CAMERA_POSE, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
+import { INTRO_CAMERA_POSE, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, PRISM_CELL_PX, composeCellScript, getFittedFov, getInitialTier, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
 
 const SCREENS = { desktop: [1440, 900], wide: [2560, 1080], tablet: [820, 1180], phone: [390, 844] } as const
 
@@ -132,6 +135,34 @@ describe('os símbolos dos três fluem até o prisma grande', () => {
   })
 })
 
+describe('o cromo da cena dentro do loading', () => {
+  it('o recorte da grade cobre toda casa do prisma e as vizinhas dela, em qualquer tela', () => {
+    for (const screen of Object.values(SCREENS)) {
+      const layout = composeLayout(screen)
+      const { column, row, columns, rows } = getChromeGrid(layout)
+      for (const { toX, toY } of composeGlyphRoutes(layout)) {
+        const cellX = Math.floor(toX / layout.cell) - column
+        const cellY = Math.floor((layout.height - toY) / layout.cell) - row
+        expect(cellX > 0 && cellX < columns - 1 && cellY > 0 && cellY < rows - 1).toBe(true)
+      }
+    }
+  })
+
+  it('cada casa lê o próprio brilho, e o tempo passa de um instante a outro sem salto', () => {
+    const grid = { column: 3, row: 2, columns: 4, rows: 5 }
+    const size = grid.columns * grid.rows
+    const levels = Uint8Array.from({ length: size * CHROME_FRAME_COUNT }, (_, index) => index % size * 5 + Math.floor(index / size) * 10)
+    const chrome = { width: 100, height: 90, cell: 10, ...grid, levels }
+    // Coluna 5 e linha 3 da grade, contada de baixo para cima.
+    const x = 55
+    const y = 90 - 35
+    expect(createChromeSampler(chrome, 0)(x, y) * 255).toBeCloseTo((1 * 4 + 2) * 5)
+    expect(createChromeSampler(chrome, LOADER_JOIN_SECONDS)(x, y) * 255).toBeCloseTo(30 + 10 * (CHROME_FRAME_COUNT - 1))
+    expect(createChromeSampler(chrome, LOADER_JOIN_SECONDS / 2)(x, y) * 255).toBeCloseTo(30 + 5 * (CHROME_FRAME_COUNT - 1))
+    expect(createChromeSampler(chrome, 0)(5, 5)).toBe(0)
+  })
+})
+
 describe('tempos da união', () => {
   it('cada símbolo parte e chega parado, sem salto de velocidade', () => {
     const step = 1e-3
@@ -185,10 +216,7 @@ describe('cromo em ASCII das peças', () => {
   const countGlyphs = (path: string) => path.split('M').length - 1
 
   it('começa escuro: só a malha de pontos e o contorno fino, sem mancha clara', () => {
-    const [dots, strokes] = composePieceGlyphs(56).map(countGlyphs)
-    expect(GLYPH_TONES).toHaveLength(2)
-    expect(strokes!).toBeGreaterThan(20)
-    expect(dots!).toBeGreaterThan(strokes! * 8)
+    expect(composePieceGlyphs()).toHaveLength(GLYPH_TONES.length)
     const field = createChromeField(0, getLoaderLight(0))
     for (const { x, y, floor } of getPieceCells(56)) {
       expect(field(x, y)).toBeCloseTo(0.1)
@@ -244,14 +272,29 @@ describe('cromo em ASCII das peças', () => {
     }
   })
 
-  it('fica dentro da peça e é o mesmo no servidor e no navegador', () => {
-    const paths = composePieceGlyphs(40)
-    expect(paths).toEqual(composePieceGlyphs(40))
-    for (const path of paths) {
-      for (const [, x, y] of path.matchAll(/M([\d.-]+) ([\d.-]+)/g)) {
-        expect(Number(y)).toBeGreaterThan(-66.7)
-        expect(Number(y)).toBeLessThan(33.4)
-        expect(Math.abs(Number(x))).toBeLessThan((Number(y) + 66.7) / SQRT3 + 1)
+  it('o primeiro quadro do servidor tem a malha exata do canvas em qualquer altura de peça', () => {
+    const getKey = (cell: { row: number; column: number; floor: number; bevelAngle: number | null }) => [cell.row, cell.column, cell.floor, cell.bevelAngle].join('|')
+    const all = getPieceCells(FIRST_FRAME_ROWS)
+    for (const rowCount of [18.3, 24, 41.24, 48.9, 99.5]) {
+      const lastRow = Math.ceil(rowCount - 0.5)
+      expect(getPieceCells(rowCount).map(getKey)).toEqual(all.filter(({ row }) => row < lastRow).map(getKey))
+    }
+  })
+
+  it('o caminho do primeiro quadro desenha cada célula uma vez', () => {
+    const [dots, strokes] = composePieceGlyphs(40)
+    const dotCount = [...dots!.matchAll(/h(\d+)\.01/g)].reduce((sum, [, length]) => sum + Number(length) + 1, 0)
+    expect(dotCount + countGlyphs(strokes!)).toBe(getPieceCells(40).length)
+  })
+
+  it('o script da página escolhe a mesma célula que a cena', () => {
+    for (const isMobile of [true, false]) {
+      for (const cpuCount of [2, 4, 6, 8, 16]) {
+        let cell = ''
+        const page = { documentElement: { style: { setProperty: (_: string, value: string) => { cell = value } } } }
+        // eslint-disable-next-line no-new-func
+        new Function('document', 'matchMedia', 'navigator', composeCellScript())(page, () => ({ matches: isMobile }), { hardwareConcurrency: cpuCount })
+        expect(cell).toBe(`${PRISM_CELL_PX[getInitialTier({ isMobile, cpuCount })]}px`)
       }
     }
   })

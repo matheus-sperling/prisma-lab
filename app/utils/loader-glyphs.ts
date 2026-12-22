@@ -15,8 +15,8 @@ const LIGHT_SECONDS = 1.4
  * frações da célula. As cores são as tintas da cena.
  */
 export const GLYPH_TONES = [
-  { color: 'rgb(84 92 98)', width: 0.25 },
-  { color: 'rgb(150 160 174)', width: 0.17 },
+  { color: 'rgb(84 92 98)', width: 0.25, dash: '0 1' },
+  { color: 'rgb(150 160 174)', width: 0.17, dash: undefined },
 ] as const
 
 const SQRT3 = Math.sqrt(3)
@@ -84,7 +84,9 @@ export function createChromeField(time: number, light = 1): (x: number, y: numbe
 }
 
 export interface PieceCell {
+  /** Linha a partir da ponta de cima e coluna a partir do eixo da peça. */
   row: number
+  column: number
   /** Centro da célula, com a peça de altura 1 e o centro dela em 0 (y para baixo). */
   x: number
   y: number
@@ -102,16 +104,17 @@ export function getPieceCells(rowCount: number): PieceCell[] {
     const y = -2 / 3 + (row + 0.5) / rowCount
     for (let column = -columnCount; column <= columnCount; column++) {
       const x = column / rowCount
-      // Distância até o lado inclinado, em células.
-      const sideDistance = ((y + 2 / 3) / SQRT3 - Math.abs(x)) * SQRT3 / 2 * rowCount
+      // Distância até o lado inclinado, em células: não depende da altura da peça.
+      const sideDistance = (row + 0.5 - Math.abs(column) * SQRT3) / 2
       if (sideDistance < 0.42) continue
       if (sideDistance >= 1.25) {
-        cells.push({ row, x, y, floor: 0, bevelAngle: null })
+        cells.push({ row, column, x, y, floor: 0, bevelAngle: null })
         continue
       }
       const noise = getCellNoise(column, row)
       cells.push({
         row,
+        column,
         x,
         y,
         floor: noise > 0.8 ? 0.45 + (noise - 0.8) : noise > 0.25 ? 0.33 : 0.1,
@@ -144,24 +147,38 @@ export function getFlowAngle(field: (x: number, y: number) => number, x: number,
   return Math.atan2(slopeX, -slopeY)
 }
 
+/** Linhas do primeiro quadro: sobra em qualquer tela, porque a página corta o desenho na base da peça. */
+export const FIRST_FRAME_ROWS = 150
+
 /**
  * Primeiro quadro de uma peça, para o HTML do servidor, ainda sem luz: um caminho SVG por tom de
- * GLYPH_TONES, num triângulo de altura 100 com o centro em 0.
+ * GLYPH_TONES, medido em células a partir da ponta de cima. Contadas dali, as células são as mesmas em
+ * qualquer altura: o servidor não sabe o tamanho da tela, e mesmo assim a malha é a que o canvas anima.
+ * O caminho dos pontos é um traço por fileira, com um ponto a cada célula (`dash` do tom).
  */
-export function composePieceGlyphs(rowCount: number): string[] {
-  const cell = 100 / rowCount
+export function composePieceGlyphs(rowCount = FIRST_FRAME_ROWS): string[] {
   let dots = ''
   let strokes = ''
-  const round = (value: number) => Number(value.toFixed(1))
-  for (const { x, y, floor, bevelAngle } of getPieceCells(rowCount)) {
+  const round = (value: number) => Number(value.toFixed(2))
+  let run: { row: number; from: number; to: number } | undefined
+  const closeRun = () => {
+    if (run) dots += `M${run.from} ${run.row + 0.5}h${run.to - run.from}.01`
+    run = undefined
+  }
+  for (const { row, column, floor, bevelAngle } of getPieceCells(rowCount)) {
     if (bevelAngle === null || getGlyphEnergy(getCellFloor(floor, 0)) < GLYPH_DOT_LIMIT) {
-      dots += `M${round(x * 100)} ${round(y * 100)}h.1`
+      if (run?.row === row && run.to === column - 1) run.to = column
+      else {
+        closeRun()
+        run = { row, from: column, to: column }
+      }
       continue
     }
     const angle = Math.round(bevelAngle / (Math.PI / 4)) * Math.PI / 4
-    const halfX = Math.cos(angle) * 0.36 * cell
-    const halfY = Math.sin(angle) * 0.36 * cell
-    strokes += `M${round(x * 100 - halfX)} ${round(y * 100 - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
+    const halfX = Math.cos(angle) * 0.36
+    const halfY = Math.sin(angle) * 0.36
+    strokes += `M${round(column - halfX)} ${round(row + 0.5 - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
   }
+  closeRun()
   return [dots, strokes]
 }

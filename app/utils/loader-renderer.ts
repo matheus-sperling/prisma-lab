@@ -3,7 +3,7 @@
 // Roda num worker (loader.worker.ts), para nada do que a página faz ao abrir segurar o movimento.
 // Os glifos seguem as regras e as cores do shader da cena (ASCII_PARTICLE_VERTEX e glyphCoverage).
 import { CHROME_LOOP_SECONDS, createChromeField, getCellFloor, getFlowAngle, getGlyphEnergy, getGlyphStage, getLoaderLight, getPieceCells } from './loader-glyphs'
-import { LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN, LOADER_JOIN_SECONDS, LOADER_PIECES, composeGlyphRoutes, getGlyphProgress, getHoldCenter, getJoinDelay, getRevealProgress, getSymbolFade, type LoaderLayout } from './prism-loader'
+import { LOADER_JOIN, LOADER_JOIN_SECONDS, LOADER_PIECES, composeGlyphRoutes, createChromeSampler, getGlyphProgress, getHoldCenter, getJoinDelay, getRevealProgress, getSymbolFade, type LoaderChrome, type LoaderLayout } from './prism-loader'
 
 /** Posições de cada carimbo dentro do pixel, por eixo: sem elas o voo andaria de pixel em pixel. */
 const SUBPIXELS = 4
@@ -70,8 +70,8 @@ const DOT_RADIUS_SPAN = 0.17
 const getDotRadius = (shape: number) => DOT_RADIUS_MIN + DOT_RADIUS_SPAN * shape / (DOT_SIZES - 1)
 
 export interface LoaderRenderer {
-  /** Desenha o instante `time` (segundos desde o começo); `joinTime` conta desde a união, ou é null. */
-  draw: (time: number, joinTime: number | null, revealTime: number) => void
+  /** Desenha o instante `time` (segundos desde o começo); `joinTime` conta desde a união, ou é null; `chrome` é o cromo da cena nela. */
+  draw: (time: number, joinTime: number | null, revealTime: number, chrome?: LoaderChrome) => void
 }
 
 /** Retângulo do canvas dentro do buffer da cena, em px dele: só a área por onde os símbolos passam. */
@@ -103,10 +103,15 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
     const random = Math.abs(Math.sin(index * 12.9898 + route.piece * 78.233) * 43758.5453) % 1
     const localX = (route.toX - centerX) / unit
     const localY = (route.toY - centerY) / unit
-    return { ...route, localX, localY, delay: getJoinDelay(localX, localY), jitter: random * LOADER_JOIN.jitter, swirl: SWIRL * (0.8 + 0.4 * random) }
+    return { ...route, delay: getJoinDelay(localX, localY), jitter: random * LOADER_JOIN.jitter, swirl: SWIRL * (0.8 + 0.4 * random) }
   })
   /** Na espera, um símbolo por célula de origem. */
   const heldRoutes = routes.filter(route => route.startAlpha === 1)
+  /** O cromo inventado, no prisma grande: o mesmo das peças, por ponto do buffer. */
+  const createSettledField = (time: number, light: number) => {
+    const field = createChromeField(time, light)
+    return (x: number, y: number) => field((x - centerX) / unit, (y - centerY) / unit)
+  }
   const flowStep = 0.6 * cell / pieceHeight
 
   /** Carimba um glifo: onde dois se cruzam, fica o mais aceso. */
@@ -143,14 +148,16 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
   }
 
   return {
-    draw(time, joinTime, revealTime) {
+    draw(time, joinTime, revealTime, chrome) {
       pixels.fill(0)
       const angle = time / CHROME_LOOP_SECONDS * 2 * Math.PI
       // Os três partem apagados, como no HTML do servidor, e cada um já acende num momento do cromo.
       const light = getLoaderLight(time)
       const fields = LOADER_PIECES.map((_, index) => createChromeField(angle + index * 2 * Math.PI / 3, light))
-      // Quem pousa forma a mancha no canto de baixo à esquerda, onde a do cromo da cena acende.
-      const settledField = createChromeField(((joinTime ?? 0) - LOADER_FIRST_LANDING_SECONDS - LOADER_JOIN.spread) / CHROME_LOOP_SECONDS * 2 * Math.PI, light)
+      // Quem pousa já mostra o cromo que a cena acende ali. Sem ele (a tela mudou de tamanho), um parecido.
+      const settledField = chrome && chrome.cell === cell && chrome.width === layout.width && chrome.height === layout.height
+        ? createChromeSampler(chrome, joinTime ?? 0)
+        : createSettledField(angle, light)
       const floats = LOADER_PIECES.map((_, index) => Math.sin(time / FLOAT.seconds * 2 * Math.PI * (1 + index * 0.13)) * FLOAT.reach * unit)
       for (const route of joinTime === null ? heldRoutes : routes) {
         const { piece, source, delay, jitter } = route
@@ -175,7 +182,7 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
           y = fromY + deltaY * progress + deltaX * bend
           // No caminho o ponto vira traço, deitado na direção em que voa.
           motion = Math.sin(Math.PI * progress)
-          brightness = mix(brightness, settledField(route.localX, route.localY), progress) + 0.1 * motion
+          brightness = mix(brightness, settledField(route.toX, route.toY), progress) + 0.1 * motion
           const turn = Math.PI * Math.cos(Math.PI * progress) * route.swirl
           flightAngle = Math.atan2(deltaY + deltaX * turn, deltaX - deltaY * turn)
           // Um brilho leve ao pousar.
@@ -200,7 +207,7 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
         }
         if (stage === 0) continue
         const restAngle = progress > 0.5
-          ? getFlowAngle(settledField, route.localX, route.localY, 0.6 * cell / unit)
+          ? getFlowAngle(settledField, route.toX, route.toY, cell)
           : bevelAngle ?? getFlowAngle(fields[piece]!, cellX, cellY, flowStep)
         const flow = mixAngle(restAngle, flightAngle, smooth((motion - 0.1) / 0.5))
         const kind = Math.max(0, Math.ceil(stage) - 2)
@@ -218,7 +225,7 @@ export function createLoaderRenderer(context: Context2d, layout: LoaderLayout): 
 export type LoaderMessage =
   | { type: 'layout'; layout: LoaderLayout; canvas?: OffscreenCanvas }
   /** Hora de começar a união, em ms desde 1970 (a página e o worker têm relógios próprios). */
-  | { type: 'join'; startTime: number }
+  | { type: 'join'; startTime: number; chrome?: LoaderChrome }
   /** Até onde a página já acendeu o cromo da cena, em segundos de união. */
   | { type: 'reveal'; time: number }
 
@@ -231,9 +238,10 @@ export function runLoader({ onFirstFrame }: { onFirstFrame: () => void }) {
   let renderer: LoaderRenderer | undefined
   let startTime: number | undefined
   let joinStart: number | undefined
+  let chrome: LoaderChrome | undefined
   let revealTime = 0
   let frame = 0
-  let hasDrawn = false
+  let drawnCount = 0
   const getEpoch = () => performance.timeOrigin + performance.now()
   const step = () => {
     frame = requestAnimationFrame(step)
@@ -241,13 +249,17 @@ export function runLoader({ onFirstFrame }: { onFirstFrame: () => void }) {
     const now = getEpoch()
     startTime ??= now
     const joinTime = joinStart === undefined || now < joinStart ? null : Math.min(LOADER_JOIN_SECONDS, (now - joinStart) / 1000)
-    renderer.draw((now - startTime) / 1000, joinTime, Math.min(joinTime ?? 0, revealTime))
-    if (!hasDrawn) onFirstFrame()
-    hasDrawn = true
+    renderer.draw((now - startTime) / 1000, joinTime, Math.min(joinTime ?? 0, revealTime), chrome)
+    // No segundo quadro o primeiro já está na tela: só então o SVG pode sair de baixo.
+    drawnCount++
+    if (drawnCount === 2) onFirstFrame()
   }
   return {
     handleMessage(message: LoaderMessage, canvas?: HTMLCanvasElement | OffscreenCanvas) {
-      if (message.type === 'join') joinStart = message.startTime
+      if (message.type === 'join') {
+        joinStart = message.startTime
+        chrome = message.chrome
+      }
       else if (message.type === 'reveal') revealTime = message.time
       else {
         // Sem aceleração: um canvas 2D na placa de vídeo entraria na fila da compilação.

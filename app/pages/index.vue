@@ -13,7 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
-import { LOADER_JOIN_SECONDS, LOADER_MIN_HOLD_MS } from '~/utils/prism-loader'
+import { LOADER_JOIN_SECONDS, LOADER_MIN_HOLD_MS, type LoaderChrome } from '~/utils/prism-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { getScrollFriction } from '~/utils/scroll-friction'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
@@ -100,7 +100,7 @@ const hasFallback = ref(false)
 const isLoaderActive = ref(true)
 const isLoaderAssembling = ref(false)
 const assemble = ref(0)
-const loader = useTemplateRef<{ join: () => Promise<number>; setReveal: (time: number) => void }>('loader')
+const loader = useTemplateRef<{ join: (chrome?: LoaderChrome) => Promise<number>; setReveal: (time: number) => void }>('loader')
 /**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
@@ -645,10 +645,10 @@ async function playIntro(isAfterLoader = false) {
   })
 }
 
-function handleSceneReady() {
+function handleSceneReady(chrome?: LoaderChrome) {
   isSceneReady.value = true
   // Com o loading na tela, a abertura espera os símbolos formarem o prisma (assembleFromLoader).
-  if (isLoaderActive.value) void assembleFromLoader()
+  if (isLoaderActive.value) void assembleFromLoader(chrome)
   else void playIntro()
 }
 
@@ -683,11 +683,11 @@ const MAX_ASSEMBLE_STEP = 1 / 15
  * Depois de pelo menos LOADER_MIN_HOLD_MS à vista, os símbolos dos três partem para o prisma grande, e o
  * cromo da cena acende onde eles pousam. Com o prisma formado, a abertura segue.
  */
-async function assembleFromLoader() {
+async function assembleFromLoader(chrome?: LoaderChrome) {
   const waitMs = LOADER_MIN_HOLD_MS - (performance.now() - loaderStartTime)
   if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
   if (!isLoaderActive.value || !loader.value) return
-  const startTime = await loader.value.join()
+  const startTime = await loader.value.join(chrome)
   // Abertura pulada ou página trocada nesse meio-tempo.
   if (!isLoaderActive.value) return
   isLoaderAssembling.value = true

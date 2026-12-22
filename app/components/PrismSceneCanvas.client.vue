@@ -3,6 +3,7 @@
 // confirmar que há WebGL2; sem ele (ou se o contexto cair) a página fica com o prisma em CSS.
 // O palco não recebe cliques (pointer-events: none), então o cursor é ouvido na janela.
 import type { PrismScene, SceneMarks } from '~/utils/prism-scene/engine'
+import type { LoaderChrome } from '~/utils/prism-loader'
 import type { CandleInput } from '~/utils/prism-scene/model'
 import type { StageRevealPatch, TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
 
@@ -12,7 +13,8 @@ import type { StageRevealPatch, TestLiveMarketSnapshot } from '~/utils/prism-sce
 // isHeld: a cena só começa a carregar quando soltar (abrir o 3D prende a página, e o loading entra antes).
 // onMarks é função, não evento: chega a cada quadro e a página move o cartão do raio sob o cursor sem reatividade.
 const props = defineProps<{ progress: number; intro: number; assemble: number; isReduced: boolean; isPaused: boolean; isHeld?: boolean; rayChanges: readonly (number | null)[]; rayCandles: readonly (readonly CandleInput[] | null)[]; onMarks?: (marks: SceneMarks) => void }>()
-const emit = defineEmits<{ ready: []; fallback: [] }>()
+// ready leva o cromo da união, para o loading (undefined se ele já saiu da tela).
+const emit = defineEmits<{ ready: [chrome?: LoaderChrome]; fallback: [] }>()
 const host = ref<HTMLElement | null>(null)
 let scene: PrismScene | undefined
 let pendingStageReveal: StageRevealPatch | null = null
@@ -37,7 +39,7 @@ async function load() {
   try {
     const { PrismScene } = await import('~/utils/prism-scene/engine')
     if (isUnmounted || !host.value) return
-    scene = new PrismScene({ isReduced: props.isReduced, onReady: () => emit('ready'), onFallback: () => emit('fallback'), onMarks: marks => props.onMarks?.(marks) })
+    scene = new PrismScene({ isReduced: props.isReduced, onReady: chrome => emit('ready', chrome), onFallback: () => emit('fallback'), onMarks: marks => props.onMarks?.(marks) })
     scene.setProgress(props.progress)
     scene.setIntro(props.intro)
     scene.setAssemble(props.assemble)

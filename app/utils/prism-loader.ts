@@ -41,6 +41,54 @@ function getSilhouetteScale() {
   return (1 + 3 * PRISM_BEVEL / PRISM_HEIGHT) * faceDistance / (faceDistance + PRISM_BEVEL)
 }
 
+/** Quantos instantes do cromo a cena calcula para a união; entre dois, o loading interpola. */
+export const CHROME_FRAME_COUNT = 13
+
+/**
+ * Brilho do cromo real em cada casa do prisma grande durante a união, calculado pela cena antes dela
+ * (captureChrome, em engine.ts). Com ele, cada símbolo já pousa com o desenho que a cena vai acender.
+ */
+export interface LoaderChrome {
+  /** Buffer e célula em que foi calculado: noutro tamanho de tela, não vale. */
+  width: number
+  height: number
+  cell: number
+  /** Recorte da grade da cena em volta do prisma: a primeira coluna e a primeira linha, de baixo para cima. */
+  column: number
+  row: number
+  columns: number
+  rows: number
+  /** Brilho percebido (0..255), instante por instante, linha por linha de baixo para cima. */
+  levels: Uint8Array
+}
+
+/** Recorte da grade da cena em volta do prisma grande, com folga para o traço olhar as casas vizinhas. */
+export function getChromeGrid({ width, height, cell, unit, centerX, centerY }: LoaderLayout) {
+  const halfWidth = unit / Math.sqrt(3)
+  const column = Math.max(0, Math.floor((centerX - halfWidth) / cell) - 2)
+  const row = Math.max(0, Math.floor((height - centerY - unit / 3) / cell) - 2)
+  return {
+    column,
+    row,
+    columns: Math.min(Math.ceil(width / cell), Math.ceil((centerX + halfWidth) / cell) + 2) - column,
+    rows: Math.min(Math.ceil(height / cell), Math.ceil((height - centerY + unit * 2 / 3) / cell) + 2) - row,
+  }
+}
+
+/** Brilho do cromo real num instante da união, por ponto do buffer (y para baixo). */
+export function createChromeSampler({ height, cell, column, row, columns, rows, levels }: LoaderChrome, time: number): (x: number, y: number) => number {
+  const position = Math.min(1, Math.max(0, time / LOADER_JOIN_SECONDS)) * (CHROME_FRAME_COUNT - 1)
+  const frame = Math.min(CHROME_FRAME_COUNT - 2, Math.floor(position))
+  const blend = position - frame
+  const size = columns * rows
+  const getLevel = (cellX: number, cellY: number) => {
+    if (cellX < 0 || cellY < 0 || cellX >= columns || cellY >= rows) return 0
+    const index = frame * size + cellY * columns + cellX
+    return levels[index]! * (1 - blend) + levels[index + size]! * blend
+  }
+  return (x, y) => getLevel(Math.floor(x / cell) - column, Math.floor((height - y) / cell) - row) / 255
+}
+
 /** Direção de cada peça a partir do centro, em voltas a partir do topo: ponta de cima, esquerda e direita. */
 export const LOADER_PIECES = [0, -1 / 3, 1 / 3] as const
 /**

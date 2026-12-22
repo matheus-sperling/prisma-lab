@@ -12,17 +12,15 @@ import {
   composeIntroTriangleHeightCss,
   composeLoaderLayout,
   getHoldOffset,
+  type LoaderChrome,
   type LoaderHold,
 } from '~/utils/prism-loader'
-import { GLYPH_TONES, composePieceGlyphs } from '~/utils/loader-glyphs'
+import { FIRST_FRAME_ROWS, GLYPH_TONES, composePieceGlyphs } from '~/utils/loader-glyphs'
 import { getLoaderBounds, runLoader, type LoaderMessage } from '~/utils/loader-renderer'
-import { PRISM_CELL_PX, QUALITY_TIERS, getInitialTier } from '~/utils/prism-scene/model'
+import { PRISM_CELL_PX, QUALITY_TIERS, composeCellScript, getInitialTier } from '~/utils/prism-scene/model'
 
-/** Primeiro quadro, do servidor: detalhado no computador e com menos linhas na tela pequena. */
-const FIRST_FRAMES = [
-  { name: 'regular', rowCount: 54 },
-  { name: 'compact', rowCount: 24 },
-].map(({ name, rowCount }) => ({ name, cell: 100 / rowCount, paths: composePieceGlyphs(rowCount) }))
+const FIRST_FRAME = composePieceGlyphs()
+const FIRST_FRAME_COLUMNS = Math.ceil(FIRST_FRAME_ROWS / Math.sqrt(3)) + 1
 const composePose = (index: number, hold: LoaderHold) => {
   const { x, y } = getHoldOffset(index, hold)
   return `translate(${x.toFixed(5)}em, ${y.toFixed(5)}em)`
@@ -32,8 +30,13 @@ const PIECES = LOADER_PIECES.map((_, index) => ({
   '--portrait-pose': composePose(index, LOADER_HOLDS.portrait),
 }))
 
+// O tamanho da célula depende do aparelho: sai antes da primeira pintura, para a malha não mudar depois.
+useHead({ script: [{ key: 'prism-cell', innerHTML: composeCellScript() }] })
+
 const rootStyle = {
   '--prism-height': `calc(${composeIntroTriangleHeightCss()} * ${LOADER_SILHOUETTE_SCALE.toFixed(5)})`,
+  '--first-frame-rows': FIRST_FRAME_ROWS,
+  '--first-frame-columns': FIRST_FRAME_COLUMNS,
   '--regular-hold': LOADER_HOLDS.regular.scale,
   '--portrait-hold': LOADER_HOLDS.portrait.scale,
   '--center-drop': `calc(${composeIntroTriangleHeightCss()} * ${LOADER_CENTER_DROP_RATIO.toFixed(5)})`,
@@ -109,13 +112,13 @@ function start() {
   catch { startOnPage() }
 }
 
-/** Começa a união e devolve a hora dela, no relógio de performance.now(). */
-async function join(): Promise<number> {
+/** Começa a união, rumo ao cromo da cena (`chrome`), e devolve a hora dela, no relógio de performance.now(). */
+async function join(chrome?: LoaderChrome): Promise<number> {
   await Promise.race([drawn, new Promise(resolve => setTimeout(resolve, FIRST_FRAME_LIMIT_MS))])
   // Uma folga curta para a mensagem chegar antes da hora marcada.
   const startTime = performance.now() + 20
   if (isDrawn.value) {
-    send?.({ type: 'join', startTime: performance.timeOrigin + startTime })
+    send?.({ type: 'join', startTime: performance.timeOrigin + startTime, chrome })
     return startTime
   }
   // O desenho não veio: o quadro parado esmaece, e o cromo da cena já começa a acender.
@@ -149,14 +152,14 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" class="prism-loader" :class="{ 'is-drawn': isDrawn, 'is-skipped': isSkipped }" :style="rootStyle" aria-hidden="true">
     <svg class="prism-loader-symbols" width="0" height="0">
-      <symbol v-for="frame in FIRST_FRAMES" :id="`prism-loader-${frame.name}`" :key="frame.name" viewBox="-60 -69 120 105">
-        <path v-for="(path, tone) in frame.paths" :key="tone" :d="path" fill="none" stroke-linecap="round" :stroke="GLYPH_TONES[tone]!.color" :stroke-width="(GLYPH_TONES[tone]!.width * frame.cell).toFixed(2)" />
+      <symbol id="prism-loader-piece" :viewBox="`${-FIRST_FRAME_COLUMNS} 0 ${FIRST_FRAME_COLUMNS * 2} ${FIRST_FRAME_ROWS}`">
+        <path v-for="(path, tone) in FIRST_FRAME" :key="tone" :d="path" fill="none" stroke-linecap="round" :stroke="GLYPH_TONES[tone]!.color" :stroke-width="GLYPH_TONES[tone]!.width" :stroke-dasharray="GLYPH_TONES[tone]!.dash" />
       </symbol>
     </svg>
     <div class="prism-loader-center">
       <div v-for="(style, index) in PIECES" :key="index" class="prism-loader-piece" :style="style">
         <div class="prism-loader-size">
-          <svg v-for="frame in FIRST_FRAMES" :key="frame.name" class="prism-loader-still" :class="`is-${frame.name}`"><use :href="`#prism-loader-${frame.name}`" /></svg>
+          <div class="prism-loader-still"><svg><use href="#prism-loader-piece" /></svg></div>
         </div>
       </div>
     </div>
@@ -166,20 +169,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .prism-loader { container-type: size; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .prism-loader-symbols { position: absolute; }
-.prism-loader-center { position: absolute; left: 50%; top: calc(50% + var(--center-drop)); font-size: var(--prism-height); transition: opacity .25s ease-out; }
+.prism-loader-center { position: absolute; left: 50%; top: calc(50% + var(--center-drop)); font-size: var(--prism-height); }
 .prism-loader-piece { position: absolute; transform: var(--regular-pose); }
-/* A moldura do SVG (120 × 105) tem o centro da peça na origem; a peça tem meio prisma de altura. */
 .prism-loader-size { font-size: calc(1em * var(--regular-hold)); }
-.prism-loader-still { position: absolute; left: -.3em; top: -.345em; width: .6em; height: .525em; }
-.prism-loader-piece .is-compact { display: none; }
-/* O canvas começa no mesmo quadro do SVG. Um entra enquanto o outro sai: somados, clareariam a tela. */
-.prism-loader :deep(.prism-loader-canvas) { position: absolute; opacity: 0; transition: opacity .25s ease-out; }
+/* A peça tem meio prisma de altura e o centro dela na origem. O desenho começa na ponta de cima, com a
+   célula da cena, e é cortado depois da última fileira que cabe. */
+.prism-loader-still { --cell: var(--prism-cell, 7px); position: absolute; top: calc(-1em / 3); left: calc(var(--first-frame-columns) * -1 * var(--cell)); height: .5em; height: round(up, .5em - var(--cell) / 2, var(--cell)); overflow: hidden; }
+.prism-loader-still svg { display: block; width: calc(var(--first-frame-columns) * 2 * var(--cell)); height: calc(var(--first-frame-rows) * var(--cell)); }
+/* O canvas começa no mesmo quadro do SVG e toma o lugar dele de uma vez: os dois são iguais. */
+.prism-loader :deep(.prism-loader-canvas) { position: absolute; opacity: 0; }
 .prism-loader.is-drawn :deep(.prism-loader-canvas) { opacity: 1; }
-.is-drawn .prism-loader-center, .is-skipped .prism-loader-center { opacity: 0; }
-@container (max-width: 640px) or (max-height: 480px) {
-  .prism-loader-piece .is-regular { display: none; }
-  .prism-loader-piece .is-compact { display: block; }
-}
+.is-drawn .prism-loader-center { opacity: 0; }
+.is-skipped .prism-loader-center { opacity: 0; transition: opacity .25s ease-out; }
 @container (max-width: 640px) and (orientation: portrait) {
   .prism-loader-piece { transform: var(--portrait-pose); }
   .prism-loader-size { font-size: calc(1em * var(--portrait-hold)); }
