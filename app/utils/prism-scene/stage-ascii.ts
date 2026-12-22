@@ -1,7 +1,8 @@
-// Dados puros, codificação em DataTexture RGBA8 e geometria de enquadramento das ilustrações em
-// ASCII nativo nas paradas #prisma (circuito de regras no metal) e #teste (fenda temporal no leque).
+// Dados puros, codificação em DataTexture (ponto flutuante) e geometria de enquadramento dos gráficos
+// em ASCII fino nas paradas #prisma (circuito de regras no metal) e #teste (fenda temporal no leque).
 // Sem imports de three.js nem DOM para rodar direto no Vitest e não puxar o three ao pacote comum.
 import { ema, rsi, sma } from '#shared/engine/indicators'
+import type { QualityTier } from './model'
 
 export interface ScreenPoint { x: number; y: number }
 /** Retângulo reto (0°) no espaço do buffer WebGL (px do buffer, y para cima). */
@@ -90,25 +91,43 @@ export function composeInitialStageReveal({
 }
 
 export const RULE_DATA_SAMPLES = 64
-export const RULE_DATA_ROWS = 2
 export const RULE_RSI_THRESHOLD = 30
 /** Sobrecompra: a venda de exemplo dispara quando o RSI(14) cruza para baixo deste nível. */
 export const RULE_RSI_OVERBOUGHT = 70
-/** Código de zona do RSI no canal A da linha 1 da textura da regra. */
-export const RULE_ZONE_OVERBOUGHT = 128
-export const RULE_ZONE_OVERSOLD = 255
-
 const RSI_PERIOD = 14
 const EMA_PERIOD = 50
 const BOLLINGER_PERIOD = 20
 const BOLLINGER_DEVIATION = 2
-const VISIBLE_BARS = 30
+/** Velas visíveis no gráfico de #prisma. */
+export const RULE_BARS = 30
+
+/** Centros da primeira e da última vela na janela de #prisma: a margem direita fica para EMA(50), 70 e 30. */
+export const RULE_PLOT_MIN_U = 0.03
+export const RULE_PLOT_MAX_U = 0.875
+
+/** Leva a posição no tempo (0 = primeira vela, 1 = última) à posição horizontal na janela de #prisma. */
+export function getRulePlotU(timeU: number): number {
+  return RULE_PLOT_MIN_U * (1 - timeU) + RULE_PLOT_MAX_U * timeU
+}
+
+/** Lado aproximado da célula dos gráficos, em px CSS: mais fina que a do prisma e do leque (PRISM_CELL_PX). */
+export const CHART_CELL_PX: Record<QualityTier, number> = { high: 4.5, medium: 5, low: 6 }
+
+/** Célula mais próxima do tamanho pedido que divide cada vela num número inteiro de colunas (no mínimo duas). */
+export function getChartCell(barsWidth: number, barCount: number, targetCell: number): number {
+  const pitch = barsWidth / barCount
+  if (!Number.isFinite(pitch) || pitch <= 0) return targetCell
+  return pitch / Math.max(2, Math.round(pitch / targetCell))
+}
 
 /** Limites verticais das subfaixas dentro do retângulo de #prisma (v 0 = base, 1 = topo). */
-export const RULE_PRICE_MIN_V = 0.38
+export const RULE_PRICE_MIN_V = 0.34
 export const RULE_PRICE_MAX_V = 0.94
-export const RULE_RSI_MIN_V = 0.05
-export const RULE_RSI_MAX_V = 0.29
+// RSI 0 e 100: o de exemplo anda entre 25 e 85, então a escala é mais alta que a faixa que ele ocupa.
+export const RULE_RSI_MIN_V = 0
+export const RULE_RSI_MAX_V = 0.33
+/** Rótulo RSI(14), logo acima do pico da curva. */
+const RULE_RSI_LABEL_V = 0.325
 
 /** Gerador pseudoaleatório com semente (mulberry32): mesma série em todo carregamento. */
 function createRandom(seed: number) {
@@ -123,7 +142,6 @@ function createRandom(seed: number) {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
-const toByte = (normalized: number) => Math.round(clamp(normalized, 0, 1) * 255)
 
 /**
  * Segmentos da série sintética de exemplo: [barras, deriva por barra, amplitude do ruído].
@@ -139,6 +157,7 @@ const EXAMPLE_SEGMENTS: readonly [number, number, number][] = [
   [8, 1.35, 2.0],
 ]
 const EXAMPLE_SEED = 11
+const EXAMPLE_WICK_SEED = 23
 
 export function composeExampleCloses(): number[] {
   const random = createRandom(EXAMPLE_SEED)
@@ -187,9 +206,11 @@ export interface RuleSignal {
 }
 
 export interface RuleAsciiData {
-  texels: Uint8Array
+  /** RSI, EMA(50), banda superior e banda inferior por amostra. */
+  texels: Float32Array
   width: number
-  height: number
+  /** Mínima, abertura, fechamento e máxima de cada vela. */
+  candleTexels: Float32Array
   bandWidthRatio: number
   signalIndex: number
   signalU: number
@@ -205,16 +226,16 @@ export interface RuleAsciiData {
 }
 
 /**
- * Calcula os indicadores reais em #shared/engine/indicators e empacota a curva de preço, EMA(50),
- * bandas de Bollinger(20, 2) e RSI(14) em uma DataTexture 64×2 RGBA8 para leitura O(1) no shader
- * de partículas do prisma.
+ * Calcula os indicadores reais em #shared/engine/indicators e empacota EMA(50), bandas de
+ * Bollinger(20, 2) e RSI(14) numa textura e as velas em outra, para leitura O(1) em RULE_CHART_FRAGMENT.
+ * Em ponto flutuante: com 8 bits a altura andaria em saltos de ~1 px e as curvas lisas tremeriam.
  */
 export function composeRuleAsciiData(): RuleAsciiData {
   const closes = composeExampleCloses()
   const emaValues = ema(closes, EMA_PERIOD)
   const rsiValues = rsi(closes, RSI_PERIOD)
   const middle = sma(closes, BOLLINGER_PERIOD)
-  const start = closes.length - VISIBLE_BARS
+  const start = closes.length - RULE_BARS
   const visible = (values: readonly (number | undefined)[]) => values.slice(start).map(value => value ?? 0)
   const price = visible(closes)
   const emaLine = visible(emaValues)
@@ -233,8 +254,23 @@ export function composeRuleAsciiData(): RuleAsciiData {
   const maxWidth = Math.max(...widths)
   const bandWidthRatio = minWidth > 0 ? maxWidth / minWidth : Number.POSITIVE_INFINITY
 
-  const minPrice = Math.min(...price, ...emaLine, ...lower)
-  const maxPrice = Math.max(...price, ...emaLine, ...upper)
+  // A série de exemplo só tem fechamentos: cada vela abre no fechamento anterior e ganha pavios sorteados.
+  const random = createRandom(EXAMPLE_WICK_SEED)
+  const candles = price.map((close, index) => {
+    const open = closes[start + index - 1] ?? close
+    return {
+      open,
+      close,
+      high: Math.max(open, close) + 0.35 + random() * 1.3,
+      low: Math.min(open, close) - 0.35 - random() * 1.3,
+    }
+  })
+
+  // A escala é das velas e das bandas, com uma folga embaixo: a EMA(50) começa bem longe do preço e,
+  // se entrasse na conta, achataria as velas. Ela sobe para dentro da janela pela borda de baixo.
+  const lowestPrice = Math.min(...candles.map(candle => candle.low), ...lower)
+  const maxPrice = Math.max(...candles.map(candle => candle.high), ...upper)
+  const minPrice = lowestPrice - (maxPrice - lowestPrice) * 0.12
   const priceSpan = Math.max(1e-6, maxPrice - minPrice)
   // Reserva 8% de folga vertical dentro da subfaixa para nenhuma curva encostar nas bordas.
   const normalizePrice = (value: number) => 0.08 + ((value - minPrice) / priceSpan) * 0.84
@@ -250,7 +286,7 @@ export function composeRuleAsciiData(): RuleAsciiData {
   const composeSignal = (side: RuleSignalSide, index: number): RuleSignal => ({
     side,
     index,
-    u: index / (VISIBLE_BARS - 1),
+    u: index / (RULE_BARS - 1),
     priceNorm: priceNormSeries[index]!,
     emaNorm: emaNormSeries[index]!,
     rsiNorm: rsiNormSeries[index]!,
@@ -264,67 +300,41 @@ export function composeRuleAsciiData(): RuleAsciiData {
   const signalRsiNorm = buySignal.rsiNorm
   const rsiThresholdNorm = RULE_RSI_THRESHOLD / 100
   const overboughtNorm = RULE_RSI_OVERBOUGHT / 100
-  const emaEndNorm = emaNormSeries[VISIBLE_BARS - 1]!
+  const emaEndNorm = emaNormSeries[RULE_BARS - 1]!
 
-  const sampledPrice: number[] = []
-  const sampledEma: number[] = []
-  const sampledUpper: number[] = []
-  const sampledLower: number[] = []
-  const sampledRsi: number[] = []
-
+  const texels = new Float32Array(RULE_DATA_SAMPLES * 4)
   for (let column = 0; column < RULE_DATA_SAMPLES; column++) {
     const u = column / (RULE_DATA_SAMPLES - 1)
-    sampledPrice.push(clamp(sampleCatmullRom(priceNormSeries, u), 0.05, 0.95))
-    sampledEma.push(clamp(sampleCatmullRom(emaNormSeries, u), 0.05, 0.95))
     const upperSample = clamp(sampleCatmullRom(upperNormSeries, u), 0.08, 0.96)
-    const lowerSample = clamp(sampleCatmullRom(lowerNormSeries, u), 0.04, upperSample - 0.03)
-    sampledUpper.push(upperSample)
-    sampledLower.push(lowerSample)
-    sampledRsi.push(clamp(sampleCatmullRom(rsiNormSeries, u), 0.02, 0.98))
+    texels.set([
+      clamp(sampleCatmullRom(rsiNormSeries, u), 0.02, 0.98),
+      sampleCatmullRom(emaNormSeries, u),
+      upperSample,
+      clamp(sampleCatmullRom(lowerNormSeries, u), 0.04, upperSample - 0.03),
+    ], column * 4)
   }
-
-  const texels = new Uint8Array(RULE_DATA_SAMPLES * RULE_DATA_ROWS * 4)
-  for (let column = 0; column < RULE_DATA_SAMPLES; column++) {
-    const row0 = column * 4
-    texels[row0] = toByte(sampledPrice[column]!)
-    texels[row0 + 1] = toByte(sampledEma[column]!)
-    texels[row0 + 2] = toByte(sampledUpper[column]!)
-    texels[row0 + 3] = toByte(sampledLower[column]!)
-
-    const prevIndex = Math.max(0, column - 1)
-    const nextIndex = Math.min(RULE_DATA_SAMPLES - 1, column + 1)
-    const deltaU = Math.max(1e-4, (nextIndex - prevIndex) / (RULE_DATA_SAMPLES - 1))
-    // Declive em coordenadas do retângulo: codifica o ângulo real da curva para os traços - / \.
-    const priceSlope = (sampledPrice[nextIndex]! - sampledPrice[prevIndex]!) / deltaU * 0.56
-    const emaSlope = (sampledEma[nextIndex]! - sampledEma[prevIndex]!) / deltaU * 0.56
-    const row1 = (RULE_DATA_SAMPLES + column) * 4
-    texels[row1] = toByte(sampledRsi[column]!)
-    texels[row1 + 1] = toByte(0.5 + clamp(priceSlope, -1, 1) * 0.5)
-    texels[row1 + 2] = toByte(0.5 + clamp(emaSlope, -1, 1) * 0.5)
-    const rsiSample = sampledRsi[column]!
-    texels[row1 + 3] = rsiSample < rsiThresholdNorm ? RULE_ZONE_OVERSOLD : rsiSample > overboughtNorm ? RULE_ZONE_OVERBOUGHT : 0
-  }
+  const candleTexels = new Float32Array(candles.flatMap(({ low, open, close, high }) => [low, open, close, high].map(normalizePrice)))
 
   const toPriceV = (norm: number) => RULE_PRICE_MIN_V + norm * (RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)
   const toRsiV = (norm: number) => RULE_RSI_MIN_V + norm * (RULE_RSI_MAX_V - RULE_RSI_MIN_V)
   const emaLabelV = clamp(toPriceV(emaEndNorm) - 0.08, RULE_PRICE_MIN_V + 0.04, RULE_PRICE_MAX_V - 0.06)
   const buyLabelV = clamp(toPriceV(signalPriceNorm) + 0.14, RULE_PRICE_MIN_V + 0.16, RULE_PRICE_MAX_V - 0.02)
-  // A venda acontece logo após o topo: o rótulo fica abaixo da curva, à direita da mira, sobre a descida.
+  // A venda acontece logo após o topo: o rótulo fica à esquerda da linha dela, no vão embaixo da subida.
   const sellLabelV = clamp(toPriceV(sellSignal.priceNorm) - 0.13, RULE_PRICE_MIN_V + 0.05, RULE_PRICE_MAX_V - 0.06)
 
   const labels: StageLabelSpec[] = [
     { text: 'EMA(50)', u: 0.99, v: emaLabelV, tone: 'cyan', revealKey: 'chart', align: 'right' },
-    { text: 'RSI(14)', u: 0.01, v: RULE_RSI_MAX_V + 0.015, tone: 'muted', revealKey: 'chart', align: 'left' },
+    { text: 'RSI(14)', u: 0.01, v: RULE_RSI_LABEL_V, tone: 'muted', revealKey: 'chart', align: 'left' },
     { text: '30', u: 0.99, v: toRsiV(rsiThresholdNorm), tone: 'muted', revealKey: 'chart', align: 'right' },
     { text: '70', u: 0.99, v: toRsiV(overboughtNorm), tone: 'muted', revealKey: 'chart', align: 'right' },
-    { text: 'VENDA', u: clamp(sellSignal.u + 0.03, 0.06, 0.6), v: sellLabelV, tone: 'red', revealKey: 'sell', align: 'left' },
-    { text: 'COMPRA', u: clamp(signalU + 0.02, 0.25, 0.72), v: buyLabelV, tone: 'accent', revealKey: 'buy', align: 'left' },
+    { text: 'VENDA', u: getRulePlotU(sellSignal.u) - 0.025, v: sellLabelV, tone: 'red', revealKey: 'sell', align: 'right' },
+    { text: 'COMPRA', u: clamp(getRulePlotU(signalU) + 0.02, 0.25, 0.72), v: buyLabelV, tone: 'accent', revealKey: 'buy', align: 'left' },
   ]
 
   return {
     texels,
     width: RULE_DATA_SAMPLES,
-    height: RULE_DATA_ROWS,
+    candleTexels,
     bandWidthRatio,
     signalIndex,
     signalU,
@@ -450,12 +460,19 @@ export interface TestLiveCandleNorm {
   isUp: boolean
 }
 
+/** Compra e venda da regra do backtest, pela posição das velas no histórico. */
+export interface TestTrade { buyIndex: number; sellIndex: number }
+
+/** Traço que liga a compra à venda na janela de #teste. */
+export interface TestTradeLine { buyU: number; buyV: number; sellU: number; sellV: number }
+
 export interface TestLensAsciiData {
-  historyTexels: Uint8Array
+  historyTexels: Float32Array
   historyWidth: number
   historyHeight: number
-  tickTexels: Uint8Array
+  tickTexels: Float32Array
   tickWidth: number
+  trades: TestTradeLine[]
   splitU: number
   lastHistoryCloseV: number
   liveCandleNorm: TestLiveCandleNorm
@@ -509,7 +526,7 @@ export function composeFallbackTestMarket(): TestLiveMarketSnapshot {
   let price = 100
   for (let index = 0; index < TEST_HISTORY_BARS; index++) {
     const open = price
-    const drift = Math.sin(index * 0.52) * 0.95 + (index > 12 ? 0.28 : 0.05)
+    const drift = Math.sin(index * 1.05) * 0.95 + (index > 12 ? 0.28 : 0.05)
     const close = open + drift + (random() - 0.5) * 1.15
     const high = Math.max(open, close) + 0.3 + random() * 0.75
     const low = Math.min(open, close) - 0.3 - random() * 0.75
@@ -554,44 +571,39 @@ function isValidCandle(candle: TestCandle | undefined): candle is TestCandle {
     && Number.isFinite(candle.close) && candle.close > 0
 }
 
-/**
- * Detecta de 2 a 4 extremos locais espaçados sobre os 18 candles históricos para marcar pontos de
- * verificação ilustrativa do backtest (sem calcular nem exibir qualquer resultado financeiro).
- */
-function pickHistoryMarks(candles: readonly TestCandle[]): Map<number, RuleSignalSide> {
-  const candidates: { index: number; side: RuleSignalSide; score: number }[] = []
-  for (let index = 1; index < candles.length - 1; index++) {
-    const prev = candles[index - 1]!.close
-    const current = candles[index]!.close
-    const next = candles[index + 1]!.close
-    if (current >= prev && current > next) {
-      candidates.push({ index, side: 'sell', score: (current - prev) + (current - next) })
-    }
-    else if (current <= prev && current < next) {
-      candidates.push({ index, side: 'buy', score: (prev - current) + (next - current) })
-    }
-  }
-  candidates.sort((first, second) => second.score - first.score)
+const TEST_TRADE_EMA_PERIOD = 5
+/** Quantas operações do backtest cabem no gráfico sem poluir. */
+export const TEST_MAX_TRADES = 2
 
-  const selected: { index: number; side: RuleSignalSide }[] = []
-  for (const candidate of candidates) {
-    if (selected.length >= 4) break
-    if (selected.some(item => Math.abs(item.index - candidate.index) < 3)) continue
-    selected.push({ index: candidate.index, side: candidate.side })
+/**
+ * Operações do backtest por uma regra real: compra quando o fechamento cruza acima da EMA(5) e vende
+ * quando cruza abaixo. Fica com os pares completos mais recentes, deem lucro ou prejuízo; sem
+ * cruzamento, nenhum.
+ */
+export function pickHistoryTrades(candles: readonly TestCandle[]): TestTrade[] {
+  const closes = candles.map(candle => candle.close)
+  const averages = ema(closes, TEST_TRADE_EMA_PERIOD)
+  const trades: TestTrade[] = []
+  let buyIndex = -1
+  for (let index = 1; index < closes.length; index++) {
+    const prevAverage = averages[index - 1]
+    const average = averages[index]
+    if (prevAverage === undefined || average === undefined) continue
+    const prevClose = closes[index - 1]!
+    const close = closes[index]!
+    if (buyIndex < 0 && prevClose <= prevAverage && close > average) buyIndex = index
+    else if (buyIndex >= 0 && prevClose >= prevAverage && close < average) {
+      trades.push({ buyIndex, sellIndex: index })
+      buyIndex = -1
+    }
   }
-  if (selected.length < 2) {
-    selected.length = 0
-    selected.push({ index: 4, side: 'sell' }, { index: 13, side: 'buy' })
-  }
-  const marks = new Map<number, RuleSignalSide>()
-  for (const item of selected) marks.set(item.index, item.side)
-  return marks
+  return trades.slice(-TEST_MAX_TRADES)
 }
 
 /**
- * Empacota a Lente do Presente (#teste) em duas DataTexture RGBA8 para leitura estritamente O(1):
+ * Empacota a Lente do Presente (#teste) em duas DataTexture de ponto flutuante para leitura estritamente O(1):
  * - historyTexels (18×2): candles históricos fechados em escala própria do passado + marcas do backtest;
- * - tickTexels (36×1): curva de ticks ao vivo em micro-escala própria do minuto atual da Binance.
+ * - tickTexels (36×1): altura de cada tick ao vivo em micro-escala própria do minuto atual da Binance.
  */
 export function composeTestLensAsciiData(snapshot?: TestLiveMarketSnapshot): TestLensAsciiData {
   const fallback = composeFallbackTestMarket()
@@ -612,8 +624,10 @@ export function composeTestLensAsciiData(snapshot?: TestLiveMarketSnapshot): Tes
   const historyLowBound = historyCenter - historySpan * 0.5
   const toHistoryV = (value: number) => clamp(0.16 + ((value - historyLowBound) / historySpan) * 0.68, 0.12, 0.88)
 
-  const marks = pickHistoryMarks(source.historyCandles)
-  const historyTexels = new Uint8Array(TEST_HISTORY_BARS * TEST_HISTORY_ROWS * 4)
+  const historyTrades = pickHistoryTrades(source.historyCandles)
+  const buyIndexes = new Set(historyTrades.map(trade => trade.buyIndex))
+  const sellIndexes = new Set(historyTrades.map(trade => trade.sellIndex))
+  const historyTexels = new Float32Array(TEST_HISTORY_BARS * TEST_HISTORY_ROWS * 4)
 
   for (let slot = 0; slot < TEST_HISTORY_BARS; slot++) {
     const candle = source.historyCandles[slot]!
@@ -627,18 +641,25 @@ export function composeTestLensAsciiData(snapshot?: TestLiveMarketSnapshot): Tes
     const bodyTop = clamp(bodyMiddle + halfBody, bodyBottom + 0.02, wickTop)
 
     const row0 = slot * 4
-    historyTexels[row0] = toByte(bodyBottom)
-    historyTexels[row0 + 1] = toByte(bodyTop)
-    historyTexels[row0 + 2] = toByte(wickBottom)
-    historyTexels[row0 + 3] = toByte(wickTop)
+    historyTexels[row0] = bodyBottom
+    historyTexels[row0 + 1] = bodyTop
+    historyTexels[row0 + 2] = wickBottom
+    historyTexels[row0 + 3] = wickTop
 
-    const mark = marks.get(slot)
     const row1 = (TEST_HISTORY_BARS + slot) * 4
-    historyTexels[row1] = 255
-    historyTexels[row1 + 1] = candle.close >= candle.open ? 255 : 0
+    historyTexels[row1] = 1
+    historyTexels[row1 + 1] = candle.close >= candle.open ? 1 : 0
     historyTexels[row1 + 2] = 0
-    historyTexels[row1 + 3] = mark === 'buy' ? 128 : mark === 'sell' ? 255 : 0
+    historyTexels[row1 + 3] = buyIndexes.has(slot) ? 0.5 : sellIndexes.has(slot) ? 1 : 0
   }
+
+  const getHistoryU = (slot: number) => TEST_HISTORY_MIN_U + (slot + 0.5) / TEST_HISTORY_BARS * (TEST_HISTORY_MAX_U - TEST_HISTORY_MIN_U)
+  const trades = historyTrades.map(({ buyIndex, sellIndex }): TestTradeLine => ({
+    buyU: getHistoryU(buyIndex),
+    buyV: toHistoryV(source.historyCandles[buyIndex]!.close),
+    sellU: getHistoryU(sellIndex),
+    sellV: toHistoryV(source.historyCandles[sellIndex]!.close),
+  }))
 
   const lastHistoryCloseV = clamp(toHistoryV(source.historyCandles[TEST_HISTORY_BARS - 1]!.close), 0.22, 0.78)
 
@@ -662,19 +683,7 @@ export function composeTestLensAsciiData(snapshot?: TestLiveMarketSnapshot): Tes
   const liveLowBound = liveCenter - liveSpan * 0.5
   const toLiveV = (value: number) => clamp(0.18 + ((value - liveLowBound) / liveSpan) * 0.64, 0.14, 0.86)
 
-  const tickNorms = normalizedTicks.map(toLiveV)
-  const tickTexels = new Uint8Array(TEST_TICK_SAMPLES * 4)
-  for (let index = 0; index < TEST_TICK_SAMPLES; index++) {
-    const prev = Math.max(0, index - 1)
-    const next = Math.min(TEST_TICK_SAMPLES - 1, index + 1)
-    const deltaU = Math.max(1e-4, (next - prev) / (TEST_TICK_SAMPLES - 1))
-    const slope = ((tickNorms[next]! - tickNorms[prev]!) / deltaU) * 0.52
-    const offset = index * 4
-    tickTexels[offset] = toByte(tickNorms[index]!)
-    tickTexels[offset + 1] = toByte(0.5 + clamp(slope, -1, 1) * 0.5)
-    tickTexels[offset + 2] = normalizedTicks[index]! >= live.open ? 255 : 0
-    tickTexels[offset + 3] = 255
-  }
+  const tickTexels = new Float32Array(normalizedTicks.map(toLiveV))
 
   const rawLiveOpen = toLiveV(live.open)
   const rawLiveClose = toLiveV(live.close)
@@ -697,6 +706,7 @@ export function composeTestLensAsciiData(snapshot?: TestLiveMarketSnapshot): Tes
     historyHeight: TEST_HISTORY_ROWS,
     tickTexels,
     tickWidth: TEST_TICK_SAMPLES,
+    trades,
     splitU: TEST_SPLIT_U,
     lastHistoryCloseV,
     liveCandleNorm,

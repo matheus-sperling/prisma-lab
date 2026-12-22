@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT } from '../app/utils/prism-scene/chart-shaders'
 import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
@@ -28,7 +29,7 @@ describe('fundo da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT, LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT, LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT, CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -53,7 +54,7 @@ describe('prisma em ASCII que o cursor sopra', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
     expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([
       'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount',
-      'uLabelMask', 'uRuleData', 'uRuleRect', 'uRuleReveal', 'uRulePulse', 'uRuleMetrics',
+      'uLabelMask', 'uRuleRect', 'uRuleReveal', 'uRulePulse', 'uRuleMetrics',
     ]))
     expect(getUniforms(ASCII_PARTICLE_FRAGMENT)).toEqual(expect.arrayContaining(['uCell', 'uHighlight']))
     expect(ASCII_PARTICLE_VERTEX).toContain('varying vec3 vInk')
@@ -128,8 +129,39 @@ describe('glifos do próprio gráfico', () => {
 })
 
 describe('faíscas de COMPRA e VENDA', () => {
-  it('acendem só nas células vazias, sem apagar as curvas do gráfico', () => {
-    expect(ASCII_PARTICLE_VERTEX).toContain('if (!hasMark && max(sellSpark, buySpark) > 0.02)')
+  it('ficam por trás das curvas dentro do gráfico, e o cromo só as desenha fora dele', () => {
+    expect(RULE_CHART_FRAGMENT).toMatch(/float opacity = spark \* .* \* \(1\.0 - art\.a\);/)
+    expect(ASCII_PARTICLE_VERTEX).toContain('* min(isOutside, 1.0);')
+    for (const source of [RULE_CHART_FRAGMENT, ASCII_PARTICLE_VERTEX]) expect(source).toContain('float getLabelSpark(')
+  })
+})
+
+describe('gráficos em símbolos finos', () => {
+  it('declaram os uniforms que o motor envia, sem palavras reservadas', () => {
+    expect(getUniforms(CHART_VERTEX)).toEqual(['uChartRect', 'uResolution'])
+    const shared = ['uChartRect', 'uResolution', 'uChartCell', 'uLabelMask']
+    expect(getUniforms(RULE_CHART_FRAGMENT)).toEqual(expect.arrayContaining([
+      ...shared, 'uRuleData', 'uRuleCandles', 'uRuleReveal', 'uRulePulse', 'uRuleMetrics', 'uRuleSignals', 'uRuleSellMetrics', 'uRulePlayback',
+    ]))
+    expect(getUniforms(TEST_CHART_FRAGMENT)).toEqual(expect.arrayContaining([
+      ...shared, 'uTestData', 'uTestTicks', 'uTestReveal', 'uTestMetrics', 'uTestLens', 'uTestLiveCandle', 'uTestLivePulse', 'uTestColorState', 'uTestTradeA', 'uTestTradeB',
+    ]))
+    for (const source of [CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+  })
+
+  it('usam os mesmos glifos da página, abrem espaço para os rótulos e não têm laço por vela ou negócio', () => {
+    for (const source of [RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT]) {
+      expect(source).toContain('float glyphCoverage(')
+      expect(source).toContain('texture2D(uLabelMask, gl_FragCoord.xy / uResolution).r')
+      expect(source).not.toMatch(/for\s*\(/)
+    }
+  })
+
+  it('não são mais desenhados na grade grossa do prisma e do leque', () => {
+    expect(getUniforms(ASCII_PARTICLE_VERTEX)).not.toContain('uRuleData')
+    expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestTicks')
   })
 })
 
@@ -139,7 +171,7 @@ describe('leque do espectro em ASCII colorido', () => {
       'uSpectrum', 'uPrism', 'uState', 'uGrid', 'uResolution', 'uCell', 'uScatterAmount', 'uGain',
       'uTime', 'uIntensity', 'uExitImpactAmount', 'uExitClipToFace', 'uExitHalfExtent', 'uExitFaceVOffset',
       'uExitImpactWorldRadius', 'uExitDirection', 'uLabelMask',
-      'uTestData', 'uTestTicks', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestLens', 'uTestLiveCandle', 'uTestLivePulse',
+      'uTestData', 'uTestRect', 'uTestReveal', 'uTestMetrics', 'uTestLens', 'uTestLiveCandle', 'uTestLivePulse',
       'uTestColorState', 'uTestPointer',
     ]))
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).not.toContain('uTestOrderA')
@@ -182,9 +214,8 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('labelBridge')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelRects')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toContain('uLabelMetrics')
-    // Lente do Presente em O(1): sem laço por vela ou tick, onda cromática zerada em openEase = 0, laser alinhado à grade e corpo mínimo no doji.
+    // Lente do Presente em O(1): sem laço por vela ou tick, onda cromática zerada em openEase = 0.
     expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/for\s*\([^)]*(?:slot|tick|bar|candle)/i)
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestTicks')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLens')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLiveCandle')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestLivePulse')
@@ -192,11 +223,7 @@ describe('leque do espectro em ASCII colorido', () => {
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('uTestPointer')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('chartHold')
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('smoothstep(rightFraction, rightFraction + 0.22, openEase * 1.22)')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('abs(cellIndex.y - headCellY) < 0.5')
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('liveBodyHalf')
-    // Interação cromática vermelho/verde em O(1): velas históricas leem barMetadata.g, curva usa micro-declive,
-    // leque reage a ticks e cursor sem explosão de partículas; sem ordens ilustrativas desligadas do mercado.
-    expect(SPECTRUM_PARTICLE_VERTEX).toContain('barMetadata.g')
+    // Interação cromática vermelho/verde em O(1): o leque reage a ticks e cursor sem explosão de partículas; sem ordens ilustrativas desligadas do mercado.
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('tickWaveRing')
     expect(SPECTRUM_PARTICLE_VERTEX).not.toMatch(/order(Wave|Fade|Ink|Inner)/)
     expect(SPECTRUM_PARTICLE_VERTEX).toContain('pointerWake')

@@ -18,7 +18,10 @@ import {
   HIDDEN_RULE_REVEAL,
   HIDDEN_TEST_REVEAL,
   IDLE_TEST_PLAYBACK,
-  RULE_DATA_ROWS,
+  CHART_CELL_PX,
+  RULE_BARS,
+  RULE_PLOT_MAX_U,
+  RULE_PLOT_MIN_U,
   RULE_BURST_DURATION_SECONDS,
   RULE_BURST_SPEED_PX,
   RULE_DATA_SAMPLES,
@@ -28,8 +31,6 @@ import {
   RULE_PLAYBACK_SWEEP_SECONDS,
   RULE_RSI_OVERBOUGHT,
   RULE_RSI_THRESHOLD,
-  RULE_ZONE_OVERBOUGHT,
-  RULE_ZONE_OVERSOLD,
   STILL_TEST_PLAYBACK,
   TEST_HISTORY_BARS,
   TEST_HISTORY_ROWS,
@@ -47,6 +48,9 @@ import {
   composeTestLensAsciiData,
   composeTestLensLabels,
   formatTestLivePriceLabel,
+  getChartCell,
+  getRulePlotU,
+  pickHistoryTrades,
   getRuleBurst,
   getRulePlaybackFrame,
   getTestLensPlaybackFrame,
@@ -57,6 +61,7 @@ import {
   TEST_TICK_WAVE_SECONDS,
   stepTestLiveBias,
   type ScreenPoint,
+  type TestCandle,
   type TestLiveMarketSnapshot,
 } from '../app/utils/prism-scene/stage-ascii'
 import {
@@ -155,39 +160,48 @@ describe('dados ASCII da regra (#prisma)', () => {
     expect(rule.overboughtNorm).toBe(0.7)
   })
 
-  it('codifica a zona do RSI no canal A: sobrecompra no início da janela e sobrevenda na compra', () => {
+  it('guarda RSI, EMA e bandas em ponto flutuante, com sobrecompra no início e sobrevenda na compra', () => {
     const rule = composeRuleAsciiData()
-    const getZone = (u: number) => {
-      const column = Math.round(u * (RULE_DATA_SAMPLES - 1))
-      return rule.texels[(RULE_DATA_SAMPLES + column) * 4 + 3]
+    expect(rule.texels).toBeInstanceOf(Float32Array)
+    expect(rule.width).toBe(RULE_DATA_SAMPLES)
+    expect(rule.texels).toHaveLength(RULE_DATA_SAMPLES * 4)
+    for (let column = 0; column < RULE_DATA_SAMPLES; column++) {
+      const [rsiNorm, emaNorm, upper, lower] = rule.texels.subarray(column * 4, column * 4 + 4)
+      expect(upper!).toBeGreaterThan(lower!)
+      // A EMA pode vir de baixo da escala, mas nunca passa por cima dela.
+      expect(emaNorm!).toBeLessThan(1)
+      for (const value of [rsiNorm!, upper!, lower!]) {
+        expect(value).toBeGreaterThan(0)
+        expect(value).toBeLessThan(1)
+      }
     }
-    expect(getZone(0)).toBe(RULE_ZONE_OVERBOUGHT)
-    expect(getZone(rule.signalU)).toBe(RULE_ZONE_OVERSOLD)
-    expect(getZone(0.5)).toBe(0)
+    // Ela já está à vista bem antes da venda e da compra.
+    expect(rule.texels[Math.round(0.3 * (RULE_DATA_SAMPLES - 1)) * 4 + 1]!).toBeGreaterThan(0)
+    const getRsi = (u: number) => rule.texels[Math.round(u * (RULE_DATA_SAMPLES - 1)) * 4]!
+    expect(getRsi(0)).toBeGreaterThan(rule.overboughtNorm)
+    expect(getRsi(rule.signalU)).toBeLessThan(rule.rsiThresholdNorm)
   })
 
-  it('codifica textura 64×2 RGBA8 válida com flag de sobrevenda coerente e micro-rótulos dentro de [0..1]', () => {
-    const rule = composeRuleAsciiData()
-    expect(rule.width).toBe(RULE_DATA_SAMPLES)
-    expect(rule.height).toBe(RULE_DATA_ROWS)
-    expect(rule.texels).toBeInstanceOf(Uint8Array)
-    expect(rule.texels.length).toBe(RULE_DATA_SAMPLES * RULE_DATA_ROWS * 4)
-
-    for (let column = 0; column < RULE_DATA_SAMPLES; column++) {
-      const row0 = column * 4
-      const upper = rule.texels[row0 + 2]!
-      const lower = rule.texels[row0 + 3]!
-      expect(upper).toBeGreaterThan(lower)
-      expect(rule.texels[row0]!).toBeGreaterThanOrEqual(10)
-      expect(rule.texels[row0]!).toBeLessThanOrEqual(245)
+  it('monta 30 velas coerentes: a abertura é o fechamento anterior e o pavio envolve o corpo', () => {
+    const { candleTexels } = composeRuleAsciiData()
+    expect(candleTexels).toHaveLength(RULE_BARS * 4)
+    expect(candleTexels).toEqual(composeRuleAsciiData().candleTexels)
+    for (let bar = 0; bar < RULE_BARS; bar++) {
+      const [low, open, close, high] = candleTexels.subarray(bar * 4, bar * 4 + 4)
+      expect(low!).toBeLessThan(Math.min(open!, close!))
+      expect(high!).toBeGreaterThan(Math.max(open!, close!))
+      expect(low!).toBeGreaterThan(0)
+      expect(high!).toBeLessThan(1)
+      if (bar > 0) expect(open!).toBe(candleTexels[(bar - 1) * 4 + 2])
     }
+  })
 
-    const signalColumn = Math.min(RULE_DATA_SAMPLES - 1, Math.max(0, Math.round(rule.signalU * (RULE_DATA_SAMPLES - 1))))
-    const row1Signal = (RULE_DATA_SAMPLES + signalColumn) * 4
-    // Canal A da linha 1 acende (255) na faixa de sobrevenda do RSI (< 30).
-    expect(rule.texels[row1Signal + 3]).toBe(255)
-    expect(rule.texels[row1Signal]!).toBeLessThan(Math.round(rule.rsiThresholdNorm * 255))
-
+  it('põe as curvas na área delas, com EMA(50), 70 e 30 na margem direita sem cobrir a última vela', () => {
+    const rule = composeRuleAsciiData()
+    expect(getRulePlotU(0)).toBe(RULE_PLOT_MIN_U)
+    expect(getRulePlotU(1)).toBe(RULE_PLOT_MAX_U)
+    const halfPitch = (RULE_PLOT_MAX_U - RULE_PLOT_MIN_U) / (RULE_BARS - 1) / 2
+    expect(RULE_PLOT_MIN_U - halfPitch).toBeGreaterThanOrEqual(0)
     expect(rule.labels.map(item => item.text)).toEqual(['EMA(50)', 'RSI(14)', '30', '70', 'VENDA', 'COMPRA'])
     expect(rule.labels.find(item => item.text === 'VENDA')).toMatchObject({ tone: 'red', revealKey: 'sell' })
     expect(rule.labels.find(item => item.text === 'COMPRA')).toMatchObject({ revealKey: 'buy' })
@@ -197,6 +211,61 @@ describe('dados ASCII da regra (#prisma)', () => {
       expect(label.v).toBeGreaterThanOrEqual(0)
       expect(label.v).toBeLessThanOrEqual(1)
     }
+    // No palco mais estreito medido (~330 px CSS), 70 e 30 começam depois da última vela.
+    const width = 330
+    const thresholdBox = composeStageLabelGlyphs('70', STAGE_LABEL_FONT_SIZE_PX * 0.62, 'right')
+    expect(0.99 * width - thresholdBox.capsuleWidthPx).toBeGreaterThan((RULE_PLOT_MAX_U + halfPitch) * width)
+  })
+})
+
+describe('grade fina dos gráficos', () => {
+  it('divide cada vela num número inteiro de colunas, perto do tamanho pedido', () => {
+    expect(getChartCell(140, 10, 4.5)).toBeCloseTo(14 / 3)
+    for (const width of [180, 260, 420, 640]) {
+      const cell = getChartCell(width, 18, CHART_CELL_PX.high)
+      const columns = width / 18 / cell
+      expect(columns).toBeCloseTo(Math.round(columns))
+      expect(columns).toBeGreaterThanOrEqual(2)
+    }
+  })
+
+  it('não devolve célula nula nem infinita com medidas inválidas', () => {
+    for (const cell of [getChartCell(0, 18, 4.5), getChartCell(Number.NaN, 18, 4.5), getChartCell(200, 0, 4.5)]) expect(cell).toBe(4.5)
+  })
+})
+
+describe('compras e vendas do backtest', () => {
+  const composeCandles = (closes: number[]): TestCandle[] => closes.map((close, index) => {
+    const open = closes[index - 1] ?? close
+    return { open, close, high: Math.max(open, close) + 1, low: Math.min(open, close) - 1, openTime: index, closeTime: index }
+  })
+
+  it('compra e vende só onde o fechamento cruza a EMA(5), mesmo que a venda saia no prejuízo', () => {
+    const closes = [100, 100, 100, 100, 100, 99, 98, 103, 104, 97, 96, 95, 101, 106, 110, 104, 100, 98]
+    const trades = pickHistoryTrades(composeCandles(closes))
+    const average = ema(closes, 5)
+    expect(trades.length).toBeGreaterThan(0)
+    expect(trades.length).toBeLessThanOrEqual(2)
+    for (const { buyIndex, sellIndex } of trades) {
+      expect(buyIndex).toBeLessThan(sellIndex)
+      expect(closes[buyIndex]!).toBeGreaterThan(average[buyIndex]!)
+      expect(closes[buyIndex - 1]!).toBeLessThanOrEqual(average[buyIndex - 1]!)
+      expect(closes[sellIndex]!).toBeLessThan(average[sellIndex]!)
+      expect(closes[sellIndex - 1]!).toBeGreaterThanOrEqual(average[sellIndex - 1]!)
+    }
+    expect(trades.some(({ buyIndex, sellIndex }) => closes[sellIndex]! < closes[buyIndex]!)).toBe(true)
+  })
+
+  it('não inventa operação sem cruzamento nem com o mercado parado', () => {
+    expect(pickHistoryTrades(composeCandles(Array.from({ length: 18 }, (_, index) => 100 + index)))).toEqual([])
+    expect(pickHistoryTrades(composeCandles(Array.from({ length: 18 }, () => 100)))).toEqual([])
+  })
+
+  it('fica com os dois pares mais recentes', () => {
+    const closes = Array.from({ length: 18 }, (_, index) => 100 + (index % 4 < 2 ? 5 : -5))
+    const trades = pickHistoryTrades(composeCandles(closes))
+    expect(trades).toHaveLength(2)
+    expect(trades[1]!.sellIndex).toBeGreaterThanOrEqual(14)
   })
 })
 
@@ -269,7 +338,7 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(lens.historyHeight).toBe(TEST_HISTORY_ROWS)
     expect(lens.historyTexels.length).toBe(TEST_HISTORY_BARS * TEST_HISTORY_ROWS * 4)
     expect(lens.tickWidth).toBe(TEST_TICK_SAMPLES)
-    expect(lens.tickTexels.length).toBe(TEST_TICK_SAMPLES * 4)
+    expect(lens.tickTexels.length).toBe(TEST_TICK_SAMPLES)
     expect(lens.splitU).toBeCloseTo(TEST_SPLIT_U, 6)
     expect(lens.isLiveConnected).toBe(false)
     expect(lens.livePrice).toBeNull()
@@ -280,29 +349,27 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     for (let slot = 0; slot < TEST_HISTORY_BARS; slot++) {
       const row0 = slot * 4
       const row1 = (TEST_HISTORY_BARS + slot) * 4
-      const bodyBottom = lens.historyTexels[row0]! / 255
-      const bodyTop = lens.historyTexels[row0 + 1]! / 255
-      const wickBottom = lens.historyTexels[row0 + 2]! / 255
-      const wickTop = lens.historyTexels[row0 + 3]! / 255
-      expect(lens.historyTexels[row1]).toBe(255)
+      const bodyBottom = lens.historyTexels[row0]! 
+      const bodyTop = lens.historyTexels[row0 + 1]!
+      const wickBottom = lens.historyTexels[row0 + 2]!
+      const wickTop = lens.historyTexels[row0 + 3]!
+      expect(lens.historyTexels[row1]).toBe(1)
       expect(wickBottom).toBeGreaterThanOrEqual(0.10)
       expect(wickTop).toBeLessThanOrEqual(0.90)
       expect(bodyBottom).toBeGreaterThanOrEqual(wickBottom - 0.01)
       expect(bodyTop).toBeLessThanOrEqual(wickTop + 0.01)
       expect(bodyTop).toBeGreaterThan(bodyBottom)
       const markCode = lens.historyTexels[row1 + 3]!
-      expect([0, 128, 255]).toContain(markCode)
+      expect([0, 0.5, 1]).toContain(markCode)
       if (markCode > 0) markCount++
     }
-    expect(markCount).toBeGreaterThanOrEqual(2)
-    expect(markCount).toBeLessThanOrEqual(4)
+    expect(markCount).toBe(lens.trades.length * 2)
+    expect(lens.trades.length).toBeGreaterThan(0)
 
     for (let tick = 0; tick < TEST_TICK_SAMPLES; tick++) {
-      const offset = tick * 4
-      const tickNorm = lens.tickTexels[offset]! / 255
-      expect(tickNorm).toBeGreaterThanOrEqual(0.14)
-      expect(tickNorm).toBeLessThanOrEqual(0.86)
-      expect(lens.tickTexels[offset + 3]).toBe(255)
+      const tickNorm = lens.tickTexels[tick]!
+      expect(tickNorm).toBeGreaterThanOrEqual(0.139)
+      expect(tickNorm).toBeLessThanOrEqual(0.861)
     }
   })
 
@@ -331,7 +398,7 @@ describe('dados ASCII da Lente do Presente (#teste)', () => {
     expect(lens.liveCandleNorm.closeV).toBeCloseTo(0.5, 1)
     expect(lens.liveCandleNorm.highV).toBeGreaterThan(lens.liveCandleNorm.lowV)
     for (let tick = 0; tick < TEST_TICK_SAMPLES; tick++) {
-      const tickNorm = lens.tickTexels[tick * 4]! / 255
+      const tickNorm = lens.tickTexels[tick]!
       expect(tickNorm).toBeCloseTo(0.5, 1)
     }
   })

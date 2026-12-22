@@ -8,12 +8,12 @@
 // o cartão do raio sob o cursor (onMarks). A rolagem move a câmera (setProgress), o prisma gira para
 // os glifos (setPointer); tudo volta ao lugar, e o resto anda sozinho enquanto a aba está visível.
 // Este é o único arquivo que importa o three: ele só é carregado por import dinâmico na landing, nunca no pacote comum.
-import type { Camera } from 'three'
+import type { Camera, IUniform } from 'three'
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, CustomBlending, DataTexture, DoubleSide, DynamicDrawUsage,
-  ExtrudeGeometry, Float32BufferAttribute, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
+  ExtrudeGeometry, Float32BufferAttribute, FloatType, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
   LinearFilter, LinearMipmapLinearFilter, Material, Matrix3, Matrix4, MaxEquation, Mesh, MeshBasicMaterial,
-  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial,
+  MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RedFormat, RGBAFormat, Scene, ShaderMaterial,
   Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
@@ -37,10 +37,10 @@ import {
   type RayLabelGlyphTone,
 } from './ray-label-atlas'
 import {
-  COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BURST_SPEED_PX, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
-  STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX,
+  CHART_CELL_PX, COMPLETE_STAGE_REVEAL, DEFAULT_STAGE_REVEAL, IDLE_TEST_PLAYBACK, RULE_BARS, RULE_BURST_SPEED_PX, RULE_PLOT_MAX_U, RULE_PLOT_MIN_U, RULE_PRICE_MAX_V, RULE_PRICE_MIN_V,
+  STILL_TEST_PLAYBACK, TEST_COMPACT_WIDTH_PX, TEST_HISTORY_BARS, TEST_HISTORY_MAX_U, TEST_HISTORY_MIN_U,
   composeBeamAsciiRect, composePrismAsciiRect, composeRuleAsciiData, composeTestLensAsciiData, composeTestLensLabels,
-  getRuleBurst, getRulePlaybackFrame, getTestLensPlaybackFrame, getTestLiveColorTarget, getTestPointerMood,
+  getChartCell, getRuleBurst, getRulePlaybackFrame, getRulePlotU, getTestLensPlaybackFrame, getTestLiveColorTarget, getTestPointerMood,
   resolveTestTickWaveDirection, shouldStartTestTickWave, stepTestLiveBias,
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
@@ -67,6 +67,7 @@ const RULE_FLASH_DECAY_SECONDS = 0.6
 const RULE_FLASH_RING_SPEED_PX = RULE_BURST_SPEED_PX
 /** Tempo para a mira e o rótulo de um sinal acenderem depois que o cursor cruza a barra. */
 const RULE_SIGNAL_RISE_SECONDS = 0.18
+import { CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT } from './chart-shaders'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
   LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
@@ -99,9 +100,10 @@ const MARKET_FADE_OUT_STOP = 3.30
 const MARKET_FADE_STOPS = 0.28
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
-/** Ordem de desenho: prisma -> luz do feixe e do leque -> etiquetas luminosas no leque -> véu do texto. */
+/** Ordem de desenho: prisma -> luz do feixe e do leque -> gráficos das paradas -> etiquetas luminosas no leque -> véu do texto. */
 const PRISM_RENDER_ORDER = 0
 const LIGHT_RENDER_ORDER = 1
+const CHART_RENDER_ORDER = 1.5
 const LABEL_RENDER_ORDER = 2
 // O véu do lado do texto vem depois de tudo.
 const VEIL_RENDER_ORDER = 10
@@ -335,9 +337,13 @@ export class PrismScene {
   /** Dados e texturas das ilustrações ASCII nativas (#prisma e #teste). */
   private readonly ruleAscii = composeRuleAsciiData()
   private testLens: TestLensAsciiData = composeTestLensAsciiData()
-  private ruleDataTexture = new DataTexture(this.ruleAscii.texels, this.ruleAscii.width, this.ruleAscii.height, RGBAFormat)
-  private testDataTexture = new DataTexture(this.testLens.historyTexels, this.testLens.historyWidth, this.testLens.historyHeight, RGBAFormat)
-  private testTicksTexture = new DataTexture(this.testLens.tickTexels, this.testLens.tickWidth, 1, RGBAFormat)
+  private ruleDataTexture = new DataTexture(this.ruleAscii.texels, this.ruleAscii.width, 1, RGBAFormat, FloatType)
+  private ruleCandleTexture = new DataTexture(this.ruleAscii.candleTexels, RULE_BARS, 1, RGBAFormat, FloatType)
+  private testDataTexture = new DataTexture(this.testLens.historyTexels, this.testLens.historyWidth, this.testLens.historyHeight, RGBAFormat, FloatType)
+  private testTicksTexture = new DataTexture(this.testLens.tickTexels, this.testLens.tickWidth, 1, RedFormat, FloatType)
+  /** Gráficos das paradas em símbolos finos, por cima do prisma e do leque; só o da parada atual aparece. */
+  private ruleChart!: Mesh<PlaneGeometry, ShaderMaterial>
+  private testChart!: Mesh<PlaneGeometry, ShaderMaterial>
   private stageReveal: StageRevealState = { ...DEFAULT_STAGE_REVEAL }
   private ruleStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
   private testStageRect: AsciiStageRect = { minX: 0, minY: 0, width: 0, height: 0 }
@@ -576,14 +582,12 @@ export class PrismScene {
   private buildScatter() {
     const extensions = this.renderer.extensions
     this.hasScatter = extensions.has('EXT_color_buffer_float') || extensions.has('EXT_color_buffer_half_float')
-    for (const texture of [this.ruleDataTexture, this.testDataTexture, this.testTicksTexture]) {
+    for (const texture of [this.ruleDataTexture, this.ruleCandleTexture, this.testDataTexture, this.testTicksTexture]) {
       texture.magFilter = NearestFilter
       texture.minFilter = NearestFilter
       texture.needsUpdate = true
       this.track(texture)
     }
-    const sellSignal = this.getRuleSignal('sell')
-    const buySignal = this.getRuleSignal('buy')
     this.asciiParticles = this.track(new ShaderMaterial({
       vertexShader: ASCII_PARTICLE_VERTEX,
       fragmentShader: ASCII_PARTICLE_FRAGMENT,
@@ -592,7 +596,6 @@ export class PrismScene {
         uState: { value: null },
         uBurstState: { value: null },
         uLabelMask: { value: this.labelMaskTarget.texture },
-        uRuleData: { value: this.ruleDataTexture },
         uGrid: { value: new Vector2(1, 1) },
         uResolution: { value: new Vector2(1, 1) },
         uCell: { value: 8 },
@@ -602,8 +605,6 @@ export class PrismScene {
         uRuleReveal: { value: new Vector4(1, 1, 1, 1) },
         uRulePulse: { value: new Vector4(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, 0) },
         uRuleMetrics: { value: new Vector4(this.ruleAscii.signalEmaNorm, this.ruleAscii.signalRsiNorm, this.ruleAscii.rsiThresholdNorm, 0) },
-        uRuleSignals: { value: new Vector4(sellSignal.u, sellSignal.priceNorm, buySignal.u, buySignal.priceNorm) },
-        uRuleSellMetrics: { value: new Vector4(sellSignal.rsiNorm, this.ruleAscii.overboughtNorm, sellSignal.emaNorm, 0) },
         uRulePlayback: { value: new Vector4(1, -1, -1, 1) },
         uRuleFlash: { value: new Vector4() },
         uRuleFlashOrigin: { value: new Vector4(0, 0, -1, 0) },
@@ -644,7 +645,6 @@ export class PrismScene {
         uExitDirection: { value: new Vector2(1, 0) },
         uLabelMask: { value: this.labelMaskTarget.texture },
         uTestData: { value: this.testDataTexture },
-        uTestTicks: { value: this.testTicksTexture },
         uTestRect: { value: new Vector4() },
         uTestReveal: { value: new Vector3(1, 1, 1) },
         uTestMetrics: { value: new Vector4(this.testLens.splitU, this.testLens.historyWidth, 0, 0) },
@@ -691,6 +691,69 @@ export class PrismScene {
     const quad = new Mesh(this.track(new PlaneGeometry(2, 2)), this.scatterSimulation)
     quad.frustumCulled = false
     this.scatterScene.add(quad)
+    this.buildCharts()
+  }
+
+  /**
+   * Gráficos de #prisma e #teste numa grade própria, mais fina. Usam os mesmos objetos de uniform do
+   * prisma e do leque: quem escreve é só updateStageEngravings.
+   */
+  private buildCharts() {
+    const sellSignal = this.getRuleSignal('sell')
+    const buySignal = this.getRuleSignal('buy')
+    const { uRuleRect, uRulePulse, uRuleReveal, uRuleMetrics, uRulePlayback, uRuleSellLabel, uRuleBuyLabel, uLabelMask, uResolution } = this.asciiParticles.uniforms
+    this.ruleChart = this.createChart(RULE_CHART_FRAGMENT, {
+      uRulePulse, uRuleReveal, uRuleMetrics, uRulePlayback, uRuleSellLabel, uRuleBuyLabel, uLabelMask, uResolution,
+      uChartRect: uRuleRect!,
+      uRuleData: { value: this.ruleDataTexture },
+      uRuleCandles: { value: this.ruleCandleTexture },
+      uRuleSignals: { value: new Vector4(sellSignal.u, sellSignal.priceNorm, buySignal.u, buySignal.priceNorm) },
+      uRuleSellMetrics: { value: new Vector4(sellSignal.rsiNorm, this.ruleAscii.overboughtNorm, 0, 0) },
+    })
+    const { uTestRect, uTestData, uTestReveal, uTestMetrics, uTestLens, uTestLiveCandle, uTestLivePulse, uTestColorState, uTime } = this.spectrumParticles.uniforms
+    this.testChart = this.createChart(TEST_CHART_FRAGMENT, {
+      uTestData, uTestReveal, uTestMetrics, uTestLens, uTestLiveCandle, uTestLivePulse, uTestColorState, uTime, uLabelMask, uResolution,
+      uChartRect: uTestRect!,
+      uTestTicks: { value: this.testTicksTexture },
+      uTestTradeA: { value: new Vector4() },
+      uTestTradeB: { value: new Vector4() },
+    })
+    this.placeTestTrades()
+  }
+
+  private createChart(fragmentShader: string, uniforms: Record<string, IUniform | undefined>) {
+    const material = this.track(new ShaderMaterial({
+      vertexShader: CHART_VERTEX,
+      fragmentShader,
+      uniforms: { ...uniforms as Record<string, IUniform>, uChartCell: { value: new Vector2(4.5, 1) } },
+      transparent: true,
+      premultipliedAlpha: true,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    const chart = new Mesh(this.track(new PlaneGeometry(1, 1)), material)
+    chart.frustumCulled = false
+    chart.renderOrder = CHART_RENDER_ORDER
+    chart.visible = false
+    this.scene.add(chart)
+    return chart
+  }
+
+  /** Compras e vendas do backtest ligadas por um traço (zeros: sem operação). */
+  private placeTestTrades() {
+    const { uTestTradeA, uTestTradeB } = this.testChart.material.uniforms
+    for (const [index, uniform] of [uTestTradeA!, uTestTradeB!].entries()) {
+      const trade = this.testLens.trades[index]
+      const line = uniform.value as Vector4
+      if (trade) line.set(trade.buyU, trade.buyV, trade.sellU, trade.sellV)
+      else line.set(0, 0, 0, 0)
+    }
+  }
+
+  /** Mostra o gráfico da parada, com a célula ajustada para cada vela ocupar colunas inteiras. */
+  private showChart(chart: Mesh<PlaneGeometry, ShaderMaterial>, barsWidth: number, barCount: number, pixelRatio: number) {
+    chart.visible = true
+    ;(chart.material.uniforms.uChartCell!.value as Vector2).set(getChartCell(barsWidth, barCount, CHART_CELL_PX[this.tier] * pixelRatio), pixelRatio)
   }
 
   /**
@@ -1945,6 +2008,8 @@ export class PrismScene {
 
     this.activeStageStop = -1
     this.activeStageStrength = 0
+    this.ruleChart.visible = false
+    this.testChart.visible = false
     rulePulse.w = 0
     testMetrics.z = 0
     testMetrics.w = 0
@@ -1999,6 +2064,7 @@ export class PrismScene {
       rulePulse.set(this.ruleAscii.signalU, this.ruleAscii.signalPriceNorm, 0, focus.strength)
       ruleMetrics.w = this.isReduced ? 0 : time
       this.updateRulePlayback(rect, time, pixelRatio)
+      this.showChart(this.ruleChart, rect.width * (RULE_PLOT_MAX_U - RULE_PLOT_MIN_U), RULE_BARS - 1, pixelRatio)
       return
     }
 
@@ -2064,15 +2130,16 @@ export class PrismScene {
         this.testPointerMood,
         this.isReduced ? 0 : this.testPointerEnergy,
       )
+      this.showChart(this.testChart, rect.width * (TEST_HISTORY_MAX_U - TEST_HISTORY_MIN_U), TEST_HISTORY_BARS, pixelRatio)
     }
   }
 
   /** Atualiza in-place as duas DataTexture da Lente do Presente (#teste) quando chega dado novo da Binance. */
   setTestMarket(snapshot: TestLiveMarketSnapshot) {
     const next = composeTestLensAsciiData(snapshot)
-    ;(this.testDataTexture.image.data as Uint8Array).set(next.historyTexels)
+    ;(this.testDataTexture.image.data as Float32Array).set(next.historyTexels)
     this.testDataTexture.needsUpdate = true
-    ;(this.testTicksTexture.image.data as Uint8Array).set(next.tickTexels)
+    ;(this.testTicksTexture.image.data as Float32Array).set(next.tickTexels)
     this.testTicksTexture.needsUpdate = true
     if (!snapshot.isLiveConnected) {
       this.testTickFlashSigned = 0
@@ -2094,6 +2161,7 @@ export class PrismScene {
       }
     }
     this.testLens = next
+    this.placeTestTrades()
     this.needsRender = true
     this.requestFrame()
   }
@@ -2145,7 +2213,7 @@ export class PrismScene {
       const [red, green, blue] = isBuyLatest ? RULE_BUY_FLASH : RULE_SELL_FLASH
       flash.set(red, green, blue, Math.exp(-latestAge / RULE_FLASH_DECAY_SECONDS))
       const priceV = RULE_PRICE_MIN_V + signal.priceNorm * (RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)
-      const originX = rect.minX + signal.u * rect.width
+      const originX = rect.minX + getRulePlotU(signal.u) * rect.width
       const originY = rect.minY + priceV * rect.height
       // A explosão de grãos e o anel de cor saem juntos do ponto do sinal, com a mesma frente.
       const burst = getRuleBurst(latestAge, pixelRatio)

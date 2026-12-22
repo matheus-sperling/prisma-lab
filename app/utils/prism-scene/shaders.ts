@@ -5,23 +5,14 @@ import { GLSL_GLYPH } from '../candle-fabric/shader'
 import { LOADER_CROSSFADE, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN } from '../prism-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
-  RULE_DATA_SAMPLES,
-  RULE_PRICE_MAX_V,
-  RULE_PRICE_MIN_V,
-  RULE_RSI_MAX_V,
-  RULE_RSI_MIN_V,
   TEST_HISTORY_BARS,
   TEST_HISTORY_MAX_U,
   TEST_HISTORY_MIN_U,
-  TEST_LIVE_CANDLE_U,
-  TEST_LIVE_MAX_U,
-  TEST_LIVE_MIN_U,
   TEST_LIVE_TRAIL_MAX_U,
   TEST_TICK_WAVE_SECONDS,
-  TEST_TICK_SAMPLES,
 } from './stage-ascii'
 
-const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
+export const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
 /** Ruído de valor 2D e fbm de 3 oitavas, do feixe e do leque. */
 const NOISE = /* glsl */ `
@@ -66,6 +57,33 @@ float getLandingClear(vec2 home, vec2 landing) {
 }
 `
 
+/** Estouro de faíscas dos sinais de #prisma, comum ao cromo e ao gráfico. Pede CELL_HASH antes. */
+export const LABEL_SPARK = /* glsl */ `
+// Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
+// elíptico que se abre atrás deles com células que piscam e, no começo, um clarão colado na palavra.
+float getLabelSpark(vec2 cellIndex, vec2 home, vec4 label, float age) {
+  if (age < 0.0 || age > 1.5 || label.z < 1.0) return 0.0;
+  vec2 relative = (home - label.xy) / label.zw;
+  float radial = length(relative);
+  float front = 1.0 + age * 5.5;
+  // Anel principal e um eco mais lento atrás dele.
+  float ringOffset = (radial - front) / 0.55;
+  float echoOffset = (radial - (1.0 + age * 3.0)) / 0.4;
+  float twinkle = step(0.3, cellHash(cellIndex + floor(age * 14.0) * 7.31));
+  float ring = max(exp(-ringOffset * ringOffset), 0.7 * exp(-echoOffset * echoOffset)) * twinkle;
+  // Raios: 14 fatias de ângulo com largura sorteada; cada um é um traço que vai da palavra até a frente.
+  float angle = atan(relative.y, relative.x) / 6.2832 * 14.0;
+  float spoke = floor(angle);
+  float spokeWidth = 0.12 + 0.18 * cellHash(vec2(spoke, 3.7));
+  float spokeReach = front * (0.75 + 0.35 * cellHash(vec2(spoke, 9.1)));
+  float ray = step(abs(fract(angle) - 0.5), spokeWidth)
+    * step(radial, spokeReach) * smoothstep(spokeReach * 0.35, spokeReach, radial);
+  float flashCore = (1.0 - smoothstep(0.05, 0.35, age)) * (1.0 - smoothstep(1.2, 2.4, radial));
+  float fade = 1.0 - smoothstep(0.8, 1.5, age);
+  return min(1.0, max(max(ring, ray), flashCore)) * fade * step(1.0, radial);
+}
+`
+
 /** Plano em tela cheia (véu e simulação do sopro). */
 export const BACKDROP_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -105,7 +123,7 @@ void main() {
 `
 
 /** Hash por célula, comum à simulação do sopro e às partículas de glifo. */
-const CELL_HASH = /* glsl */ `
+export const CELL_HASH = /* glsl */ `
 float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 `
 
@@ -184,12 +202,10 @@ void main() {
 
 /**
  * Prisma em ASCII como partículas: o cromo líquido é renderizado numa textura à parte (uPrism) e
- * cada célula da grade vira um glifo com casa própria. Na parada #prisma (uRulePulse.w > 0), as
- * células internas da silhueta metálica se reorganizam em O(1) lendo uRuleData (64×2) para gravar
- * Preço, EMA(50), Bollinger(20, 2) e RSI(14) com as faixas 30 e 70, tocadas em replay (uRulePlayback):
- * um cursor varre as barras e, ao cruzar cada sinal, acende a mira de VENDA ou COMPRA e faz a face
- * do prisma piscar em vermelho ou verde com uma onda saindo do sinal (uRuleFlash, uRuleFlashOrigin),
- * preservando a borda de cromo, o recorte das etiquetas (uLabelMask) e o sopro do cursor (uState).
+ * cada célula da grade vira um glifo com casa própria. Na parada #prisma (uRulePulse.w > 0), as células
+ * dentro da janela do gráfico se apagam para RULE_CHART_FRAGMENT desenhar por cima e, a cada sinal do
+ * replay (uRulePlayback), a face do prisma pisca em vermelho ou verde com uma onda saindo dele
+ * (uRuleFlash, uRuleFlashOrigin), preservando a borda de cromo e o sopro do cursor (uState).
  */
 export const ASCII_PARTICLE_VERTEX = /* glsl */ `
 uniform sampler2D uPrism;
@@ -197,7 +213,6 @@ uniform sampler2D uState;
 // Deslocamento da explosão do sinal (mesmo formato de uState), só para os glifos do prisma.
 uniform sampler2D uBurstState;
 uniform sampler2D uLabelMask;
-uniform sampler2D uRuleData;
 uniform vec2 uGrid;
 uniform vec2 uResolution;
 uniform float uCell;
@@ -206,8 +221,6 @@ uniform vec4 uRuleRect;
 uniform vec4 uRuleReveal;
 uniform vec4 uRulePulse;
 uniform vec4 uRuleMetrics;
-uniform vec4 uRuleSignals;
-uniform vec4 uRuleSellMetrics;
 uniform vec4 uRulePlayback;
 uniform vec4 uRuleFlash;
 uniform vec4 uRuleFlashOrigin;
@@ -234,40 +247,11 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 ${LANDING_CLEAR}
-const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
+${LABEL_SPARK}
 const float JOIN_SPREAD = ${glslFloat(LOADER_JOIN.spread)};
 const float JOIN_FADE = ${glslFloat(LOADER_JOIN.fade)};
 const float JOIN_LANDING = ${glslFloat(LOADER_FIRST_LANDING_SECONDS)};
-const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
-const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
-const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
-const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
-// Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
-float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
-// Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
-// elíptico que se abre atrás deles com células que piscam e, no começo, um clarão colado na palavra.
-float getLabelSpark(vec2 cellIndex, vec2 home, vec4 label, float age) {
-  if (age < 0.0 || age > 1.5 || label.z < 1.0) return 0.0;
-  vec2 relative = (home - label.xy) / label.zw;
-  float radial = length(relative);
-  float front = 1.0 + age * 5.5;
-  // Anel principal e um eco mais lento atrás dele.
-  float ringOffset = (radial - front) / 0.55;
-  float echoOffset = (radial - (1.0 + age * 3.0)) / 0.4;
-  float twinkle = step(0.3, cellHash(cellIndex + floor(age * 14.0) * 7.31));
-  float ring = max(exp(-ringOffset * ringOffset), 0.7 * exp(-echoOffset * echoOffset)) * twinkle;
-  // Raios: 14 fatias de ângulo com largura sorteada; cada um é um traço que vai da palavra até a frente.
-  float angle = atan(relative.y, relative.x) / 6.2832 * 14.0;
-  float spoke = floor(angle);
-  float spokeWidth = 0.12 + 0.18 * cellHash(vec2(spoke, 3.7));
-  float spokeReach = front * (0.75 + 0.35 * cellHash(vec2(spoke, 9.1)));
-  float ray = step(abs(fract(angle) - 0.5), spokeWidth)
-    * step(radial, spokeReach) * smoothstep(spokeReach * 0.35, spokeReach, radial);
-  float flashCore = (1.0 - smoothstep(0.05, 0.35, age)) * (1.0 - smoothstep(1.2, 2.4, radial));
-  float fade = 1.0 - smoothstep(0.8, 1.5, age);
-  return min(1.0, max(max(ring, ray), flashCore)) * fade * step(1.0, radial);
-}
 void main() {
   vec2 cellIndex = position.xy;
   vec2 home = (cellIndex + 0.5) * uCell;
@@ -347,252 +331,29 @@ void main() {
     vLevel *= mix(1.0, 0.08, innerMask);
     vEnergy = mix(vEnergy, min(vEnergy, 0.28), innerMask);
 
-    float signalU = uRulePulse.x;
-    float signalPriceV = RULE_PRICE_MIN + uRulePulse.y * RULE_PRICE_SPAN;
-    float signalEmaV = RULE_PRICE_MIN + uRuleMetrics.x * RULE_PRICE_SPAN;
-    float signalRsiV = RULE_RSI_MIN + uRuleMetrics.y * RULE_RSI_SPAN;
-    float thresholdV = RULE_RSI_MIN + uRuleMetrics.z * RULE_RSI_SPAN;
-    // Alinha o eixo do sinal a exatamente 1 coluna da grade ASCII (sem duplicar traços entre duas colunas).
-    float signalCellX = floor((uRuleRect.x + signalU * uRuleRect.z) / uCell);
-    float signalPriceCellY = floor((uRuleRect.y + signalPriceV * uRuleRect.w) / uCell);
-    float signalRsiCellY = floor((uRuleRect.y + signalRsiV * uRuleRect.w) / uCell);
-    bool isSignalColumn = abs(cellIndex.x - signalCellX) < 0.5;
-    float buyShown = getSignalShown(uRulePlayback.z);
-    float buyAge = max(uRulePlayback.z, 0.0);
+    // O gráfico em si é desenhado por cima, em símbolos mais finos (RULE_CHART_FRAGMENT): aqui a
+    // textura do cromo some para o fundo dele ficar limpo.
+    vLevel *= 1.0 - innerMask;
 
-    float sellU = uRuleSignals.x;
-    float sellPriceV = RULE_PRICE_MIN + uRuleSignals.y * RULE_PRICE_SPAN;
-    float sellRsiV = RULE_RSI_MIN + uRuleSellMetrics.x * RULE_RSI_SPAN;
-    float overboughtV = RULE_RSI_MIN + uRuleSellMetrics.y * RULE_RSI_SPAN;
-    float sellCellX = floor((uRuleRect.x + sellU * uRuleRect.z) / uCell);
-    float sellPriceCellY = floor((uRuleRect.y + sellPriceV * uRuleRect.w) / uCell);
-    float sellRsiCellY = floor((uRuleRect.y + sellRsiV * uRuleRect.w) / uCell);
-    bool isSellColumn = abs(cellIndex.x - sellCellX) < 0.5;
-    float sellShown = getSignalShown(uRulePlayback.y);
-    float sellAge = max(uRulePlayback.y, 0.0);
-
-    float headU = uRulePlayback.x;
-    float headCellX = floor((uRuleRect.x + headU * uRuleRect.z) / uCell);
-
-    bool hasMark = false;
-    vec3 artInk = vInk;
-    float artBrightness = vBrightness;
-    float artEnergy = vEnergy;
-    vec2 artFlow = vFlow;
-    float artLevel = 0.0;
-
-    if (local.x >= 0.0 && local.x <= 1.0 && local.y >= 0.0 && local.y <= 1.0) {
-      float chartReveal = uRuleReveal.x;
-      float rsiReveal = uRuleReveal.y;
-      float emaReveal = uRuleReveal.z;
-      float signalReveal = uRuleReveal.w;
-      float curvePos = clamp(local.x, 0.0, 1.0) * (RULE_SAMPLES - 1.0);
-      float colA = floor(curvePos);
-      float colB = min(colA + 1.0, RULE_SAMPLES - 1.0);
-      float blendU = curvePos - colA;
-      vec4 row0 = mix(
-        texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.25)),
-        texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.25)),
-        blendU
-      );
-      vec4 row1A = texture2D(uRuleData, vec2((colA + 0.5) / RULE_SAMPLES, 0.75));
-      vec4 row1B = texture2D(uRuleData, vec2((colB + 0.5) / RULE_SAMPLES, 0.75));
-      vec4 row1 = mix(row1A, row1B, blendU);
-
-      float priceV = RULE_PRICE_MIN + row0.r * RULE_PRICE_SPAN;
-      float emaV = RULE_PRICE_MIN + row0.g * RULE_PRICE_SPAN;
-      float upperV = RULE_PRICE_MIN + row0.b * RULE_PRICE_SPAN;
-      float lowerV = RULE_PRICE_MIN + row0.a * RULE_PRICE_SPAN;
-      float rsiV = RULE_RSI_MIN + row1.r * RULE_RSI_SPAN;
-      float priceSlope = (row1.g - 0.5) * 2.0;
-      float emaSlope = (row1.b - 0.5) * 2.0;
-      // Zona do RSI pela coluna mais próxima (sem misturar os códigos 128 e 255).
-      float zone = blendU < 0.5 ? row1A.a : row1B.a;
-      float isRsiHigh = step(0.3, zone) * (1.0 - step(0.75, zone));
-      float isRsiLow = step(0.75, zone);
-      // À direita do cursor do replay, o dado ainda é "futuro": curvas a meio brilho.
-      float futureDim = cellIndex.x > headCellX + 0.5 ? 0.25 : 1.0;
-      float drawGate = step(local.x, chartReveal + 0.02) * smoothstep(0.0, 0.15, chartReveal) * futureDim;
-
-      // 1. Bordas de Bollinger em traço lilás fino e apagado: envelopam o preço sem competir com ele.
-      if (drawGate > 0.01 && (abs(local.y - upperV) < cellV * 0.52 || abs(local.y - lowerV) < cellV * 0.52)) {
-        hasMark = true;
-        artInk = vec3(0.73, 0.62, 0.96);
-        artBrightness = 0.3;
-        artEnergy = 0.5;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 0.3 * drawGate;
-      }
-
-      // 3. Limiares tracejados do RSI: 30 (sobrevenda, frio) e 70 (sobrecompra, puxando ao vermelho).
-      if (chartReveal > 0.01 && abs(local.y - thresholdV) < cellV * 0.52 && mod(cellIndex.x, 2.0) < 0.5) {
-        hasMark = true;
-        artInk = vec3(0.72, 0.76, 0.84);
-        artBrightness = 0.48;
-        artEnergy = 0.54;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 0.54 * chartReveal;
-      }
-      if (chartReveal > 0.01 && abs(local.y - overboughtV) < cellV * 0.52 && mod(cellIndex.x, 2.0) < 0.5) {
-        hasMark = true;
-        artInk = vec3(0.86, 0.72, 0.76);
-        artBrightness = 0.48;
-        artEnergy = 0.54;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 0.54 * chartReveal;
-      }
-
-      // 3b. Cursor do replay: coluna pontilhada fria de 1 célula, por baixo das curvas.
-      if (headU < 0.999 && chartReveal > 0.99 && abs(cellIndex.x - headCellX) < 0.5 && mod(cellIndex.y, 2.0) < 0.5) {
-        hasMark = true;
-        artInk = vec3(0.60, 0.76, 0.92);
-        artBrightness = 0.52;
-        artEnergy = 0.5;
-        artFlow = vec2(0.0, 1.0);
-        artLevel = 0.35 * uRulePlayback.w;
-      }
-
-      // 4. Colunas verticais pontilhadas em 1 célula exata alinhando Preço e RSI na barra de cada sinal.
-      float buyColumnLevel = signalReveal * buyShown;
-      if (buyColumnLevel > 0.01 && isSignalColumn && local.y >= signalRsiV && local.y <= signalPriceV && mod(cellIndex.y, 2.0) < 0.5) {
-        hasMark = true;
-        artInk = vec3(0.74, 0.94, 0.46);
-        artBrightness = 0.58;
-        artEnergy = 0.56;
-        artFlow = vec2(0.0, 1.0);
-        artLevel = 0.78 * buyColumnLevel;
-      }
-      float sellColumnLevel = signalReveal * sellShown;
-      if (sellColumnLevel > 0.01 && isSellColumn && local.y >= sellRsiV && local.y <= sellPriceV && mod(cellIndex.y, 2.0) < 0.5) {
-        hasMark = true;
-        artInk = vec3(1.0, 0.56, 0.62);
-        artBrightness = 0.58;
-        artEnergy = 0.56;
-        artFlow = vec2(0.0, 1.0);
-        artLevel = 0.78 * sellColumnLevel;
-      }
-
-      // 5. Curva RSI(14): prata no meio, verde-limão na sobrevenda (< 30) e vermelho na sobrecompra (> 70).
-      if (drawGate > 0.01 && abs(local.y - rsiV) < cellV * 0.62) {
-        float lowLit = isRsiLow * rsiReveal;
-        float highLit = isRsiHigh * rsiReveal;
-        float zoneLit = max(lowLit, highLit);
-        hasMark = true;
-        artInk = mix(mix(vec3(0.84, 0.87, 0.92), vec3(0.74, 0.95, 0.44), lowLit), vec3(1.0, 0.56, 0.62), highLit);
-        artBrightness = 1.3;
-        artEnergy = mix(0.58, 0.84, zoneLit);
-        artFlow = vec2(1.0, 0.0);
-        artLevel = mix(0.92, 1.40, zoneLit) * drawGate;
-      }
-
-      // 6. EMA(50) em traços ciano orientados pelo declive real da média.
-      // A faixa cresce com o declive: em trechos íngremes as células vizinhas fecham os buracos da curva.
-      if (drawGate > 0.01 && abs(local.y - emaV) < cellV * (0.60 + abs(emaSlope) * 0.45)) {
-        hasMark = true;
-        artInk = vec3(0.40, 0.84, 1.0);
-        artBrightness = 1.4;
-        artEnergy = 0.60;
-        artFlow = normalize(vec2(1.0, emaSlope));
-        artLevel = (1.12 + 0.24 * emaReveal) * drawGate;
-      }
-
-      // 7. Curva de preço principal em traços brancos orientados pelo declive real.
-      if (drawGate > 0.01 && abs(local.y - priceV) < cellV * (0.66 + abs(priceSlope) * 0.45)) {
-        hasMark = true;
-        artInk = vec3(0.97, 0.99, 1.0);
-        artBrightness = 1.8;
-        artEnergy = 0.64;
-        artFlow = normalize(vec2(1.0, priceSlope));
-        artLevel = 1.46 * drawGate;
-      }
-
-      // 8. Destaque da condição Preço > EMA(50) na coluna exata da compra.
-      float emaHighlight = emaReveal * buyShown;
-      if (emaHighlight > 0.01 && isSignalColumn && local.y >= signalEmaV && local.y <= signalPriceV) {
-        hasMark = true;
-        artInk = vec3(0.74, 0.95, 0.44);
-        artBrightness = 0.88;
-        artEnergy = 0.62;
-        artFlow = vec2(0.0, 1.0);
-        artLevel = 1.32 * emaHighlight;
-      }
-
-      // 9. Miras * exatas em 1 célula no preço e no RSI de cada sinal. Ao acender, o halo nasce
-      // largo e encolhe até a cruz de 1 célula em ~0,4 s (o "pop" do sinal).
-      float pulseBeat = 0.90 + 0.10 * sin(uRuleMetrics.w * 4.2);
-      float buyHalo = 1.15 + 2.4 * exp(-buyAge / 0.16);
-      float sellHalo = 1.15 + 2.4 * exp(-sellAge / 0.16);
-      float distPriceSig = length(cellIndex - vec2(signalCellX, signalPriceCellY));
-      float distRsiSig = length(cellIndex - vec2(signalCellX, signalRsiCellY));
-      float distPriceSell = length(cellIndex - vec2(sellCellX, sellPriceCellY));
-      float distRsiSell = length(cellIndex - vec2(sellCellX, sellRsiCellY));
-      float buyMarker = signalReveal * buyShown;
-      float sellMarker = signalReveal * sellShown;
-      if (sellMarker > 0.01 && distPriceSell < sellHalo) {
-        bool isCore = distPriceSell < 0.5;
-        hasMark = true;
-        artInk = isCore ? vec3(1.0, 0.72, 0.76) : vec3(1.0, 0.48, 0.56);
-        artBrightness = isCore ? 1.0 : 0.45;
-        artEnergy = isCore ? 0.95 : 0.28;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * sellMarker;
-      }
-      if (sellMarker > 0.01 && distRsiSell < 0.5) {
-        hasMark = true;
-        artInk = vec3(1.0, 0.62, 0.68);
-        artBrightness = 1.0;
-        artEnergy = 0.95;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 1.65 * sellMarker;
-      }
-      if (buyMarker > 0.01 && distPriceSig < buyHalo) {
-        bool isCore = distPriceSig < 0.5;
-        hasMark = true;
-        artInk = isCore ? vec3(0.86, 1.0, 0.58) : vec3(0.72, 0.94, 0.42);
-        artBrightness = isCore ? 1.0 : 0.45;
-        artEnergy = isCore ? 0.95 : 0.28;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = (isCore ? 1.85 : 0.85) * pulseBeat * buyMarker;
-      }
-      float buyRsiMarker = rsiReveal * buyShown;
-      if (buyRsiMarker > 0.01 && distRsiSig < 0.5) {
-        hasMark = true;
-        artInk = vec3(0.78, 0.98, 0.48);
-        artBrightness = 1.0;
-        artEnergy = 0.95;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 1.65 * buyRsiMarker;
-      }
-    }
-
-    // 9b. Faíscas em volta de VENDA (vermelho) e COMPRA (verde) quando o sinal acende, em traços radiais.
-    // Só nas células vazias: passam por trás das curvas, das miras e dos limiares.
-    float sellSpark = getLabelSpark(cellIndex, home, uRuleSellLabel, uRulePlayback.y) * uRuleReveal.w;
-    float buySpark = getLabelSpark(cellIndex, home, uRuleBuyLabel, uRulePlayback.z) * uRuleReveal.w;
-    if (!hasMark && max(sellSpark, buySpark) > 0.02) {
+    // Faíscas em volta de VENDA (vermelho) e COMPRA (verde) quando o sinal acende, em traços radiais.
+    // Dentro da janela quem as desenha é o gráfico, por trás das curvas.
+    float sellSpark = getLabelSpark(cellIndex, home, uRuleSellLabel, uRulePlayback.y);
+    float buySpark = getLabelSpark(cellIndex, home, uRuleBuyLabel, uRulePlayback.z);
+    float isOutside = max(step(local.x, 0.0) + step(1.0, local.x), step(local.y, 0.0) + step(1.0, local.y));
+    float sparkAmount = max(sellSpark, buySpark) * uRuleReveal.w * min(isOutside, 1.0);
+    if (sparkAmount > 0.02) {
       bool isSellSpark = sellSpark >= buySpark;
       vec4 sparkLabel = isSellSpark ? uRuleSellLabel : uRuleBuyLabel;
       vec2 sparkDirection = normalize((home - sparkLabel.xy) / sparkLabel.zw + vec2(0.0001, 0.0));
-      hasMark = true;
-      artInk = isSellSpark ? vec3(1.0, 0.12, 0.2) : vec3(0.5, 1.0, 0.12);
-      artBrightness = 1.0;
-      artEnergy = 0.95;
-      artFlow = vec2(-sparkDirection.y, sparkDirection.x);
-      artLevel = max(artLevel, 1.6 * max(sellSpark, buySpark));
+      vec3 sparkInk = isSellSpark ? vec3(1.0, 0.12, 0.2) : vec3(0.5, 1.0, 0.12);
+      vInk = mix(vInk, mix(sparkInk, vec3(1.0), vScatter * 0.35), stageStrength);
+      vBrightness = mix(vBrightness, 1.0, stageStrength);
+      vEnergy = mix(vEnergy, 0.95, stageStrength);
+      vFlow = normalize(mix(vFlow, vec2(-sparkDirection.y, sparkDirection.x), stageStrength) + vec2(0.0001, 0.0));
+      vLevel = mix(vLevel, 1.6 * sparkAmount * (1.0 + 0.35 * vScatter), stageStrength);
     }
 
-    if (hasMark) {
-      vInk = mix(vInk, mix(artInk, vec3(1.0), vScatter * 0.35), stageStrength);
-      vBrightness = mix(vBrightness, artBrightness, stageStrength);
-      vEnergy = mix(vEnergy, artEnergy, stageStrength);
-      vFlow = normalize(mix(vFlow, artFlow, stageStrength) + vec2(0.0001, 0.0));
-      vLevel = mix(vLevel, artLevel * (1.0 + 0.35 * vScatter), stageStrength);
-    } else {
-      // Dentro da janela do gráfico, a textura do cromo some: o fundo fica limpo para as curvas.
-      vLevel *= 1.0 - innerMask;
-    }
-
-    // 10. Flash da face a cada sinal: brilho em todo o cromo do prisma somado a uma onda em anel que
+    // Flash da face a cada sinal: brilho em todo o cromo do prisma somado a uma onda em anel que
     // sai do ponto do sinal e corre até as bordas. Dentro da janela do gráfico fica mais fraco.
     float flashAmount = uRuleFlash.a * stageStrength;
     // Tom que acompanha os grãos arremessados enquanto voam e voltam (some mais devagar que o flash).
@@ -684,9 +445,8 @@ uniform float uExitImpactWorldRadius;
 uniform vec2 uExitDirection;
 // Máscara O(1) das etiquetas no feixe: R = recorte da cápsula, G = filamento do raio, BA = eixo codificado.
 uniform sampler2D uLabelMask;
-// Parada do teste (#teste): Lente do Presente em ASCII no leque (histórico 18×2 + ticks ao vivo 36×1).
+// Parada do teste (#teste): o leque reage ao gráfico desenhado por cima (TEST_CHART_FRAGMENT).
 uniform sampler2D uTestData;
-uniform sampler2D uTestTicks;
 uniform vec4 uTestRect;
 uniform vec3 uTestReveal;
 uniform vec4 uTestMetrics;
@@ -711,13 +471,9 @@ const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 const float TEST_HISTORY_COUNT = ${glslFloat(TEST_HISTORY_BARS)};
-const float TEST_TICK_COUNT = ${glslFloat(TEST_TICK_SAMPLES)};
 const float TEST_HISTORY_LEFT_U = ${glslFloat(TEST_HISTORY_MIN_U)};
 const float TEST_HISTORY_RIGHT_U = ${glslFloat(TEST_HISTORY_MAX_U)};
-const float TEST_DEMO_MIN_U = ${glslFloat(TEST_LIVE_MIN_U)};
 const float TEST_DEMO_TRAIL_MAX_U = ${glslFloat(TEST_LIVE_TRAIL_MAX_U)};
-const float TEST_DEMO_CANDLE_U = ${glslFloat(TEST_LIVE_CANDLE_U)};
-const float TEST_DEMO_MAX_U = ${glslFloat(TEST_LIVE_MAX_U)};
 const float TEST_TICK_WAVE_SECONDS = ${glslFloat(TEST_TICK_WAVE_SECONDS)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
@@ -800,8 +556,7 @@ void main() {
   float testStrength = uTestMetrics.z;
   bool inTestZone = testStrength > 0.001 && uTestRect.z > 1.0 && uTestRect.w > 1.0;
   vec2 testLocal = inTestZone ? (home - uTestRect.xy) / uTestRect.zw : vec2(-1.0);
-  bool nearTestBand = inTestZone && testLocal.x >= -0.06 && testLocal.x <= 1.06 && testLocal.y >= -0.10 && testLocal.y <= 1.10;
-  if (max(spectrumLight, exitImpact) < 0.04 && !nearTestBand) {
+  if (max(spectrumLight, exitImpact) < 0.04) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
@@ -849,29 +604,21 @@ void main() {
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   float rawScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
 
-  // Parada #teste: Lente do Presente em ASCII O(1) — histórico frio varrido com pulsos verde/vermelho,
-  // abertura óptica na fenda AGORA, leque responsivo ao mercado ao vivo e ao cursor, e micro-zoom à direita.
+  // Parada #teste: a luz do leque em volta da Lente do Presente — histórico frio varrido com pulsos verde/vermelho,
+  // abertura óptica na fenda AGORA e leque responsivo ao mercado ao vivo e ao cursor.
   float chartHold = 0.0;
   if (inTestZone) {
     float splitU = uTestMetrics.x;
     float historyCount = max(uTestMetrics.y, TEST_HISTORY_COUNT);
     float isLive = uTestMetrics.w;
     float historyReveal = uTestReveal.x;
-    float nowReveal = uTestReveal.y;
-    float demoReveal = uTestReveal.z;
     float scanU = uTestLens.x;
     float openEase = uTestLens.y;
-    float lastHistoryCloseV = uTestLens.z;
     float isScanning = uTestLens.w;
-    float liveOpenV = uTestLiveCandle.x;
     float liveCloseV = uTestLiveCandle.y;
-    float liveLowV = uTestLiveCandle.z;
-    float liveHighV = uTestLiveCandle.w;
-    float tickFlashSigned = uTestLivePulse.x;
     float tickWaveAge = uTestLivePulse.y;
     float liveBias = uTestColorState.x;
     float tickWaveDirection = uTestColorState.y;
-    float liveUpSigned = uTestColorState.z;
     float pointerMood = uTestPointer.z;
     float pointerEnergy = uTestPointer.w;
     float cellU = uCell / uTestRect.z;
@@ -881,8 +628,6 @@ void main() {
     vec3 marketGreen = vec3(0.18, 0.98, 0.42);
     vec3 marketRed = vec3(1.0, 0.16, 0.24);
     vec3 livePolarityInk = mix(marketRed, marketGreen, smoothstep(-0.35, 0.35, liveBias));
-    float demoGate = demoReveal * openEase;
-    vec3 lensAccentInk = livePolarityInk;
 
     // Leitura O(1) da vela sob o scanner (só consulta a textura enquanto o feixe estiver varrendo).
     float scanLocalU = mix(TEST_HISTORY_LEFT_U, TEST_HISTORY_RIGHT_U, scanU);
@@ -971,285 +716,6 @@ void main() {
 
     // Limpa o miolo atrás da Lente do Presente para as velas e a curva de ticks saltarem nítidas.
     vLevel *= mix(1.0, 0.06, inRectClear * testStrength);
-
-    bool hasArt = false;
-    vec3 artInk = vInk;
-    float artBrightness = vBrightness;
-    float artEnergy = vEnergy;
-    vec2 artFlow = vFlow;
-    float artLevel = 0.0;
-
-    float apertureTopV = mix(lastHistoryCloseV, 0.88, openEase);
-    float apertureBottomV = mix(lastHistoryCloseV, 0.12, openEase);
-
-    // 3. Lado esquerdo (BACKTEST): grade discreta, 18 candles com assinatura verde/vermelha contida que acende no scanner, marcas + e feixe.
-    if (historyReveal > 0.01 && testLocal.x >= TEST_HISTORY_LEFT_U - cellU * 0.6 && testLocal.x <= TEST_HISTORY_RIGHT_U + cellU * 0.6 && testLocal.y >= 0.06 && testLocal.y <= 0.94) {
-      float scanCellX = floor((uTestRect.x + scanLocalU * uTestRect.z) / uCell);
-
-      // Grade técnica sutil de pontos em 4 níveis horizontais no lado do histórico.
-      if (mod(cellIndex.x, 3.0) < 0.5 && (
-        abs(testLocal.y - 0.24) < cellV * 0.52
-        || abs(testLocal.y - 0.42) < cellV * 0.52
-        || abs(testLocal.y - 0.60) < cellV * 0.52
-        || abs(testLocal.y - 0.78) < cellV * 0.52
-      )) {
-        hasArt = true;
-        artInk = vec3(0.50, 0.56, 0.66);
-        artBrightness = 0.26;
-        artEnergy = 0.22;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 0.22 * historyReveal;
-      }
-
-      // Rastro tênue atrás do feixe do scanner tingido pela cor da vela atual.
-      if (isScanning > 0.5 && testLocal.y >= 0.10 && testLocal.y <= 0.90) {
-        float behindScan = scanLocalU - testLocal.x;
-        if (behindScan > 0.0 && behindScan < 0.075 && mod(cellIndex.x + cellIndex.y, 2.0) < 0.5) {
-          float trailStrength = (1.0 - behindScan / 0.075);
-          hasArt = true;
-          artInk = mix(vec3(0.58, 0.70, 0.82), scanBarInk, 0.68);
-          artBrightness = 0.34;
-          artEnergy = 0.28;
-          artFlow = vec2(0.0, 1.0);
-          artLevel = 0.40 * trailStrength * historyReveal;
-        }
-      }
-
-      // 18 velas históricas fechadas em 1 coluna exata cada (leitura O(1) em uTestData, lendo alta/queda em barMetadata.g).
-      float historyFraction = clamp((testLocal.x - TEST_HISTORY_LEFT_U) / max(TEST_HISTORY_RIGHT_U - TEST_HISTORY_LEFT_U, 0.001), 0.0, 0.9999);
-      float barIndex = clamp(floor(historyFraction * historyCount), 0.0, historyCount - 1.0);
-      float barTexU = (barIndex + 0.5) / historyCount;
-      float barLocalU = mix(TEST_HISTORY_LEFT_U, TEST_HISTORY_RIGHT_U, barTexU);
-      float barCellX = floor((uTestRect.x + barLocalU * uTestRect.z) / uCell);
-      if (abs(cellIndex.x - barCellX) < 0.5) {
-        vec4 barGeometry = texture2D(uTestData, vec2(barTexU, 0.25));
-        vec4 barMetadata = texture2D(uTestData, vec2(barTexU, 0.75));
-        if (barMetadata.r > 0.5) {
-          bool isFirstScan = openEase < 0.001;
-          bool isScanned = !isFirstScan || (barLocalU <= scanLocalU + cellU * 0.8);
-          bool isNearScan = isScanning > 0.5 && abs(barLocalU - scanLocalU) < 0.042;
-          bool isBarUp = barMetadata.g > 0.5;
-          vec3 barVividInk = isBarUp ? marketGreen : marketRed;
-          vec3 barCoolInk = isBarUp ? vec3(0.34, 0.80, 0.52) : vec3(0.88, 0.34, 0.42);
-          float bodyLow = barGeometry.r;
-          float bodyHigh = barGeometry.g;
-          float bodyCenter = (bodyLow + bodyHigh) * 0.5;
-          float bodyHalf = max((bodyHigh - bodyLow) * 0.5 + cellV * 0.32, cellV * 0.52);
-          float wickLow = barGeometry.b;
-          float wickHigh = barGeometry.a;
-
-          if (abs(testLocal.y - bodyCenter) <= bodyHalf) {
-            hasArt = true;
-            artInk = isNearScan ? barVividInk : (isScanned ? barCoolInk : vec3(0.46, 0.52, 0.62));
-            artBrightness = isNearScan ? 2.6 : 1.5;
-            artEnergy = isNearScan ? 0.64 : 0.58;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = (isNearScan ? 1.32 : (isScanned ? 0.92 : 0.30)) * historyReveal;
-          }
-          else if (testLocal.y >= wickLow - cellV * 0.35 && testLocal.y <= wickHigh + cellV * 0.35) {
-            hasArt = true;
-            artInk = isNearScan ? barVividInk : (isScanned ? mix(vec3(0.52, 0.58, 0.68), barCoolInk, 0.68) : vec3(0.42, 0.47, 0.55));
-            artBrightness = 0.42;
-            artEnergy = 0.54;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = (isNearScan ? 0.96 : (isScanned ? 0.56 : 0.20)) * historyReveal;
-          }
-
-          // Marcas históricas + em verde (compra) e vermelho (venda), acendendo quando o scanner cruza a barra.
-          if (barMetadata.a > 0.25 && isScanned) {
-            bool isBuyMark = barMetadata.a < 0.75;
-            float markY = isBuyMark ? clamp(wickLow - 0.07, 0.09, 0.90) : clamp(wickHigh + 0.07, 0.09, 0.90);
-            float markCellY = floor((uTestRect.y + markY * uTestRect.w) / uCell);
-            if (abs(cellIndex.y - markCellY) < 0.5) {
-              hasArt = true;
-              artInk = isBuyMark ? marketGreen : marketRed;
-              artBrightness = 0.95;
-              artEnergy = 0.88;
-              artFlow = vec2(1.0, 0.0);
-              artLevel = (isNearScan ? 1.38 : 0.94) * historyReveal;
-            }
-          }
-        }
-      }
-
-      // Feixe vertical do scanner (por cima das velas históricas enquanto varre, tingido pela barra sob leitura).
-      if (isScanning > 0.5 && abs(cellIndex.x - scanCellX) < 0.5 && testLocal.y >= 0.10 && testLocal.y <= 0.90) {
-        hasArt = true;
-        artInk = mix(vec3(0.88, 0.94, 1.0), scanBarInk, 0.55);
-        artBrightness = 1.05;
-        artEnergy = 0.60;
-        artFlow = vec2(0.0, 1.0);
-        artLevel = 1.24 * historyReveal;
-      }
-    }
-
-    // 4. Fenda vertical AGORA cravada em 1 coluna exata + nó óptico na cor viva do mercado/ordem.
-    float nowCellX = floor((uTestRect.x + splitU * uTestRect.z) / uCell);
-    float lastCloseCellY = floor((uTestRect.y + lastHistoryCloseV * uTestRect.w) / uCell);
-    if (nowReveal > 0.01 && abs(cellIndex.x - nowCellX) < 0.5 && testLocal.y >= 0.09 && testLocal.y <= 0.92) {
-      bool isOriginNode = openEase > 0.05 && abs(cellIndex.y - lastCloseCellY) < 1.2;
-      bool isDash = mod(cellIndex.y, 2.0) < 0.5;
-      hasArt = true;
-      artInk = isOriginNode ? lensAccentInk : mix(vec3(0.92, 0.95, 1.0), lensAccentInk, openEase * 0.35);
-      artBrightness = isOriginNode ? 1.0 : (isDash ? 0.92 : 0.50);
-      artEnergy = isOriginNode ? 0.86 : (isDash ? 0.60 : 0.30);
-      artFlow = isOriginNode ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-      float openLift = mix(0.45, 1.0, openEase);
-      artLevel = (isOriginNode ? 1.36 : (isDash ? 1.20 : 0.56) * openLift) * nowReveal;
-    }
-
-    // 5. Hastes ópticas contínuas (/ e \) acompanhando dinamicamente a polaridade verde/vermelha do mercado e das ordens.
-    if (demoGate > 0.01 && testLocal.x > splitU + cellU * 0.4 && testLocal.x <= TEST_DEMO_MIN_U + cellU * 0.5) {
-      vec2 rayOriginPx = uTestRect.xy + vec2(splitU, lastHistoryCloseV) * uTestRect.zw;
-      vec2 upperEndPx = uTestRect.xy + vec2(TEST_DEMO_MIN_U, apertureTopV) * uTestRect.zw;
-      vec2 lowerEndPx = uTestRect.xy + vec2(TEST_DEMO_MIN_U, apertureBottomV) * uTestRect.zw;
-      vec2 upperSegment = upperEndPx - rayOriginPx;
-      vec2 lowerSegment = lowerEndPx - rayOriginPx;
-      float upperFraction = clamp(dot(home - rayOriginPx, upperSegment) / max(dot(upperSegment, upperSegment), 1.0), 0.0, 1.0);
-      float lowerFraction = clamp(dot(home - rayOriginPx, lowerSegment) / max(dot(lowerSegment, lowerSegment), 1.0), 0.0, 1.0);
-      float upperDistance = length((home - rayOriginPx) - upperSegment * upperFraction);
-      float lowerDistance = length((home - rayOriginPx) - lowerSegment * lowerFraction);
-      if (upperFraction <= openEase * 1.15 && upperDistance < uCell * 0.62) {
-        hasArt = true;
-        artInk = lensAccentInk;
-        artBrightness = 0.95;
-        artEnergy = 0.62;
-        artFlow = normalize(upperSegment + vec2(0.0001, 0.0));
-        artLevel = (1.02 + abs(tickFlashSigned) * 0.24) * demoGate;
-      }
-      else if (lowerFraction <= openEase * 1.15 && lowerDistance < uCell * 0.62) {
-        hasArt = true;
-        artInk = lensAccentInk;
-        artBrightness = 0.95;
-        artEnergy = 0.62;
-        artFlow = normalize(lowerSegment + vec2(0.0001, 0.0));
-        artLevel = (1.02 + abs(tickFlashSigned) * 0.24) * demoGate;
-      }
-    }
-
-    // 6. Câmara ampliada ao vivo (DEMO): recortada verticalmente pelo diafragma [apertureBottomV..apertureTopV].
-    if (
-      demoGate > 0.01
-      && testLocal.x >= TEST_DEMO_MIN_U - cellU * 0.5
-      && testLocal.x <= TEST_DEMO_MAX_U + cellU * 0.5
-      && testLocal.y >= apertureBottomV
-      && testLocal.y <= apertureTopV
-    ) {
-      float headCellX = floor((uTestRect.x + TEST_DEMO_TRAIL_MAX_U * uTestRect.z) / uCell);
-      float headCellY = floor((uTestRect.y + liveCloseV * uTestRect.w) / uCell);
-      float openCellY = floor((uTestRect.y + liveOpenV * uTestRect.w) / uCell);
-      bool isLiveUp = liveUpSigned >= 0.0;
-      vec3 liveCandleInk = isLiveUp ? marketGreen : marketRed;
-      vec3 liveTickInk = tickFlashSigned > 0.12
-        ? marketGreen
-        : (tickFlashSigned < -0.12 ? marketRed : (liveUpSigned >= 0.0 ? marketGreen : marketRed));
-
-      // 6a0. Linha-base sutil da abertura do minuto (fronteira entre zona verde acima e vermelha abaixo).
-      if (abs(cellIndex.y - openCellY) < 0.5 && abs(openCellY - headCellY) > 0.5 && mod(cellIndex.x, 4.0) < 0.5) {
-        hasArt = true;
-        artInk = vec3(0.58, 0.64, 0.74);
-        artBrightness = 0.26;
-        artEnergy = 0.20;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = 0.24 * demoGate;
-      }
-
-      // 6a. Laser horizontal vivo alinhado à linha exata da mira * em verde ou vermelho puro.
-      if (abs(cellIndex.y - headCellY) < 0.5 && mod(cellIndex.x, 2.0) < 0.5) {
-        hasArt = true;
-        artInk = liveTickInk;
-        artBrightness = 0.42;
-        artEnergy = 0.34;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = (0.54 + abs(tickFlashSigned) * 0.46) * demoGate;
-      }
-
-      // 6b. Curva contínua dos 36 negócios/ticks reais em O(1): micro-declive alterna verde (alta) e vermelho (queda).
-      if (testLocal.x >= TEST_DEMO_MIN_U && testLocal.x <= TEST_DEMO_TRAIL_MAX_U) {
-        float trailU = clamp((testLocal.x - TEST_DEMO_MIN_U) / max(TEST_DEMO_TRAIL_MAX_U - TEST_DEMO_MIN_U, 0.001), 0.0, 1.0);
-        float tickPosition = trailU * (TEST_TICK_COUNT - 1.0);
-        float tickColumnA = floor(tickPosition);
-        float tickColumnB = min(tickColumnA + 1.0, TEST_TICK_COUNT - 1.0);
-        float tickBlend = tickPosition - tickColumnA;
-        vec4 tickDataA = texture2D(uTestTicks, vec2((tickColumnA + 0.5) / TEST_TICK_COUNT, 0.5));
-        vec4 tickDataB = texture2D(uTestTicks, vec2((tickColumnB + 0.5) / TEST_TICK_COUNT, 0.5));
-        vec4 tickData = mix(tickDataA, tickDataB, tickBlend);
-        float tickV = tickData.r;
-        float tickSlope = (tickData.g - 0.5) * 2.0;
-        float isAboveOpen = tickData.b;
-        float slopeSignal = smoothstep(-0.045, 0.045, tickSlope);
-        float hasSlope = smoothstep(0.01, 0.05, abs(tickSlope));
-        float tickUpTone = mix(isAboveOpen, slopeSignal, hasSlope * 0.88);
-        if (abs(testLocal.y - tickV) < cellV * (0.64 + abs(tickSlope) * 0.42)) {
-          hasArt = true;
-          artInk = mix(marketRed, marketGreen, tickUpTone);
-          artBrightness = 1.65;
-          artEnergy = 0.64;
-          artFlow = normalize(vec2(1.0, tickSlope));
-          artLevel = (0.64 + 0.66 * trailU) * demoGate;
-        }
-      }
-
-      // 6c. Mira pulsante * na ponta viva dos ticks (assume verde/vermelho do negócio atual).
-      if (abs(cellIndex.x - headCellX) < 0.5 && abs(cellIndex.y - headCellY) < 0.5) {
-        hasArt = true;
-        artInk = mix(liveTickInk, vec3(1.0), 0.16);
-        artBrightness = 1.0;
-        artEnergy = 0.95;
-        artFlow = vec2(1.0, 0.0);
-        artLevel = (1.28 + 0.24 * sin(uTime * 5.0) * isLive + abs(tickFlashSigned) * 0.22) * demoGate;
-      }
-
-      // 6d. Candle real de 1 minuto em formação (corpo largo de 3 colunas em verde ou vermelho saturado + halo no tick).
-      float candleCellX = floor((uTestRect.x + TEST_DEMO_CANDLE_U * uTestRect.z) / uCell);
-      float dxCandle = abs(cellIndex.x - candleCellX);
-      if (dxCandle <= 2.3) {
-        float liveBodyLow = min(liveOpenV, liveCloseV);
-        float liveBodyHigh = max(liveOpenV, liveCloseV);
-        float liveBodyCenter = (liveBodyLow + liveBodyHigh) * 0.5;
-        float liveBodyHalf = max((liveBodyHigh - liveBodyLow) * 0.5 + cellV * 0.35, cellV * 0.55);
-        if (dxCandle <= 1.2) {
-          if (abs(testLocal.y - liveBodyCenter) <= liveBodyHalf) {
-            hasArt = true;
-            artInk = liveCandleInk;
-            artBrightness = 4.5;
-            artEnergy = 0.62;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = ((dxCandle < 0.5 ? 1.32 : 1.08) + abs(tickFlashSigned) * 0.16) * demoGate;
-          }
-          else if (dxCandle < 0.5 && testLocal.y >= liveLowV - cellV * 0.35 && testLocal.y <= liveHighV + cellV * 0.35) {
-            hasArt = true;
-            artInk = liveCandleInk;
-            artBrightness = 0.64;
-            artEnergy = 0.58;
-            artFlow = vec2(0.0, 1.0);
-            artLevel = (0.96 + abs(tickFlashSigned) * 0.18) * demoGate;
-          }
-        }
-        else if (abs(tickFlashSigned) > 0.15 && abs(testLocal.y - liveBodyCenter) <= liveBodyHalf + cellV * 0.5) {
-          hasArt = true;
-          artInk = liveTickInk;
-          artBrightness = 0.34;
-          artEnergy = 0.28;
-          artFlow = vec2(0.0, 1.0);
-          artLevel = 0.44 * abs(tickFlashSigned) * demoGate;
-        }
-      }
-    }
-
-    if (hasArt) {
-      float artMix = testStrength * labelClear;
-      vInk = mix(vInk, artInk, artMix);
-      vBrightness = mix(vBrightness, artBrightness, artMix);
-      vEnergy = mix(vEnergy, artEnergy, artMix);
-      vFlow = normalize(mix(vFlow, artFlow, artMix) + vec2(0.0001, 0.0));
-      vLevel = mix(vLevel, artLevel, artMix);
-    }
-    else if (max(spectrumLight, exitImpact) < 0.04) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
-      return;
-    }
   }
 
   vScatter = rawScatter * (1.0 - chartHold);
