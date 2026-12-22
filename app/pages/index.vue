@@ -13,7 +13,7 @@ import { PRISM_ALPHABET, getScrambleAlphabet } from '~/utils/scramble-alphabets'
 import { STOP_COUNT, getPrismColor } from '~/utils/prism-scene/model'
 import type { SceneMarks } from '~/utils/prism-scene/engine'
 import { COMPLETE_STAGE_REVEAL, HIDDEN_RULE_REVEAL, HIDDEN_TEST_REVEAL, composeInitialStageReveal, type StageRevealPatch, type TestLiveMarketSnapshot } from '~/utils/prism-scene/stage-ascii'
-import { LOADER_ASSEMBLE_SECONDS, LOADER_MIN_SPIN_MS, getNextAssembleElapsedMs, getSpinnerHead, getSpinnerOpacityDuringAssemble } from '~/utils/ascii-loader'
+import { LOADER_FILL_SECONDS, LOADER_MIN_HOLD_MS, getLoaderOpacity, getNextAssembleElapsedMs } from '~/utils/prism-loader'
 import { composeSparklineGeometry } from '~/utils/sparkline'
 import { getScrollFriction } from '~/utils/scroll-friction'
 import { composeRayCardPlacement, getRayCardDimensions, getRayRange, getRayTrendTone } from '~/utils/ray-card'
@@ -30,7 +30,7 @@ useSeoMeta({
 
 // Sem JavaScript a abertura nunca roda: o texto aparece de uma vez.
 useHead({
-  noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}.ascii-spinner{display:none}</style>' }],
+  noscript: [{ innerHTML: '<style>.is-intro-pending :is(.landing-topbar,.landing-block,.landing-rail){visibility:visible!important}.prism-loader{display:none}</style>' }],
   // Roda antes do corpo da página: sem isto o navegador devolve a rolagem do meio ao recarregar e,
   // até o JavaScript da página assumir, o loading aparece por cima de uma seção do meio, com o texto
   // dela. Mesma regra de getLandingStart: recarregar ou chegar sem âncora começa do topo.
@@ -92,19 +92,17 @@ const isReduced = ref(false)
 const isSceneReady = ref(false)
 const hasFallback = ref(false)
 /**
- * Loading em ASCII da abertura: o anel de traços vem no HTML e gira só com CSS enquanto o 3D
- * carrega. Com a cena pronta, os glifos do contorno do prisma em ASCII da cena desenham o mesmo anel,
- * que segue girando, freia enquanto se estica até o contorno do triângulo, e o miolo acende
- * (assemble de 0 a 1).
+ * Loading da abertura: três prismas pequenos vêm no HTML e ficam parados enquanto o 3D carrega. Com a
+ * cena pronta, eles se encaixam (PrismLoader.vue), o vão do meio acende num clarão e o cromo da cena
+ * se espalha dele até as pontas (assemble de 0 a 1).
  * Começa ligado para já sair do servidor.
  */
 const isLoaderActive = ref(true)
 const isLoaderAssembling = ref(false)
 const assemble = ref(0)
-/** Opacidade do círculo em CSS: tirada do mesmo assemble que o shader lê, para não descolar da linha. */
-/** Onde estava a cabeça do anel (em voltas) no começo da transformação: a linha acende com ela ali. */
-const assembleStartHead = ref(0)
-const spinnerOpacity = computed(() => isLoaderAssembling.value ? getSpinnerOpacityDuringAssemble(assemble.value) : undefined)
+const loader = useTemplateRef<{ play: () => Promise<void> }>('loader')
+/** Tirada do mesmo assemble que o shader lê, para as peças só sumirem com o cromo já por baixo. */
+const loaderOpacity = computed(() => getLoaderOpacity(assemble.value))
 /**
  * Abertura: a cena acende com o próprio prisma em ASCII de frente, reto, no centro (intro 0). Depois
  * a câmera o leva até a pose da landing (intro 1), a luz acende e só então o texto entra (isIntroDone).
@@ -649,40 +647,36 @@ async function playIntro(isAfterLoader = false) {
 
 function handleSceneReady() {
   isSceneReady.value = true
-  // Com o loading na tela, a abertura espera o prisma nascer do círculo (assembleFromLoader).
+  // Com o loading na tela, a abertura espera as peças formarem o prisma (assembleFromLoader).
   if (isLoaderActive.value) void assembleFromLoader()
   else void playIntro()
 }
 
 let assembleFrame = 0
 
-/** Quando o anel começou a girar: a animação CSS dele, no mesmo relógio do performance.now. */
-function getSpinnerStartTime() {
-  const sweep = page.value?.querySelector('.ascii-spinner-sweep')
-  const startTime = sweep?.getAnimations()[0]?.startTime
-  return typeof startTime === 'number' ? startTime : performance.now()
-}
+/** Quando a página montou com as peças à vista (elas já vinham no HTML). */
+let loaderStartTime = 0
 
 /**
- * Depois de pelo menos LOADER_MIN_SPIN_MS girando, o canvas da cena acende (ainda sem glifos), o
- * anel em CSS dá lugar ao mesmo anel desenhado pela cena e o prisma se forma. Com o prisma formado, a
- * abertura segue.
+ * Depois de pelo menos LOADER_MIN_HOLD_MS à vista, as peças voam e se encaixam. No clarão, o canvas da
+ * cena acende por baixo e o cromo se espalha. Com o prisma formado, a abertura segue.
  */
 async function assembleFromLoader() {
-  const startTime = getSpinnerStartTime()
-  const waitMs = LOADER_MIN_SPIN_MS - (performance.now() - startTime)
+  const waitMs = LOADER_MIN_HOLD_MS - (performance.now() - loaderStartTime)
   if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
   if (!isLoaderActive.value) return
-  assembleStartHead.value = getSpinnerHead((performance.now() - startTime) / 1000)
+  // Cancelado (abertura pulada ou página trocada): quem cancelou já cuidou do resto.
+  try { await loader.value?.play() }
+  catch { return }
+  if (!isLoaderActive.value) return
   isLoaderAssembling.value = true
-  // Relógio próprio, e não um tween: o voo começa com o 3D ainda travando o navegador, e um tween
-  // contaria esse tempo parado e chegaria ao fim sem mostrar o voo.
+  // Relógio próprio, e não um tween: um quadro atrasado não pode pular a onda.
   let elapsedMs = 0
   let previousTime: number | undefined
   const step = (time: number) => {
     if (previousTime !== undefined) elapsedMs = getNextAssembleElapsedMs(elapsedMs, time - previousTime)
     previousTime = time
-    assemble.value = Math.min(elapsedMs / (LOADER_ASSEMBLE_SECONDS * 1000), 1)
+    assemble.value = Math.min(elapsedMs / (LOADER_FILL_SECONDS * 1000), 1)
     if (assemble.value < 1) {
       assembleFrame = requestAnimationFrame(step)
       return
@@ -711,6 +705,7 @@ function handleSceneFallback() {
 let openingContext: gsap.Context | undefined
 let previousScrollRestoration: ScrollRestoration | undefined
 onMounted(() => {
+  loaderStartTime = performance.now()
   gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin)
   if (isTickerNear.value) startTicker()
   narrowQuery = matchMedia('(max-width: 720px)')
@@ -798,9 +793,9 @@ onBeforeUnmount(() => {
 
     <div class="landing-stage" aria-hidden="true" :style="{ opacity: 1 - doorReveal }">
       <PrismFallback v-if="hasFallback" class="landing-fallback" :is-figure-visible="isIntroDone" />
-      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :assemble-start-head="assembleStartHead" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
+      <PrismSceneCanvas v-else ref="sceneCanvas" :progress="progress" :intro="intro" :assemble="assemble" :is-reduced="isReduced" :is-paused="doorReveal >= 1" :ray-changes="rayChanges" :ray-candles="rayCandles" :on-marks="handleSceneMarks" @ready="handleSceneReady" @fallback="handleSceneFallback" />
       <div class="landing-veil" />
-      <AsciiSpinner v-if="isLoaderActive" :style="{ opacity: spinnerOpacity }" />
+      <PrismLoader v-if="isLoaderActive" ref="loader" :style="{ opacity: loaderOpacity }" />
       <div v-if="!hasFallback" ref="marksLayer" class="landing-marks">
         <!-- Cartão de vidro do raio sob o cursor (as etiquetas das maiores altas e quedas vivem dentro do canvas WebGL). -->
         <LiquidGlassFilter v-if="rayCardGlass" :id="RAY_CARD_GLASS_ID" v-bind="rayCardGlass" />
@@ -1016,13 +1011,11 @@ onBeforeUnmount(() => {
 /* Com a cena 3D acesa o véu vem desenhado nela: este em CSS, composto em 8 bits por cima do canvas,
    achatava os tons de preto e fazia anéis em volta da luz. Fica só para o fallback. */
 .is-scene-ready .landing-veil { opacity: 0; }
-/* Durante o loading em ASCII: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e
-   o canvas da cena acende de uma vez quando o prisma começa a nascer do anel (antes de a linha
-   acender nenhum glifo aparece). O anel em CSS apaga junto (spinnerOpacity). */
+/* Durante o loading: o véu (que em cima do fundo liso vira faixas de preto) fica apagado e o canvas da
+   cena acende de uma vez no clarão do encaixe, antes de o primeiro glifo aparecer. */
 .is-loader-active .landing-veil { opacity: 0; transition: none; }
 .is-loader-pending .landing-stage :deep(.prism-scene[data-ready]) { opacity: 0; }
 .is-loader-assembling .landing-stage :deep(.prism-scene) { transition: none; }
-.is-loader-assembling .ascii-spinner { transition: none; }
 
 .landing-topbar {
   position: fixed;

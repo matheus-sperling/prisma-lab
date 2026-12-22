@@ -381,6 +381,7 @@ export class CandleFabric {
     gl.uniform2f(u.uResolution, this.canvas.width, this.canvas.height)
     gl.uniform1f(u.uCssHeight, this.cssHeight || innerHeight)
     gl.uniform1f(u.uTime, this.time)
+    gl.uniform1i(u.uLoopUnit, 1)
     gl.uniform2f(u.uLight, this.light.x, this.light.y)
     gl.uniform3f(u.uCursor, this.cursor.x, this.cursor.y, this.isReducedMotion ? 0 : this.glow)
     gl.uniform2f(u.uCursorVelocity, this.isReducedMotion ? 0 : this.cursorVelocity.x, this.isReducedMotion ? 0 : this.cursorVelocity.y)

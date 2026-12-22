@@ -2,7 +2,7 @@
 // cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
-import { ASSEMBLE_TIMING, LOADER_CELL_PX, LOADER_CENTER_DROP_RATIO, LOADER_RING_DASH_RATIO, LOADER_RING_INK, LOADER_RING_STROKE_PX, getRingSpinTotal } from '../ascii-loader'
+import { LOADER_FILL_TIMING } from '../prism-loader'
 import { BEAM_LENGTH, BEAM_PULSE_BLOCK, BEAM_PULSE_SPEED, CANDLE_SLOTS } from './model'
 import {
   RULE_DATA_SAMPLES,
@@ -192,18 +192,9 @@ uniform vec4 uRuleFlashOrigin;
 // Centro (xy) e meia largura/altura (zw) das cápsulas de VENDA e COMPRA, em px do buffer.
 uniform vec4 uRuleSellLabel;
 uniform vec4 uRuleBuyLabel;
-// Nascimento do prisma a partir do loading em ASCII: x = progresso (1 = cada glifo em casa),
-// y = raio do círculo e z = quanto o centro do círculo fica abaixo do meio da tela, em px do buffer,
-// e w = cabeça do anel do loading (em voltas a partir do topo) no começo da transformação.
-uniform vec4 uAssemble;
-// Célula do anel em CSS (LOADER_CELL_PX), em px do buffer: a da cena muda com a qualidade.
-uniform float uRingCell;
-// Traços por fio do anel nesta tela (getRingGlyphCount).
-uniform float uRingGlyphCount;
-// 1 enquanto o glifo é um traço do anel do loading: em arco na direção exata da volta, sem a grade de 45°.
-varying float vRingStroke;
-// Arco do traço, em px do buffer: raio, meio-comprimento, meia espessura e lado do sprite.
-varying vec4 vRingArc;
+// Nascimento do prisma a partir das três peças do loading: x = progresso (1 = tudo aceso), y = altura
+// da silhueta e z = quanto o centro dela fica abaixo do meio da tela, em px do buffer.
+uniform vec3 uAssemble;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -213,47 +204,13 @@ varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
-const vec3 RING_INK = vec3(${LOADER_RING_INK.map(glslFloat).join(', ')});
-const float RING_DASH_RATIO = ${glslFloat(LOADER_RING_DASH_RATIO)};
-const float RING_STROKE_RATIO = ${glslFloat(LOADER_RING_STROKE_PX / LOADER_CELL_PX)};
-const float CENTER_DROP_RATIO = ${glslFloat(LOADER_CENTER_DROP_RATIO)};
-const float RING_SPIN_TOTAL = ${glslFloat(getRingSpinTotal())};
-const float ASSEMBLE_RING_IN = ${glslFloat(ASSEMBLE_TIMING.ringIn)};
-const float ASSEMBLE_MORPH_START = ${glslFloat(ASSEMBLE_TIMING.morphStart)};
-const float ASSEMBLE_MORPH_LENGTH = ${glslFloat(ASSEMBLE_TIMING.morphLength)};
-const float ASSEMBLE_FILL_START = ${glslFloat(ASSEMBLE_TIMING.fillStart)};
-const float ASSEMBLE_FILL_SPREAD = ${glslFloat(ASSEMBLE_TIMING.fillSpread)};
-const float ASSEMBLE_FILL_FADE = ${glslFloat(ASSEMBLE_TIMING.fillFade)};
+const float FILL_SPREAD = ${glslFloat(LOADER_FILL_TIMING.spread)};
+const float FILL_FADE = ${glslFloat(LOADER_FILL_TIMING.fade)};
 const float RULE_PRICE_MIN = ${glslFloat(RULE_PRICE_MIN_V)};
 const float RULE_PRICE_SPAN = ${glslFloat(RULE_PRICE_MAX_V - RULE_PRICE_MIN_V)};
 const float RULE_RSI_MIN = ${glslFloat(RULE_RSI_MIN_V)};
 const float RULE_RSI_SPAN = ${glslFloat(RULE_RSI_MAX_V - RULE_RSI_MIN_V)};
 float getLuminance(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
-// Distância do centro até a borda da face na direção dada (px do buffer). A face é convexa e o
-// centro fica dentro dela, então a busca binária no raio basta.
-bool isInsidePrism(vec2 point) { return texture2D(uPrism, point / uResolution).a >= 0.02; }
-float getBorderRadius(vec2 center, vec2 direction, float maxRadius) {
-  float inside = 0.0;
-  float outside = maxRadius;
-  for (int index = 0; index < 10; index++) {
-    float radius = (inside + outside) * 0.5;
-    if (isInsidePrism(center + direction * radius)) inside = radius;
-    else outside = radius;
-  }
-  return inside;
-}
-// Menor alfa da face entre as quatro células a esta distância: perto de zero, alguma já fica fora.
-float getMinNeighborAlpha(vec2 cellUv, vec2 offset) {
-  return min(
-    min(texture2D(uPrism, cellUv + vec2(offset.x, 0.0)).a, texture2D(uPrism, cellUv - vec2(offset.x, 0.0)).a),
-    min(texture2D(uPrism, cellUv + vec2(0.0, offset.y)).a, texture2D(uPrism, cellUv - vec2(0.0, offset.y)).a));
-}
-// Fio do contorno em que a célula está: 1 na borda da face, 2 na célula seguinte, 0 no miolo e fora.
-float getEdgeStrand(vec2 cellUv, vec2 texel) {
-  if (texture2D(uPrism, cellUv).a < 0.02) return 0.0;
-  if (getMinNeighborAlpha(cellUv, texel) < 0.02) return 1.0;
-  return getMinNeighborAlpha(cellUv, texel * 2.0) <= 0.02 ? 2.0 : 0.0;
-}
 // Opacidade de um sinal do replay: nasce quando o cursor cruza a barra e some no fim do ciclo.
 float getSignalShown(float age) { return age < 0.0 ? 0.0 : smoothstep(0.0, 0.18, age) * uRulePlayback.w; }
 // Estouro de faíscas em volta da palavra do sinal: raios que disparam do contorno da cápsula, um anel
@@ -307,103 +264,27 @@ void main() {
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
 
-  // Loading da abertura, em três tempos (frações do progresso uAssemble.x):
-  // 1. a faixa do contorno acende como uma linha fina no anel do loading, igual ao anel em CSS que
-  //    apaga por cima: mesmo raio, mesma velocidade, cabeça acesa no mesmo lugar e cauda atrás;
-  // 2. a linha se deforma toda junta até o contorno do triângulo (o círculo é o inscrito, então
-  //    ninguém sai da face), freando o giro até parar na casa, e o brilho da cauda se iguala;
-  // 3. o miolo acende numa onda da borda até o centro, e a linha vira o cromo da face.
-  vec2 assembleOffset = vec2(0.0);
-  vRingStroke = 0.0;
-  vRingArc = vec4(1.0, 0.0, 0.0, uCell);
+  // Abertura: as três peças do loading encaixaram e sobrou o vão do meio, um triângulo de cabeça para
+  // baixo. Ele acende de uma vez e cresce até as pontas, com a frente mais clara.
   if (uAssemble.x < 0.999) {
-    // Centro do círculo inscrito do triângulo (no buffer o y cresce para cima).
-    vec2 center = uResolution * 0.5 - vec2(0.0, uAssemble.z);
-    vec2 fromCenter = home - center;
-    float homeRadius = length(fromCenter);
-    vec2 direction = homeRadius > 0.001 ? fromCenter / homeRadius : vec2(0.0, 1.0);
-    float borderRadius = max(getBorderRadius(center, direction, uAssemble.z / CENTER_DROP_RATIO), uCell);
-    // 0 na borda, 1 no centro.
-    float depth = clamp(1.0 - homeRadius / borderRadius, 0.0, 1.0);
-    bool isEdge = getEdgeStrand(homeUv, texel) > 0.0;
-    if (isEdge && uAssemble.x < ASSEMBLE_FILL_START) {
-      // A faixa do contorno guarda a espessura relativa: no círculo fica tão fina quanto na borda.
-      float morph = clamp((uAssemble.x - ASSEMBLE_MORPH_START) / ASSEMBLE_MORPH_LENGTH, 0.0, 1.0);
-      morph = morph < 0.5 ? 4.0 * morph * morph * morph : 1.0 - pow(-2.0 * morph + 2.0, 3.0) * 0.5;
-      // Giro que ainda falta até a casa (getRingSpin em ascii-loader.ts): a linha anda no sentido
-      // horário, freando por igual até parar no fim da deformação.
-      float spinEnd = ASSEMBLE_MORPH_START + ASSEMBLE_MORPH_LENGTH;
-      float spinProgress = clamp(uAssemble.x / spinEnd, 0.0, 1.0);
-      float spinLeft = RING_SPIN_TOTAL * (1.0 - spinProgress) * (1.0 - spinProgress);
-      float homeAngle = atan(direction.x, direction.y);
-      float angle = homeAngle - spinLeft;
-      // No anel, o glifo cai numa das casas do anel em CSS (composeRingDashMask): igualmente espaçadas
-      // na volta, em dois fios (a faixa de fora do contorno no de fora). Ao se esticar, a linha segue
-      // lisa (as casas se soltam logo no começo) e só no fim cai na grade dos glifos da face.
-      float slotStep = 6.28318 / uRingGlyphCount;
-      float slotAngle = floor(angle / slotStep + 0.5) * slotStep;
-      float strand = getEdgeStrand(homeUv, texel);
-      float strandRadius = uAssemble.y - (strand - 1.0) * uRingCell;
-      // Mais de um glifo do contorno cai na mesma casa, e empilhados eles engrossariam o traço. Só
-      // desenha o mais perto do meio dela, comparado com os vizinhos do mesmo fio.
-      float slotDistance = abs(angle - slotAngle);
-      float slotShare = 1.0;
-      for (int row = -1; row <= 1; row++) {
-        for (int column = -1; column <= 1; column++) {
-          if (row == 0 && column == 0) continue;
-          vec2 neighborStep = vec2(float(column), float(row));
-          if (getEdgeStrand(homeUv + neighborStep * texel, texel) != strand) continue;
-          vec2 neighbor = fromCenter + neighborStep * uCell;
-          float neighborAngle = atan(neighbor.x, neighbor.y) - homeAngle;
-          neighborAngle -= 6.28318 * floor(neighborAngle / 6.28318 + 0.5);
-          if (abs(angle + neighborAngle - slotAngle) < slotDistance) slotShare = 0.0;
-        }
-      }
-      float release = smoothstep(0.0, 0.25, morph);
-      float lineAngle = mix(slotAngle, angle, release);
-      vec2 spun = vec2(sin(lineAngle), cos(lineAngle));
-      vec2 linePoint = center + spun * mix(strandRadius, homeRadius, morph);
-      vec2 gridPoint = (floor(linePoint / uCell) + 0.5) * uCell;
-      vRingStroke = 1.0 - smoothstep(0.8, 1.0, morph);
-      // O traço sai com as medidas do anel em CSS e, ao se soltar da casa, vira o traço reto da célula.
-      float strokeHalf = mix(uRingCell * RING_STROKE_RATIO * 0.5, uCell * 0.0715, release);
-      // As pontas são redondas e passam do arco pela meia espessura.
-      float dashHalf = mix(strandRadius * slotStep * RING_DASH_RATIO * 0.5 - strokeHalf, uCell * 0.36, release);
-      vRingArc = vec4(strandRadius / max(1.0 - release, 0.01), dashHalf, strokeHalf, max(uCell, (dashHalf + strokeHalf + 1.5) * 2.0));
-      assembleOffset = mix(gridPoint, linePoint, vRingStroke) - home;
-      // Cauda do loading: a cabeça sai de onde estava (uAssemble.w) e gira junto com a linha; o brilho
-      // de cada casa cai pela cauda como no anel em CSS (getRingWeight e getRingOpacity) e se iguala
-      // ao longo da deformação.
-      float head = uAssemble.w + (RING_SPIN_TOTAL - spinLeft) / 6.28318;
-      float behind = fract(head - slotAngle / 6.28318);
-      float tail = pow(1.0 - behind, 1.6);
-      float weight = mix(tail, 1.0, morph);
-      // Linha: o traço segue a volta, num tom só, sem os reflexos da face.
-      vFlow = vec2(-spun.y, spun.x);
-      vBrightness = 0.55;
-      vEnergy = 0.6;
-      vLevel = 0.3 + 0.9 * weight;
-      vInk = RING_INK;
-      vAlpha = smoothstep(0.0, ASSEMBLE_RING_IN, uAssemble.x) * mix(0.25, 1.0, weight);
-      vAlpha *= mix(slotShare, 1.0, release);
+    // Centro do triângulo (no buffer o y cresce para cima).
+    vec2 fromCenter = (home - uResolution * 0.5 + vec2(0.0, uAssemble.z)) / uAssemble.y;
+    // Avanço na direção da ponta mais próxima: 1/6 na borda do vão e 2/3 na ponta.
+    float reach = max(fromCenter.y, abs(fromCenter.x) * 0.8660254 - fromCenter.y * 0.5);
+    float delay = clamp((reach - 0.1666667) * 2.0, 0.0, 1.0) * FILL_SPREAD;
+    float fill = clamp((uAssemble.x - delay) / FILL_FADE, 0.0, 1.0);
+    if (fill <= 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
     }
-    else if (isEdge) {
-      // A linha do contorno passa para o cromo da face aos poucos, junto com a onda do miolo.
-      float settle = smoothstep(ASSEMBLE_FILL_START, ASSEMBLE_FILL_START + ASSEMBLE_FILL_SPREAD, uAssemble.x);
-      vBrightness = mix(0.55, vBrightness, settle);
-      vEnergy = mix(0.6, vEnergy, settle);
-      vLevel = mix(1.2, vLevel, settle);
-      vInk = mix(RING_INK, vInk, settle);
-    }
-    else {
-      float fill = smoothstep(0.0, ASSEMBLE_FILL_FADE, uAssemble.x - (ASSEMBLE_FILL_START + depth * ASSEMBLE_FILL_SPREAD));
-      if (fill <= 0.0) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        gl_PointSize = 0.0;
-        return;
-      }
-      vAlpha *= fill;
-    }
+    float glow = (1.0 - fill) * (1.0 - fill);
+    vAlpha *= min(1.0, fill * 2.5);
+    // Na frente da onda o glifo é um traço cheio, e não o ponto apagado das sombras do cromo.
+    vEnergy = max(vEnergy, glow);
+    vBrightness = max(vBrightness, glow);
+    vLevel += glow * 1.6;
+    vInk = mix(vInk, vec3(1.0), glow);
   }
 
   float stageStrength = uRulePulse.w;
@@ -708,11 +589,9 @@ void main() {
     }
   }
 
-  vec2 screen = home + state.xy * (1.0 - chartHold) + tremor + assembleOffset;
+  vec2 screen = home + state.xy * (1.0 - chartHold) + tremor;
   gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
-  // O traço do anel pode passar da célula numa tela grande.
-  if (vRingStroke > 0.5) gl_PointSize = vRingArc.w;
 }
 `
 
@@ -727,27 +606,11 @@ varying float vAlpha;
 varying float vScatter;
 varying vec3 vInk;
 varying float vLevel;
-varying float vRingStroke;
-varying vec4 vRingArc;
 ${GLSL_GLYPH}
-// Distância até um arco que passa pela origem na direção tangent, com o centro da volta do outro
-// lado de outward.
-float arcDistance(vec2 point, vec2 tangent, vec2 outward, float radius, float halfLength) {
-  float along = dot(point, tangent);
-  float across = dot(point, outward);
-  float angle = clamp(atan(along, radius + across), -halfLength / radius, halfLength / radius);
-  return length(vec2(along - radius * sin(angle), across + radius * (1.0 - cos(angle))));
-}
 void main() {
   vec2 cellPoint = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
   // O glifo empurrado continua o mesmo caractere (o da sua casa): só voa e acende.
   float coverage = glyphCoverage(cellPoint, vBrightness, vEnergy, vFlow, 1.2 / uCell);
-  // Traço do anel do loading: um arco do próprio círculo (o anel fica redondo).
-  if (vRingStroke > 0.5) {
-    vec2 tangent = normalize(vFlow);
-    float edge = arcDistance(cellPoint * vRingArc.w, tangent, vec2(tangent.y, -tangent.x), vRingArc.x, vRingArc.y);
-    coverage = clamp(vRingArc.z + 0.5 - edge, 0.0, 1.0);
-  }
   float level = vLevel * (1.0 + 0.35 * uHighlight);
   float alpha = coverage * vAlpha;
   if (alpha < 0.01) discard;

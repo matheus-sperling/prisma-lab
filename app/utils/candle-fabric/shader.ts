@@ -33,7 +33,7 @@ float noise1(float x, float s) {
 float fbm(vec2 p) {
   float v = 0., a = .5;
   mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
-  for (int i = 0; i < 4; i++) { v += a * noise(p); p = m * p; a *= .5; }
+  for (int i = 0; i < 4 * uLoopUnit; i++) { v += a * noise(p); p = m * p; a *= .5; }
   return v;
 }
 const float ROT_C = .82, ROT_S = .57;
@@ -125,6 +125,7 @@ uniform vec4 uCard;           // cartão sobre o pano: centro.xy, meia-largura, 
 uniform vec2 uCardState;      // presença, mouse em cima (0..1)
 uniform vec4 uRipples;        // idade de cada onda do cartão em segundos (<0: vaga livre)
 uniform float uShockwaveRing;     // qual das ondas é a de choque (-1: nenhuma)
+uniform int uLoopUnit;        // sempre 1: com o limite dos laços vindo de fora, o driver não os desenrola e compila bem mais rápido
 uniform float uReveal;        // segundos desde a revelação da cor (<0: tudo preto)
 uniform float uShockwave;         // onda de choque do "Continuar com Google" (0..1, decai em ~1,2 s)
 out vec4 fragColor;
@@ -194,7 +195,7 @@ void main() {
   h -= trough * depth;
   gp += outward * trough * depth / falloff;
   float shockwave = 0.;
-  for (int r = 0; r < 4; r++) {
+  for (int r = 0; r < 4 * uLoopUnit; r++) {
     float age = uRipples[r];
     if (age < 0.) continue;
     // Na onda de choque a frente corre mais rápido e sobe mais alto. A curva do choque cai devagar
@@ -318,25 +319,24 @@ void main() {
     vec2 home = floor(p / cell);
     // Uma só deformação para a lente inteira: o glifo de cada célula não racha entre duas cores.
     vec2 lensWarp = .32 * deform(uCursor.xy, t);
-    for (int j = -1; j <= 1; j++) {
-      for (int k = -1; k <= 1; k++) {
-        vec2 center = (home + vec2(float(k), float(j)) + .5) * cell;
-        vec2 fromCursor = center - uCursor.xy;
-        float reach = length(fromCursor);
-        float pull = exp(-reach * reach / (.3 * lensRadius * lensRadius));
-        vec2 away = fromCursor / max(reach, 1e-5);
-        // Deslocamento de no máximo ~1 célula, para bastar olhar as 8 vizinhas.
-        vec2 offset = cell * pull * (.5 * away + .45 * flowVelocity);
-        float energy = clamp(pull * (.55 + 1.1 * motion), 0., 1.);
-        float edge = 1. - smoothstep(.7 * lensRadius, 1.1 * lensRadius, reach);
-        vec2 cq = center + lensWarp;
-        vec4 chart = sampleChart(vec2(dot(cq, AXIS), dot(cq, NORMAL)), t, uCssHeight);
-        vec2 flow = offset + 1e-5 * away;
-        float coverage = glyphCoverage((p - center - offset) / cell, chart.a, energy, flow, aa) * edge;
-        vec3 ink = mix(vec3(.42, .45, .5) * (.5 + .5 * lit), chart.rgb * 1.5, chart.a);
-        ink = mix(ink, mix(vec3(1.), ink, .55), smoothstep(.42, .9, energy));
-        glyphs = max(glyphs, ink * coverage);
-      }
+    // A célula e as 8 vizinhas.
+    for (int n = 0; n < 9 * uLoopUnit; n++) {
+      vec2 center = (home + vec2(float(n % 3 - 1), float(n / 3 - 1)) + .5) * cell;
+      vec2 fromCursor = center - uCursor.xy;
+      float reach = length(fromCursor);
+      float pull = exp(-reach * reach / (.3 * lensRadius * lensRadius));
+      vec2 away = fromCursor / max(reach, 1e-5);
+      // Deslocamento de no máximo ~1 célula, para bastar olhar as 8 vizinhas.
+      vec2 offset = cell * pull * (.5 * away + .45 * flowVelocity);
+      float energy = clamp(pull * (.55 + 1.1 * motion), 0., 1.);
+      float edge = 1. - smoothstep(.7 * lensRadius, 1.1 * lensRadius, reach);
+      vec2 cq = center + lensWarp;
+      vec4 chart = sampleChart(vec2(dot(cq, AXIS), dot(cq, NORMAL)), t, uCssHeight);
+      vec2 flow = offset + 1e-5 * away;
+      float coverage = glyphCoverage((p - center - offset) / cell, chart.a, energy, flow, aa) * edge;
+      vec3 ink = mix(vec3(.42, .45, .5) * (.5 + .5 * lit), chart.rgb * 1.5, chart.a);
+      ink = mix(ink, mix(vec3(1.), ink, .55), smoothstep(.42, .9, energy));
+      glyphs = max(glyphs, ink * coverage);
     }
     float lensMask = lensStrength * (1. - smoothstep(.8 * lensRadius, 1.2 * lensRadius, length(toCursor)));
     // O brilho dos glifos cai com a intensidade ao quadrado: no app (tecido apagado) os pontos ficam
@@ -353,4 +353,4 @@ void main() {
   fragColor = vec4(max(color, 0.), 1.);
 }`
 
-export const UNIFORM_NAMES = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpotlight', 'uCursor', 'uCursorVelocity', 'uCard', 'uCardState', 'uRipples', 'uShockwaveRing', 'uShockwave', 'uReveal'] as const
+export const UNIFORM_NAMES = ['uResolution', 'uCssHeight', 'uTime', 'uLight', 'uIntensity', 'uSpotlight', 'uCursor', 'uCursorVelocity', 'uCard', 'uCardState', 'uRipples', 'uShockwaveRing', 'uShockwave', 'uReveal', 'uLoopUnit'] as const

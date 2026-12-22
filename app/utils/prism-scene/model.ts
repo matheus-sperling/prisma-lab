@@ -13,6 +13,8 @@ export const STOP_COUNT = 7
 /** Prisma triangular: lado do triângulo (plano xy) e profundidade (eixo z), centrado na origem. */
 export const PRISM_SIDE = 3
 export const PRISM_DEPTH = 2.4
+/** Quanto o chanfro das arestas avança para fora do triângulo e para dentro da profundidade. */
+export const PRISM_BEVEL = 0.1
 export const PRISM_HEIGHT = PRISM_SIDE * Math.sqrt(3) / 2
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -381,7 +383,7 @@ export interface ScreenCorner { x: number; y: number }
 
 /**
  * Cantos da face da frente do prisma na tela da abertura (intro 0), em px CSS com y para baixo:
- * [ápice, base esquerda, base direita]. Conta pura, sem three.js, para o loading em ASCII saber
+ * [ápice, base esquerda, base direita]. Conta pura, sem three.js, para o loading da abertura saber
  * onde o prisma vai acender antes de a cena carregar. A câmera da abertura olha reto para -z.
  */
 export function projectIntroFaceCorners(width: number, height: number): [ScreenCorner, ScreenCorner, ScreenCorner] {

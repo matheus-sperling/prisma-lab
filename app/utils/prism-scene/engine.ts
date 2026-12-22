@@ -20,7 +20,7 @@ import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModif
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_BEVEL, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_ANCHORS, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
@@ -45,7 +45,8 @@ import {
   type AsciiStageRect, type RulePlaybackFrame, type ScreenPoint, type StageLabelSpec, type StageRevealPatch, type StageRevealState,
   type TestLensAsciiData, type TestLensPlaybackFrame, type TestLiveMarketSnapshot,
 } from './stage-ascii'
-import { LOADER_CELL_PX, LOADER_CENTER_DROP_RATIO, LOADER_RADIUS_RATIO, LOADER_RING_GLYPH_COUNT, getIntroTriangleHeight, getRingGlyphCount } from '../ascii-loader'
+import { LOADER_CENTER_DROP_RATIO, LOADER_SILHOUETTE_SCALE, createWarmup, getIntroTriangleHeight } from '../prism-loader'
+import { waitForProgramLink } from '../shader-program'
 
 /** Replay parado antes da GSAP liberar: gráfico inteiro aceso, sem sinais. */
 const IDLE_RULE_PLAYBACK: Readonly<RulePlaybackFrame> = { headU: 1, fade: 1, sellAge: -1, buyAge: -1, cycleIndex: -1 }
@@ -269,9 +270,8 @@ export class PrismScene {
   private lights: { material: ShaderMaterial; intensity: number }[] = []
   /** Abertura: 0 = prisma de frente no centro, sem luz; 1 = a cena da rolagem (ver setIntro). */
   private intro = 1
-  /** Nascimento do prisma a partir do loading em ASCII (1 = pronto) e a cabeça do loading no começo dele. */
+  /** O cromo que se espalha quando as peças do loading encaixam (0 = nada aceso, 1 = prisma inteiro). */
   private assemble = 1
-  private assembleStartHead = 0
   private rays = getRayLayout(PORTFOLIO.length, RAY_SPREAD, RAY_BASE_ANGLE)
   /** Distância 3D fixa de cada moeda ao longo do seu raio, calculada uma única vez (nunca se re-empacota). */
   private readonly rayAnchorDistances = composeFixedRayAnchors(this.rays)
@@ -357,6 +357,9 @@ export class PrismScene {
   private frame = 0
   /** Os shaders já compilaram: antes disso o primeiro quadro travaria a página. */
   private isCompiled = false
+  /** Já desenhou aquecida e avisou a página (ver createWarmup). */
+  private isReady = false
+  private isWarm = createWarmup()
   private startTime = performance.now()
   private lastFrameTime = 0
   private frameTimes: number[] = []
@@ -383,6 +386,9 @@ export class PrismScene {
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.05
+    // Perguntar pelos erros de cada shader segura a página até ele compilar: compileShaders confere
+    // todos juntos no fim.
+    this.renderer.debug.checkShaderErrors = import.meta.dev
     this.renderer.setClearColor(0x07080a, 1)
     this.applyPixelRatio()
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost)
@@ -521,7 +527,7 @@ export class PrismScene {
     shape.lineTo(PRISM_SIDE / 2, -PRISM_HEIGHT / 3)
     shape.lineTo(-PRISM_SIDE / 2, -PRISM_HEIGHT / 3)
     shape.closePath()
-    const bevel = 0.1
+    const bevel = PRISM_BEVEL
     const extruded = new ExtrudeGeometry(shape, { depth: PRISM_DEPTH - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 5, curveSegments: 1 })
     extruded.translate(0, 0, -(PRISM_DEPTH - bevel * 2) / 2)
     const tessellated = new TessellateModifier(0.075, 9).modify(extruded)
@@ -597,9 +603,7 @@ export class PrismScene {
         uRuleFlashOrigin: { value: new Vector4(0, 0, -1, 0) },
         uRuleSellLabel: { value: new Vector4() },
         uRuleBuyLabel: { value: new Vector4() },
-        uAssemble: { value: new Vector4(1, 0, 0, 0) },
-        uRingCell: { value: LOADER_CELL_PX },
-        uRingGlyphCount: { value: LOADER_RING_GLYPH_COUNT.regular },
+        uAssemble: { value: new Vector3(1, 1, 0) },
       },
       transparent: true,
       depthWrite: false,
@@ -1607,6 +1611,12 @@ export class PrismScene {
     ]
     this.renderer.setRenderTarget(null)
     await Promise.all(compilations)
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    const programs = (this.renderer.info.programs ?? []).map(({ program }) => program as WebGLProgram)
+    // O three só espera onde há compilação paralela, e não olha se deu certo.
+    await Promise.all(programs.map(program => waitForProgramLink(gl, program)))
+    if (this.isDisposed || gl.isContextLost()) return
+    if (programs.some(program => !gl.getProgramParameter(program, gl.LINK_STATUS))) throw new Error('Shader da cena não compilou')
   }
 
   private resize(host: HTMLElement) {
@@ -1684,14 +1694,12 @@ export class PrismScene {
   }
 
   /**
-   * Loading da abertura (0..1): em 0 o contorno do prisma é uma linha no círculo do loading, com a
-   * cabeça acesa em `startHead` (em pontos); ela gira, freia e vira o triângulo, e o miolo acende da
-   * borda ao centro. Em 1 cada glifo está em casa.
+   * O cromo depois que as peças do loading encaixam: em 0 nada aceso (e a cena espera parada); dali o
+   * vão do meio acende e a onda corre até as pontas. Em 1 o prisma está inteiro.
    */
-  setAssemble(assemble: number, startHead: number) {
-    if (assemble === this.assemble && startHead === this.assembleStartHead) return
+  setAssemble(assemble: number) {
+    if (assemble === this.assemble) return
     this.assemble = assemble
-    this.assembleStartHead = startHead
     this.needsRender = true
     this.requestFrame()
   }
@@ -1716,7 +1724,9 @@ export class PrismScene {
   }
 
   private requestFrame() {
-    if (this.isCompiled && !this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
+    // Aquecida, a cena espera parada as peças do loading voarem: a placa de vídeo fica só para elas.
+    const isWaitingLoader = this.isReady && this.assemble === 0
+    if (this.isCompiled && !isWaitingLoader && !this.frame && this.isVisible && !this.isPaused) this.frame = requestAnimationFrame(this.render)
   }
 
   private render = (now: number) => {
@@ -1769,13 +1779,10 @@ export class PrismScene {
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
     const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
-    this.asciiParticles.uniforms.uRingCell!.value = LOADER_CELL_PX * pixelRatio
-    this.asciiParticles.uniforms.uRingGlyphCount!.value = getRingGlyphCount(this.cssSize.x, this.cssSize.y)
     this.asciiParticles.uniforms.uAssemble!.value.set(
       this.assemble,
-      triangleHeight * LOADER_RADIUS_RATIO,
+      triangleHeight * LOADER_SILHOUETTE_SCALE,
       triangleHeight * LOADER_CENTER_DROP_RATIO,
-      this.assembleStartHead,
     )
     this.placeExitImpact(lightAmount)
     this.updateStageEngravings(focus, time, deltaSeconds, pixelRatio)
@@ -1801,13 +1808,15 @@ export class PrismScene {
     this.renderer.setClearColor(0x07080a, 1)
     if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
     this.renderer.render(this.scene, this.camera)
-    if (this.canvas.dataset.ready === undefined) {
+    if (!this.isReady && (!isAnimated || this.isWarm(now))) {
+      this.isReady = true
       this.canvas.dataset.ready = ''
       this.onReady()
     }
     this.reportMarks()
     this.needsRender = false
-    if (isAnimated) this.measure(now)
+    // A abertura não conta: os quadros atrasados pelos shaders derrubariam a qualidade à toa.
+    if (isAnimated && this.assemble === 1 && this.isReady) this.measure(now)
     if (isAnimated) this.requestFrame()
   }
 
