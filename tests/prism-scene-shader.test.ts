@@ -102,6 +102,37 @@ describe('prisma em ASCII que o cursor sopra', () => {
   })
 })
 
+describe('gráficos das paradas, que nenhum glifo solto cobre', () => {
+  it.each([
+    ['prisma', ASCII_PARTICLE_VERTEX, 'vAlpha'],
+    ['leque', SPECTRUM_PARTICLE_VERTEX, 'vLevel'],
+    ['feixe', BEAM_CELL_VERTEX, 'vLight'],
+  ])('o glifo do %s se apaga onde cai sobre um gráfico ou rótulo, e não só onde mora', (_layer, source, light) => {
+    expect(getUniforms(source)).toEqual(expect.arrayContaining(['uLabelMask', 'uRuleRect', 'uRulePulse', 'uTestRect', 'uTestMetrics']))
+    const screenIndex = source.indexOf('vec2 screen = home')
+    const clearIndex = source.indexOf(`${light} *= landingClear;`)
+    expect(screenIndex).toBeGreaterThan(0)
+    expect(source.indexOf('float landingClear = getLandingClear(home, screen);')).toBeGreaterThan(screenIndex)
+    expect(clearIndex).toBeGreaterThan(screenIndex)
+    expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+  })
+})
+
+describe('glifos do próprio gráfico', () => {
+  it.each([
+    ['#prisma', ASCII_PARTICLE_VERTEX, 'chartHold = inHorizontal * inVertical * smoothstep(0.0, 0.4, stageStrength);'],
+    ['#teste', SPECTRUM_PARTICLE_VERTEX, 'chartHold = inRectClear * smoothstep(0.0, 0.4, testStrength);'],
+  ])('os de %s param assim que a janela fecha, para não se apagarem como intrusos', (_stop, source, hold) => {
+    expect(source).toContain(hold)
+  })
+})
+
+describe('faíscas de COMPRA e VENDA', () => {
+  it('acendem só nas células vazias, sem apagar as curvas do gráfico', () => {
+    expect(ASCII_PARTICLE_VERTEX).toContain('if (!hasMark && max(sellSpark, buySpark) > 0.02)')
+  })
+})
+
 describe('leque do espectro em ASCII colorido', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
     expect(getUniforms(SPECTRUM_PARTICLE_VERTEX)).toEqual(expect.arrayContaining([

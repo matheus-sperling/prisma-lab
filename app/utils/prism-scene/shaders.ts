@@ -44,6 +44,28 @@ float fbm(vec2 p) {
 }
 `
 
+/**
+ * Quanto um glifo fora de casa continua aceso no ponto em que caiu (0..1). As janelas dos gráficos
+ * (#prisma e #teste) e as cápsulas dos rótulos são só deles: o glifo soprado pelo cursor ou
+ * arremessado por um sinal se apaga ao entrar nelas e reacende ao sair. Quem está em casa não muda.
+ * Pede os uniforms uCell, uResolution, uLabelMask, uRuleRect, uRulePulse, uTestRect e uTestMetrics.
+ */
+const LANDING_CLEAR = /* glsl */ `
+float getWindowCover(vec2 point, vec4 rect, float strength) {
+  if (strength < 0.001 || rect.z <= 1.0 || rect.w <= 1.0) return 0.0;
+  vec2 outside = max(rect.xy - point, point - rect.xy - rect.zw) / uCell;
+  return (1.0 - smoothstep(1.0, 3.0, max(outside.x, outside.y))) * smoothstep(0.0, 0.4, strength);
+}
+float getLandingClear(vec2 home, vec2 landing) {
+  float moved = smoothstep(0.25, 1.0, length(landing - home) / uCell);
+  float chartStrength = max(uRulePulse.w, uTestMetrics.z);
+  if (moved <= 0.0 || chartStrength < 0.001) return 1.0;
+  float labelCover = clamp(texture2D(uLabelMask, landing / uResolution).r, 0.0, 1.0) * smoothstep(0.0, 0.4, chartStrength);
+  float windowCover = max(getWindowCover(landing, uRuleRect, uRulePulse.w), getWindowCover(landing, uTestRect, uTestMetrics.z));
+  return 1.0 - moved * max(labelCover, windowCover);
+}
+`
+
 /** Plano em tela cheia (véu e simulação do sopro). */
 export const BACKDROP_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -200,6 +222,9 @@ uniform vec4 uLightClear;
 // Luz do leque e o ganho dela: onde ela passa na frente do metal, o cromo também escurece.
 uniform sampler2D uSpectrum;
 uniform float uSpectrumGain;
+// Janelas dos gráficos das paradas, onde nenhum glifo solto entra (ver LANDING_CLEAR).
+uniform vec4 uTestRect;
+uniform vec4 uTestMetrics;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -208,6 +233,7 @@ varying float vScatter;
 varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
+${LANDING_CLEAR}
 const float RULE_SAMPLES = ${glslFloat(RULE_DATA_SAMPLES)};
 const float JOIN_SPREAD = ${glslFloat(LOADER_JOIN.spread)};
 const float JOIN_FADE = ${glslFloat(LOADER_JOIN.fade)};
@@ -309,7 +335,8 @@ void main() {
     float inHorizontal = smoothstep(-cellU * 8.0, cellU * 2.0, local.x) * (1.0 - smoothstep(1.0 - cellU * 2.0, 1.0 + cellU * 8.0, local.x));
     float inVertical = smoothstep(-cellV * 8.0, cellV * 2.0, local.y) * (1.0 - smoothstep(1.0 - cellV * 2.0, 1.0 + cellV * 8.0, local.y));
     float innerMask = inHorizontal * inVertical * stageStrength;
-    chartHold = innerMask;
+    // Segura no mesmo ritmo em que a janela se fecha aos glifos soltos (getWindowCover).
+    chartHold = inHorizontal * inVertical * smoothstep(0.0, 0.4, stageStrength);
 
     // Na faixa em volta da janela o cromo perde o puxão ao verde das altas luzes: prata neutro,
     // para o verde ficar só com os sinais do gráfico (COMPRA, sobrevenda) e não parecer sujeira.
@@ -539,9 +566,10 @@ void main() {
     }
 
     // 9b. Faíscas em volta de VENDA (vermelho) e COMPRA (verde) quando o sinal acende, em traços radiais.
+    // Só nas células vazias: passam por trás das curvas, das miras e dos limiares.
     float sellSpark = getLabelSpark(cellIndex, home, uRuleSellLabel, uRulePlayback.y) * uRuleReveal.w;
     float buySpark = getLabelSpark(cellIndex, home, uRuleBuyLabel, uRulePlayback.z) * uRuleReveal.w;
-    if (max(sellSpark, buySpark) > 0.02) {
+    if (!hasMark && max(sellSpark, buySpark) > 0.02) {
       bool isSellSpark = sellSpark >= buySpark;
       vec4 sparkLabel = isSellSpark ? uRuleSellLabel : uRuleBuyLabel;
       vec2 sparkDirection = normalize((home - sparkLabel.xy) / sparkLabel.zw + vec2(0.0001, 0.0));
@@ -598,7 +626,9 @@ void main() {
   }
 
   vec2 screen = home + state.xy * (1.0 - chartHold) + tremor;
-  gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
+  float landingClear = getLandingClear(home, screen);
+  vAlpha *= landingClear;
+  gl_Position = landingClear < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }
 `
@@ -665,6 +695,9 @@ uniform vec4 uTestLiveCandle;
 uniform vec2 uTestLivePulse;
 uniform vec4 uTestColorState;
 uniform vec4 uTestPointer;
+// Janelas dos gráficos das paradas, onde nenhum glifo solto entra (ver LANDING_CLEAR).
+uniform vec4 uRuleRect;
+uniform vec4 uRulePulse;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -672,6 +705,7 @@ varying vec3 vInk;
 varying float vScatter;
 varying float vLevel;
 ${CELL_HASH}
+${LANDING_CLEAR}
 ${IRIDESCENCE}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
@@ -864,7 +898,7 @@ void main() {
     float inRectY = smoothstep(-cellV * 3.5, cellV * 1.5, testLocal.y) * (1.0 - smoothstep(1.0 - cellV * 1.5, 1.0 + cellV * 3.5, testLocal.y));
     float inRectClear = inRectX * inRectY;
     float outsideRect = 1.0 - inRectClear;
-    chartHold = inRectClear * testStrength;
+    chartHold = inRectClear * smoothstep(0.0, 0.4, testStrength);
 
     // 2. Cor do leque inteiro em volta: dessaturada à esquerda de AGORA; à direita, onda cromática
     // silenciosa começa em 0 quando openEase == 0 e devolve o espectro vivo em openEase == 1.
@@ -1220,7 +1254,9 @@ void main() {
 
   vScatter = rawScatter * (1.0 - chartHold);
   vec2 screen = home + state.xy * (1.0 - chartHold);
-  gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
+  float landingClear = getLandingClear(home, screen);
+  vLevel *= landingClear;
+  gl_Position = landingClear < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }
 `
@@ -1418,6 +1454,12 @@ uniform vec2 uEntryHalfExtent;
 uniform float uImpactWorldRadius;
 uniform float uTime;
 uniform float uIntensity;
+// Janelas dos gráficos das paradas, onde nenhum glifo solto entra (ver LANDING_CLEAR).
+uniform sampler2D uLabelMask;
+uniform vec4 uRuleRect;
+uniform vec4 uRulePulse;
+uniform vec4 uTestRect;
+uniform vec4 uTestMetrics;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -1425,6 +1467,7 @@ varying float vLight;
 varying float vScatter;
 varying vec3 vInk;
 ${CELL_HASH}
+${LANDING_CLEAR}
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
@@ -1612,7 +1655,9 @@ void main() {
   vec4 state = texture2D(uState, (cellIndex + 0.5) / uGrid) * uScatterAmount;
   vScatter = clamp(max(length(state.xy) / (uCell * 4.0), length(state.zw) / (uCell * 60.0)), 0.0, 1.0);
   vec2 screen = home + state.xy;
-  gl_Position = vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
+  float landingClear = getLandingClear(home, screen);
+  vLight *= landingClear;
+  gl_Position = landingClear < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(screen / uResolution * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uCell;
 }
 `

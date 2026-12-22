@@ -665,6 +665,8 @@ export class PrismScene {
     this.spectrumPoints.frustumCulled = false
     this.spectrumPoints.renderOrder = LIGHT_RENDER_ORDER
     this.scene.add(this.spectrumPoints)
+    this.shareChartWindows(this.asciiParticles)
+    this.shareChartWindows(this.spectrumParticles)
     this.glyphMaterials = [this.asciiParticles, this.spectrumParticles]
     this.scatterSimulation = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
@@ -689,6 +691,16 @@ export class PrismScene {
     const quad = new Mesh(this.track(new PlaneGeometry(2, 2)), this.scatterSimulation)
     quad.frustumCulled = false
     this.scatterScene.add(quad)
+  }
+
+  /**
+   * Liga um material de glifos às janelas dos gráficos e à máscara dos rótulos. São os mesmos objetos
+   * de uniform em todas as camadas: quem escreve é só updateStageEngravings.
+   */
+  private shareChartWindows(material: ShaderMaterial) {
+    const { uRuleRect, uRulePulse, uLabelMask } = this.asciiParticles.uniforms
+    const { uTestRect, uTestMetrics } = this.spectrumParticles.uniforms
+    Object.assign(material.uniforms, { uRuleRect, uRulePulse, uLabelMask, uTestRect, uTestMetrics })
   }
 
   /** Lado da célula dos glifos, em px do buffer. */
@@ -831,6 +843,7 @@ export class PrismScene {
       depthWrite: false,
       depthTest: false,
     }))
+    this.shareChartWindows(this.beamGlyphs)
     this.animated.push(this.beamGlyphs)
     this.beamPoints = new Points(this.asciiPoints.geometry, this.beamGlyphs)
     this.beamPoints.frustumCulled = false
