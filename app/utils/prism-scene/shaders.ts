@@ -1,5 +1,5 @@
 // GLSL da cena da landing: o véu do texto, o prisma e o leque do espectro em ASCII (glifos que o
-// cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a).
+// cursor sopra) e o feixe de luz, sobre fundo preto sólido (#07080a). O relevo do fundo está em terrain-shaders.ts.
 // O feixe e o leque são luz atravessando uma névoa: o brilho é modulado por ruído.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 import { LOADER_CROSSFADE, LOADER_FIRST_LANDING_SECONDS, LOADER_JOIN } from '../prism-loader'
@@ -15,7 +15,7 @@ import {
 export const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value))
 
 /** Ruído de valor 2D e fbm de 3 oitavas, do feixe e do leque. */
-const NOISE = /* glsl */ `
+export const NOISE = /* glsl */ `
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p);
@@ -128,7 +128,7 @@ float cellHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.545
 `
 
 /** Paleta da marca (--prism) em cosseno, comum ao leque e ao impacto de saída. */
-const IRIDESCENCE = /* glsl */ `
+export const IRIDESCENCE = /* glsl */ `
 // Paleta da marca (--prism) em cosseno: verde, ciano, azul, lilás, rosa, âmbar e de volta.
 vec3 iridescence(float hue) {
   return 0.62 + 0.38 * cos(6.28318 * (hue + vec3(0.0, 0.3, 0.62)) + vec3(-1.2, -1.2, -1.2));

@@ -255,6 +255,28 @@ export function getCameraPose(progress: number, aspect?: number): CameraPose {
  */
 export const INTRO_CAMERA_POSE: CameraPose = { position: [0, PRISM_HEIGHT / 6, 10], target: [0, PRISM_HEIGHT / 6, 0], fov: 40 }
 
+/** Quanto o relevo do fundo aparece em cada parada: inteiro na abertura, contido onde há texto para ler. */
+const TERRAIN_PRESENCE = [1, 0.45, 0.35, 0.4, 0.35, 0.5, 0]
+
+/** Presença do relevo (0..1) na rolagem 0..1, na mesma transição suave da câmera. */
+export function getTerrainPresence(progress: number): number {
+  const scaled = clampProgress(progress) * (STOP_COUNT - 1)
+  const index = Math.min(STOP_COUNT - 2, Math.floor(scaled))
+  return mix(TERRAIN_PRESENCE[index]!, TERRAIN_PRESENCE[index + 1]!, smoothstep(scaled - index))
+}
+
+/**
+ * Relevo do fundo, em unidades da cena: chão bem abaixo do prisma, ondulação baixa em volta dele (a
+ * câmera passa por cima) e montanhas que só sobem a partir de `peakStart` do centro.
+ */
+export const TERRAIN = { baseY: -5, hillHeight: 2, peakHeight: 12, peakStart: 20, peakEnd: 46 } as const
+
+/** Altura máxima do relevo a `distance` do centro da cena (a mesma conta do shader do relevo). */
+export function getTerrainCeiling(distance: number): number {
+  const rise = smoothstep(clamp((distance - TERRAIN.peakStart) / (TERRAIN.peakEnd - TERRAIN.peakStart), 0, 1))
+  return TERRAIN.baseY + TERRAIN.hillHeight + TERRAIN.peakHeight * rise
+}
+
 /** Ponto a `distance` unidades do ponto de saída, sobre o raio do meio do leque. */
 const pointOnCenterRay = (distance: number): Vector3 => [RAY_EXIT[0] + Math.cos(RAY_BASE_ANGLE) * distance, RAY_EXIT[1] + Math.sin(RAY_BASE_ANGLE) * distance, 0]
 

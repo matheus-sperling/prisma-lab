@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BEAM_ANGLE, BEAM_ENTRY, BEAM_LENGTH, BEAM_START, CAMERA_KEYFRAMES, EXIT_FACE_V_OFFSET, PRISM_COLORS, PRISM_HEIGHT, PRISM_SIDE, RAY_BASE_ANGLE, RAY_EXIT, RAY_EXIT_RATIO, RAY_SPREAD, STOP_COUNT, QUALITY_TIERS,
   getBeamWorldDistance, getFittedFov, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getExitClearAmount, getInitialTier, getNextTier, getPrismColor, getRayLayout,
-  getScatterGrid, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS,
+  getScatterGrid, getTerrainCeiling, getTerrainPresence, getStopAnchor, getStopFromProgress, STOP_ANCHORS, INTRO_CAMERA_POSE, mixCameraPose, PRISM_DEPTH, isInsidePrism, getVisibleSpan, getRayMarket, composeCandleTexels, CANDLE_SLOTS,
   MAX_RAY_LABELS, RAY_FEATURED_HYSTERESIS_PERCENT, composeFixedRayAnchors, type CameraPose, type Vector3,
 } from '../app/utils/prism-scene/model'
 
@@ -718,5 +718,39 @@ describe('âncoras 3D fixas das 40 moedas ao longo dos raios', () => {
 
   it('devolve lista vazia quando não há raios', () => {
     expect(composeFixedRayAnchors([])).toEqual([])
+  })
+})
+
+describe('relevo ao fundo', () => {
+  it('aparece inteiro na abertura, recua nas paradas de leitura e some na porta', () => {
+    expect(getTerrainPresence(0)).toBe(1)
+    for (let stop = 1; stop < STOP_COUNT - 1; stop++) {
+      const presence = getTerrainPresence(stop / (STOP_COUNT - 1))
+      expect(presence).toBeGreaterThan(0)
+      expect(presence).toBeLessThan(0.8)
+    }
+    expect(getTerrainPresence(1)).toBe(0)
+  })
+
+  it('muda sem saltos e segura as pontas', () => {
+    for (let step = 1; step <= 600; step++) {
+      expect(Math.abs(getTerrainPresence(step / 600) - getTerrainPresence((step - 1) / 600))).toBeLessThan(0.02)
+    }
+    expect(getTerrainPresence(-1)).toBe(1)
+    expect(getTerrainPresence(2)).toBe(0)
+  })
+
+  it('fica sempre abaixo da câmera, em todo o percurso e em qualquer tela', () => {
+    for (const aspect of [0.46, 1, 1.78]) {
+      for (let step = 0; step <= 600; step++) {
+        const [x, y, z] = getCameraPose(step / 600, aspect).position
+        expect(y - getTerrainCeiling(Math.hypot(x, z))).toBeGreaterThan(1)
+      }
+    }
+  })
+
+  it('só levanta as montanhas longe do prisma', () => {
+    expect(getTerrainCeiling(0)).toBeLessThan(-PRISM_HEIGHT / 3)
+    expect(getTerrainCeiling(60)).toBeGreaterThan(2)
   })
 })

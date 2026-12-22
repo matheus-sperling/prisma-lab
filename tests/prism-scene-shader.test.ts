@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT } from '../app/utils/prism-scene/chart-shaders'
+import { TERRAIN_FIELD_FRAGMENT, TERRAIN_GLYPH_FRAGMENT } from '../app/utils/prism-scene/terrain-shaders'
 import * as prismShaders from '../app/utils/prism-scene/shaders'
 import {
   ASCII_PARTICLE_FRAGMENT, ASCII_PARTICLE_VERTEX, BACKDROP_VERTEX, BEAM_CELL_FRAGMENT, BEAM_CELL_VERTEX, FAN_FRAGMENT,
@@ -29,7 +30,7 @@ describe('fundo da landing', () => {
   })
 
   it('fica em GLSL 1, como o ShaderMaterial do three espera: sem versão nem saída própria', () => {
-    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT, LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT, CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT]) {
+    for (const source of [BACKDROP_VERTEX, VEIL_FRAGMENT, BEAM_CELL_VERTEX, BEAM_CELL_FRAGMENT, FAN_FRAGMENT, ASCII_PARTICLE_VERTEX, ASCII_PARTICLE_FRAGMENT, SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, SPECTRUM_PARTICLE_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_GLYPH_FRAGMENT, LABEL_MASK_VERTEX, LABEL_MASK_FRAGMENT, CHART_VERTEX, RULE_CHART_FRAGMENT, TEST_CHART_FRAGMENT, TERRAIN_FIELD_FRAGMENT, TERRAIN_GLYPH_FRAGMENT]) {
       expect(source).not.toMatch(/#version|\bout\s+vec4|fwidth/)
     }
   })
@@ -363,5 +364,27 @@ describe('leque iridescente do espectro', () => {
     expect(FAN_FRAGMENT).toContain('atan(')
     expect(FAN_FRAGMENT).toContain('smoothstep(0.0, 0.05, distanceFromExit)')
     expect(FAN_FRAGMENT).not.toMatch(/#version|bout\s+vec4/)
+  })
+})
+
+describe('relevo ao fundo', () => {
+  it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
+    expect(getUniforms(TERRAIN_FIELD_FRAGMENT)).toEqual(expect.arrayContaining(['uCell', 'uResolution', 'uTime', 'uEye', 'uViewProjection', 'uClipToWorld', 'uLoopUnit']))
+    expect(getUniforms(TERRAIN_GLYPH_FRAGMENT)).toEqual(expect.arrayContaining([
+      'uTerrain', 'uGrid', 'uCell', 'uResolution', 'uPresence', 'uPrism', 'uSpectrum', 'uLabelMask', 'uTestRect', 'uTestMetrics', 'uFrom', 'uTo',
+    ]))
+    for (const source of [TERRAIN_FIELD_FRAGMENT, TERRAIN_GLYPH_FRAGMENT]) {
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+  })
+
+  it('nunca chega à energia de + e *, que são do prisma', () => {
+    const limit = Number(TERRAIN_GLYPH_FRAGMENT.match(/const float MAX_ENERGY = ([\d.]+)/)?.[1])
+    expect(limit).toBeGreaterThan(0.42)
+    expect(limit).toBeLessThan(0.78)
+  })
+
+  it('só soma luz dentro dos glifos: entre eles fica o preto da página', () => {
+    expect(TERRAIN_GLYPH_FRAGMENT).toMatch(/gl_FragColor = vec4\(ink \* coverage \* clear \* uPresence, 1\.0\);/)
   })
 })

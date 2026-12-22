@@ -24,7 +24,7 @@ import {
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_ANCHORS, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
-  INTRO_CAMERA_POSE, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getExitClearAmount, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
+  INTRO_CAMERA_POSE, getTerrainPresence, mixCameraPose, getCameraPose, getEntryFaceContact, getEntryFaceVisibility, getExitFaceContact, getExitFaceVisibility, getExitClearAmount, getFittedFov, getInitialTier, getNextTier, getRayLayout, getScatterGrid, getStopAnchor, getVisibleSpan,
   CANDLE_SLOTS, composeCandleTexels, composeFixedRayAnchors, getRayMarket,
   type CandleInput, type QualityTier, type RayLabelTier, type RayMarket,
 } from './model'
@@ -73,6 +73,7 @@ import {
   LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
+import { TERRAIN_FIELD_FRAGMENT, TERRAIN_GLYPH_FRAGMENT } from './terrain-shaders'
 
 /** Busca do trecho de cada raio na frente da câmera, em unidades da cena a partir da saída. */
 const RAY_SCAN_START = 1.5
@@ -100,7 +101,8 @@ const MARKET_FADE_OUT_STOP = 3.30
 const MARKET_FADE_STOPS = 0.28
 const FRAME_SAMPLE = 90
 const FAN_SEGMENTS = 96
-/** Ordem de desenho: prisma -> luz do feixe e do leque -> gráficos das paradas -> etiquetas luminosas no leque -> véu do texto. */
+/** Ordem de desenho: relevo do fundo -> prisma -> luz do feixe e do leque -> gráficos das paradas -> etiquetas luminosas no leque -> véu do texto. */
+const TERRAIN_RENDER_ORDER = -1
 const PRISM_RENDER_ORDER = 0
 const LIGHT_RENDER_ORDER = 1
 const CHART_RENDER_ORDER = 1.5
@@ -212,6 +214,11 @@ export class PrismScene {
   private spectrumDepth!: Mesh
   private spectrumParticles!: ShaderMaterial
   private spectrumPoints!: Points
+  /** Relevo do fundo: um pixel por célula da grade, calculado nesta cena; os glifos leem da textura. */
+  private terrainScene = new Scene()
+  private terrainTarget = new WebGLRenderTarget(1, 1, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false })
+  private terrainField!: ShaderMaterial
+  private terrainGlyphs!: Mesh<PlaneGeometry, ShaderMaterial>
   /** Camadas que compartilham a grade de glifos e o sopro do cursor (prisma, leque, feixe e etiquetas). */
   private glyphMaterials: ShaderMaterial[] = []
   /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
@@ -440,6 +447,7 @@ export class PrismScene {
     this.buildBeam()
     this.buildRays()
     this.buildRayLabels()
+    this.buildTerrain()
     this.buildVeil()
   }
 
@@ -493,6 +501,78 @@ export class PrismScene {
     pmrem.dispose()
     for (const resource of resources) resource.dispose()
     return texture
+  }
+
+  /** Relevo do fundo (ver terrain-shaders.ts), na mesma grade do prisma e atrás de tudo. */
+  private buildTerrain() {
+    this.terrainField = this.track(new ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: TERRAIN_FIELD_FRAGMENT,
+      uniforms: {
+        uCell: { value: 8 },
+        uResolution: { value: new Vector2(1, 1) },
+        uTime: { value: 0 },
+        uEye: { value: new Vector3() },
+        uViewProjection: { value: new Matrix4() },
+        uClipToWorld: { value: new Matrix4() },
+        uLoopUnit: { value: 1 },
+      },
+      blending: NoBlending,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    const field = new Mesh(this.track(new PlaneGeometry(2, 2)), this.terrainField)
+    field.frustumCulled = false
+    this.terrainScene.add(field)
+    const { uFrom, uTo, uIntensity } = this.beamGlyphs.uniforms
+    const material = this.track(new ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: TERRAIN_GLYPH_FRAGMENT,
+      uniforms: {
+        uTerrain: { value: this.terrainTarget.texture },
+        uGrid: { value: new Vector2(1, 1) },
+        uCell: { value: 8 },
+        uResolution: { value: new Vector2(1, 1) },
+        uPresence: { value: 0 },
+        uPrism: { value: this.prismTarget.texture },
+        uSpectrum: { value: this.spectrumTarget.texture },
+        uFrom: uFrom!,
+        uTo: uTo!,
+        uBeamLight: uIntensity!,
+      },
+      transparent: true,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    }))
+    this.shareChartWindows(material)
+    this.terrainGlyphs = new Mesh(this.track(new PlaneGeometry(2, 2)), material)
+    this.terrainGlyphs.frustumCulled = false
+    this.terrainGlyphs.renderOrder = TERRAIN_RENDER_ORDER
+    this.scene.add(this.terrainGlyphs)
+  }
+
+  /** Calcula o relevo visto da câmera atual, um pixel por célula. Apagado, não custa nada. */
+  private renderTerrain(presence: number, time: number, cell: number) {
+    this.terrainGlyphs.visible = presence > 0.001
+    if (!this.terrainGlyphs.visible) return
+    const field = this.terrainField.uniforms
+    const glyphs = this.terrainGlyphs.material.uniforms
+    const { columns, rows } = this.scatterGrid
+    if (this.terrainTarget.width !== columns || this.terrainTarget.height !== rows) this.terrainTarget.setSize(columns, rows)
+    for (const uniforms of [field, glyphs]) {
+      uniforms.uCell!.value = cell
+      uniforms.uResolution!.value.copy(this.drawingSize)
+    }
+    glyphs.uGrid!.value.set(columns, rows)
+    glyphs.uPresence!.value = presence
+    field.uTime!.value = time
+    field.uEye!.value.copy(this.camera.position)
+    const viewProjection = field.uViewProjection!.value as Matrix4
+    viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    ;(field.uClipToWorld!.value as Matrix4).copy(viewProjection).invert()
+    this.renderer.setRenderTarget(this.terrainTarget)
+    this.renderer.render(this.terrainScene, this.scatterCamera)
   }
 
   /** Véu do lado do texto sobre toda a cena (ver VEIL_FRAGMENT). */
@@ -1752,6 +1832,7 @@ export class PrismScene {
       [this.prismScene, this.camera, this.prismTarget],
       [this.spectrumScene, this.camera, this.spectrumTarget],
       [this.labelMaskScene, this.scatterCamera, this.labelMaskTarget],
+      [this.terrainScene, this.scatterCamera, this.terrainTarget],
       // Os alvos do sopro têm a mesma cor de saída deste.
       [this.scatterScene, this.scatterCamera, this.spectrumTarget],
       [this.scene, this.camera, null],
@@ -1956,6 +2037,7 @@ export class PrismScene {
     this.renderer.setRenderTarget(this.labelMaskTarget)
     this.renderer.clear()
     if (this.labelMaskGeometry.instanceCount > 0) this.renderer.render(this.labelMaskScene, this.scatterCamera)
+    this.renderTerrain(getTerrainPresence(this.progress) * lightAmount, time, cell)
     this.renderer.setRenderTarget(null)
     this.renderer.setClearColor(0x07080a, 1)
     if (isScattering) this.stepScatter(deltaSeconds, time, cell, pixelRatio)
@@ -2319,6 +2401,8 @@ export class PrismScene {
     this.spectrumTarget.dispose()
     this.labelMaskScene.traverse(dispose)
     this.labelMaskTarget.dispose()
+    this.terrainScene.traverse(dispose)
+    this.terrainTarget.dispose()
     this.disposeScatterTargets()
     this.scatterScene.traverse(dispose)
     for (const resource of this.disposables) resource.dispose()
