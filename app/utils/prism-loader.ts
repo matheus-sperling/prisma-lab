@@ -48,8 +48,20 @@ function getSilhouetteScale() {
 export const LOADER_PIECES = [0, -1 / 3, 1 / 3] as const
 /** Distância do centro da peça encaixada ao centro do prisma, em alturas do prisma. */
 const SETTLED_REACH = 1 / 3
-/** Distância enquanto carrega. */
-const HOLD_REACH = 0.47
+/**
+ * Enquanto carregam, as peças ficam maiores que no encaixe, para o cromo delas ter o detalhe do
+ * prisma grande, e encolhem no voo. No celular em pé sobra altura, e elas crescem mais. `scale` é o
+ * tamanho em relação ao encaixe e `reach` a distância do centro.
+ */
+export const LOADER_HOLDS = {
+  regular: { scale: 1.45, reach: 0.6 },
+  portrait: { scale: 2.08, reach: 0.83 },
+} as const
+export type LoaderHold = (typeof LOADER_HOLDS)[keyof typeof LOADER_HOLDS]
+
+/** O prisma pronto fica abaixo do meio da tela; o conjunto afastado desce mais, para ficar no meio dela. */
+const getHoldDrop = ({ scale, reach }: LoaderHold) => (reach + scale / 3) / 4 - LOADER_CENTER_DROP_RATIO / LOADER_SILHOUETTE_SCALE
+
 /** Parte do voo gasta no recuo, e quanto a peça recua. */
 const WIND_UP = { length: 0.2, reach: 0.045, turn: 0.02 } as const
 /** Curva do voo, em voltas: o caminho sai da reta e volta a ela. */
@@ -57,87 +69,52 @@ const FLIGHT_SWIRL = 0.07
 /** Em que parte do avanço a peça termina de girar: antes de encostar. */
 const TURN_END = 0.78
 
+export interface PiecePose { x: number; y: number; turn: number; scale: number }
+
 /**
- * Posição do centro da peça (em alturas do prisma, a partir do centro dele, y para baixo) e giro dela
- * (em voltas) no instante `progress` do voo. Recua, acelera em curva girando um terço de volta (o
- * triângulo fica igual) e bate no encaixe.
+ * Posição do centro da peça (em alturas do prisma, a partir do centro dele, y para baixo), giro (em
+ * voltas) e tamanho (1 = o da espera) no instante `progress` do voo. Recua, acelera em curva girando um
+ * terço de volta (o triângulo fica igual), encolhe e bate no encaixe.
  */
-export function getPiecePose(index: number, progress: number): { x: number; y: number; turn: number } {
+export function getPiecePose(index: number, progress: number, hold: LoaderHold = LOADER_HOLDS.regular): PiecePose {
   const direction = LOADER_PIECES[index]!
   let reach: number
   let turn: number
   let swirl = 0
+  let settle = 0
   if (progress < WIND_UP.length) {
     const pull = 1 - (1 - progress / WIND_UP.length) ** 2
-    reach = HOLD_REACH + WIND_UP.reach * pull
-    turn = -1 / 3 - WIND_UP.turn * pull
+    reach = hold.reach + WIND_UP.reach * pull
+    turn = -WIND_UP.turn * pull
   }
   else {
     const advance = Math.min(1, (progress - WIND_UP.length) / (1 - WIND_UP.length))
-    const start = HOLD_REACH + WIND_UP.reach
+    const start = hold.reach + WIND_UP.reach
     reach = start + (SETTLED_REACH - start) * advance ** 2.6
     const spin = Math.min(1, advance / TURN_END)
-    turn = (-1 / 3 - WIND_UP.turn) * (1 - spin * spin * (3 - 2 * spin))
+    settle = spin * spin * (3 - 2 * spin)
+    turn = -WIND_UP.turn + (1 / 3 + WIND_UP.turn) * settle
     swirl = FLIGHT_SWIRL * Math.sin(Math.PI * advance)
   }
   const angle = (direction + swirl) * 2 * Math.PI
-  return { x: Math.sin(angle) * reach, y: -Math.cos(angle) * reach, turn }
+  return {
+    x: Math.sin(angle) * reach,
+    y: -Math.cos(angle) * reach + getHoldDrop(hold) * (1 - settle),
+    turn,
+    scale: 1 + (1 / hold.scale - 1) * settle,
+  }
 }
 
 /** O transform da peça; 1em é a altura do prisma formado (PrismLoader.vue). */
-export function composePieceTransform({ x, y, turn }: { x: number; y: number; turn: number }): string {
+export function composePieceTransform({ x, y, turn, scale }: PiecePose): string {
   const round = (value: number) => String(Number(value.toFixed(5)) + 0)
-  return `translate(${round(x)}em, ${round(y)}em) rotate(${round(turn)}turn)`
+  return `translate(${round(x)}em, ${round(y)}em) rotate(${round(turn)}turn) scale(${round(scale)})`
 }
 
 /** Quadros do voo da peça, já com a aceleração dentro: a animação corre linear entre eles. */
-export function composePieceFrames(index: number): { transform: string }[] {
+export function composePieceFrames(index: number, hold: LoaderHold): { transform: string }[] {
   const frameCount = 32
-  return Array.from({ length: frameCount + 1 }, (_, frame) => ({ transform: composePieceTransform(getPiecePose(index, frame / frameCount)) }))
-}
-
-/** Sorteio fixo por célula: o servidor e o navegador desenham os mesmos traços. */
-function getCellNoise(column: number, row: number) {
-  const value = Math.sin(column * 127.1 + row * 311.7) * 43758.5453
-  return value - Math.floor(value)
-}
-
-/** Quadros do metal líquido dentro das peças; o último emenda no primeiro. */
-export const LOADER_GLYPH_FRAME_COUNT = 16
-
-/**
- * Traços ASCII de uma peça, como o cromo líquido da cena: pontos nas sombras e / | \ - nos reflexos,
- * que escorrem de um quadro para o outro. Devolve um caminho SVG por tom, do mais escuro ao mais
- * claro, num triângulo de altura 100 com o centro em 0.
- */
-export function composePieceGlyphs(rowCount: number, frame = 0): string[] {
-  const time = frame / LOADER_GLYPH_FRAME_COUNT * 2 * Math.PI
-  const cell = 100 / rowCount
-  const paths = ['', '', '']
-  const round = (value: number) => Number(value.toFixed(1))
-  const columnCount = Math.ceil(rowCount / Math.sqrt(3))
-  for (let row = 0; row < rowCount; row++) {
-    const y = -200 / 3 + (row + 0.5) * cell
-    for (let column = -columnCount; column <= columnCount; column++) {
-      const x = column * cell
-      // Folga até a borda, para o traço não encostar no contorno.
-      if (Math.abs(x) > (y + 200 / 3) / Math.sqrt(3) - cell * 0.95 || y > 100 / 3 - cell * 0.6) continue
-      // As faixas descem e se deformam: o tempo só entra dentro de senos, em voltas inteiras.
-      const warp = Math.sin(y * 0.06 + x * 0.03 + time) * 1.1 + Math.sin(x * 0.07 - y * 0.04 - time) * 0.7
-      const phase = x * 0.05 + y * 0.08 + warp - time
-      const shine = 0.5 + 0.5 * Math.sin(phase) + (getCellNoise(column, row) - 0.5) * 0.2
-      const level = shine < 0.35 ? 0 : shine < 0.74 ? 1 : 2
-      if (level === 0) {
-        paths[0] += `M${round(x)} ${round(y)}h.1`
-        continue
-      }
-      const angle = Math.round((Math.cos(phase + warp) + 1) * 2) / 4 * Math.PI
-      const halfX = Math.cos(angle) * cell * 0.32
-      const halfY = Math.sin(angle) * cell * 0.32
-      paths[level] += `M${round(x - halfX)} ${round(y - halfY)}l${round(halfX * 2)} ${round(halfY * 2)}`
-    }
-  }
-  return paths
+  return Array.from({ length: frameCount + 1 }, (_, frame) => ({ transform: composePieceTransform(getPiecePose(index, frame / frameCount, hold)) }))
 }
 
 /**

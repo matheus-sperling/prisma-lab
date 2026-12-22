@@ -1,57 +1,114 @@
 <script setup lang="ts">
-// Loading da abertura da landing: três prismas pequenos, em traços ASCII, que se encaixam nas pontas
-// do prisma grande. Vêm prontos no HTML do servidor e ficam parados enquanto a cena compila (ver
-// prism-loader.ts): flutuam devagar e os traços de dentro escorrem como metal líquido. É uma tira de
-// quadros prontos que anda aos passos: o ritmo marcado disfarça as pausas do navegador. A página chama play() quando o voo já pode correr
-// liso. Só transform e opacity se mexem. 1em é a altura do prisma formado, então as peças acompanham a tela sem JavaScript.
+// Loading da abertura da landing: três prismas pequenos, em ASCII como o grande, que se encaixam nas
+// pontas dele. Vêm prontos no HTML do servidor (primeiro quadro, em SVG) e, com a página montada, o
+// cromo de dentro escorre num canvas, em quadros guardados (loader-glyphs.ts). O ritmo marcado
+// disfarça as pausas do navegador enquanto a cena compila. A página chama play() quando o voo já pode
+// correr liso; nele só transform e opacity se mexem. 1em é a altura do prisma formado, então as peças
+// acompanham a tela.
 import {
   LOADER_CENTER_DROP_RATIO,
   LOADER_FLASH_MS,
   LOADER_FLIGHT_MS,
-  LOADER_GLYPH_FRAME_COUNT,
+  LOADER_HOLDS,
   LOADER_PIECES,
   LOADER_SILHOUETTE_SCALE,
   LOADER_STAGGER_MS,
   composeIntroTriangleHeightCss,
   composePieceFrames,
-  composePieceGlyphs,
   composePieceTransform,
   getPiecePose,
 } from '~/utils/prism-loader'
+import { GLYPH_FRAME_COUNT, GLYPH_FRAME_MS, GLYPH_TONES, composePieceGlyphs, getGlyphRowCount } from '~/utils/loader-glyphs'
 
-/** Linhas de traços por peça: perto da célula da cena no computador, e menos na tela pequena. */
-const GLYPH_SETS = [
-  { name: 'regular', rowCount: 22, strokeWidth: 0.62 },
-  { name: 'compact', rowCount: 9, strokeWidth: 1.7 },
-].map(set => ({
-  ...set,
-  frames: Array.from({ length: LOADER_GLYPH_FRAME_COUNT }, (_, frame) => composePieceGlyphs(set.rowCount, frame)),
+/** Primeiro quadro, do servidor: detalhado no computador e com menos linhas na tela pequena. */
+const FIRST_FRAMES = [
+  { name: 'regular', rowCount: 54 },
+  { name: 'compact', rowCount: 24 },
+].map(({ name, rowCount }) => ({ name, cell: 100 / rowCount, paths: composePieceGlyphs(rowCount) }))
+const PIECES = LOADER_PIECES.map((_, index) => ({
+  '--regular-pose': composePieceTransform(getPiecePose(index, 0, LOADER_HOLDS.regular)),
+  '--portrait-pose': composePieceTransform(getPiecePose(index, 0, LOADER_HOLDS.portrait)),
+  '--order': index,
 }))
-/** Cor da luz de cada peça, do meio da paleta do prisma. */
-const LIGHT_COLORS = ['#7fe0bb', '#8fa4ff', '#f0a0b4']
-const TRIANGLE_POINTS = '0,-66.667 57.735,33.333 -57.735,33.333'
-const PIECES = LOADER_PIECES.map((_, index) => ({ transform: composePieceTransform(getPiecePose(index, 0)), '--order': index, '--light': LIGHT_COLORS[index] }))
 
 const rootStyle = {
   '--prism-height': `calc(${composeIntroTriangleHeightCss()} * ${LOADER_SILHOUETTE_SCALE.toFixed(5)})`,
-  '--frame-count': LOADER_GLYPH_FRAME_COUNT,
+  '--regular-hold': LOADER_HOLDS.regular.scale,
+  '--portrait-hold': LOADER_HOLDS.portrait.scale,
   '--center-drop': `calc(${composeIntroTriangleHeightCss()} * ${LOADER_CENTER_DROP_RATIO.toFixed(5)})`,
 }
 
 const assembly = ref<HTMLElement | null>(null)
 let animations: Animation[] = []
 
+/** Quadros do cromo já desenhados, iguais para as três peças: cada uma mostra um momento diferente. */
+let frames: HTMLCanvasElement[] = []
+let flowFrame = 0
+
+function drawFrame(index: number, width: number, height: number, rowCount: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (!context) return canvas
+  // A moldura de 120 × 105 do SVG, com o centro da peça na origem.
+  context.scale(width / 120, height / 105)
+  context.translate(60, 69)
+  context.lineCap = 'round'
+  composePieceGlyphs(rowCount, index).forEach((path, tone) => {
+    context.strokeStyle = GLYPH_TONES[tone]!.color
+    context.lineWidth = GLYPH_TONES[tone]!.width * 100 / rowCount
+    context.stroke(new Path2D(path))
+  })
+  return canvas
+}
+
+/** Faz o cromo escorrer. Cada quadro é desenhado na primeira vez em que aparece e depois só copiado. */
+function startFlow() {
+  const canvases = [...assembly.value?.querySelectorAll<HTMLCanvasElement>('.prism-loader-canvas') ?? []]
+  // offsetHeight ignora o transform: é o tamanho da peça na espera.
+  const { offsetWidth, offsetHeight } = canvases[0] ?? { offsetWidth: 0, offsetHeight: 0 }
+  if (!offsetHeight) return
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+  const width = Math.round(offsetWidth * pixelRatio)
+  const height = Math.round(offsetHeight * pixelRatio)
+  const rowCount = getGlyphRowCount(offsetHeight * 100 / 105)
+  for (const canvas of canvases) {
+    canvas.width = width
+    canvas.height = height
+  }
+  const startTime = performance.now()
+  let shownStep = -1
+  const paint = () => {
+    flowFrame = requestAnimationFrame(paint)
+    const step = Math.floor((performance.now() - startTime) / GLYPH_FRAME_MS)
+    if (step === shownStep) return
+    shownStep = step
+    canvases.forEach((canvas, order) => {
+      const index = (step + Math.round(order * GLYPH_FRAME_COUNT / 3)) % GLYPH_FRAME_COUNT
+      frames[index] ??= drawFrame(index, width, height, rowCount)
+      const context = canvas.getContext('2d')
+      context?.clearRect(0, 0, width, height)
+      context?.drawImage(frames[index], 0, 0)
+    })
+    assembly.value?.classList.add('is-flowing')
+  }
+  paint()
+}
+
 /** Encaixa as peças. Resolve no auge do clarão, quando o cromo da cena pode começar a se espalhar. */
 async function play() {
   const root = assembly.value
   if (!root) return
+  const isPortrait = getComputedStyle(root).getPropertyValue('--is-portrait').trim() === '1'
+  const hold = isPortrait ? LOADER_HOLDS.portrait : LOADER_HOLDS.regular
   const pieces = [...root.querySelectorAll<HTMLElement>('.prism-loader-piece')]
   // A flutuação volta ao lugar durante o recuo, a partir de onde estiver.
   const landings = [...root.querySelectorAll<HTMLElement>('.prism-loader-float')].map((float) => {
     const transform = getComputedStyle(float).transform
     return float.animate([{ transform: transform === 'none' ? 'translateY(0)' : transform }, { transform: 'translateY(0)' }], { duration: 220, easing: 'ease-out', fill: 'forwards' })
   })
-  const flights = pieces.map((piece, index) => piece.animate(composePieceFrames(index), {
+  const flights = pieces.map((piece, index) => piece.animate(composePieceFrames(index, hold), {
     duration: LOADER_FLIGHT_MS, delay: index * LOADER_STAGGER_MS, fill: 'both',
   }))
   const impactMs = LOADER_FLIGHT_MS + (pieces.length - 1) * LOADER_STAGGER_MS
@@ -85,18 +142,21 @@ async function play() {
 }
 
 defineExpose({ play })
-onBeforeUnmount(() => { for (const animation of animations) animation.cancel() })
+onMounted(() => {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) startFlow()
+})
+onBeforeUnmount(() => {
+  cancelAnimationFrame(flowFrame)
+  frames = []
+  for (const animation of animations) animation.cancel()
+})
 </script>
 
 <template>
   <div class="prism-loader" :style="rootStyle" aria-hidden="true">
     <svg class="prism-loader-symbols" width="0" height="0">
-      <symbol v-for="set in GLYPH_SETS" :id="`prism-loader-${set.name}`" :key="set.name" :viewBox="`0 0 ${120 * LOADER_GLYPH_FRAME_COUNT} 105`">
-        <g v-for="(levels, frame) in set.frames" :key="frame" :transform="`translate(${120 * frame + 60} 69)`" fill="none" stroke-linecap="round" :stroke-width="set.strokeWidth">
-          <path :d="levels[0]" stroke="currentColor" opacity=".4" />
-          <path :d="levels[1]" stroke="currentColor" opacity=".75" />
-          <path :d="levels[2]" class="prism-loader-shine" />
-        </g>
+      <symbol v-for="frame in FIRST_FRAMES" :id="`prism-loader-${frame.name}`" :key="frame.name" viewBox="-60 -69 120 105">
+        <path v-for="(path, tone) in frame.paths" :key="tone" :d="path" fill="none" stroke-linecap="round" :stroke="GLYPH_TONES[tone]!.color" :stroke-width="(GLYPH_TONES[tone]!.width * frame.cell).toFixed(2)" />
       </symbol>
     </svg>
     <div class="prism-loader-center">
@@ -104,10 +164,8 @@ onBeforeUnmount(() => { for (const animation of animations) animation.cancel() }
         <span class="prism-loader-halo" />
         <div v-for="(style, index) in PIECES" :key="index" class="prism-loader-piece" :style="style">
           <div class="prism-loader-float">
-            <svg class="prism-loader-outline" viewBox="-60 -69 120 105"><polygon :points="TRIANGLE_POINTS" /></svg>
-            <div class="prism-loader-window">
-              <svg v-for="set in GLYPH_SETS" :key="set.name" class="prism-loader-strip" :class="`is-${set.name}`"><use :href="`#prism-loader-${set.name}`" /></svg>
-            </div>
+            <svg v-for="frame in FIRST_FRAMES" :key="frame.name" class="prism-loader-still" :class="`is-${frame.name}`"><use :href="`#prism-loader-${frame.name}`" /></svg>
+            <canvas class="prism-loader-canvas" />
           </div>
         </div>
         <svg class="prism-loader-gap" viewBox="-60 -36 120 105"><polygon points="0,66.667 57.735,-33.333 -57.735,-33.333" /></svg>
@@ -122,22 +180,14 @@ onBeforeUnmount(() => { for (const animation of animations) animation.cancel() }
 .prism-loader-center { position: absolute; left: 50%; top: calc(50% + var(--center-drop)); font-size: var(--prism-height); }
 .prism-loader-assembly { position: absolute; }
 /* A moldura do SVG (120 × 105) tem o centro da peça na origem; a peça tem meio prisma de altura. */
-.prism-loader-piece { position: absolute; will-change: transform; color: rgb(214 224 240); }
-.prism-loader-outline, .prism-loader-window, .prism-loader-gap { position: absolute; left: -.3em; width: .6em; height: .525em; }
-.prism-loader-outline { top: -.345em; fill: none; stroke: currentColor; stroke-width: .75; stroke-linejoin: round; }
-/* Janela de um quadro sobre a tira: ela pula um quadro por passo. */
-.prism-loader-window { top: -.345em; overflow: hidden; }
-.prism-loader-strip {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: calc(.6em * var(--frame-count));
-  height: 100%;
-  will-change: transform;
-  animation: prism-loader-flow 1.5s steps(var(--frame-count)) calc(var(--order) * -.5s) infinite;
-}
-/* O traço mais aceso puxa para a cor da peça (o símbolo herda --light de quem o usa). */
-.prism-loader-shine { stroke: color-mix(in srgb, var(--light) 45%, #fff); }
+.prism-loader-piece { position: absolute; will-change: transform; transform: var(--regular-pose); }
+/* A peça é montada já no tamanho da espera e encolhe no voo: ampliar um desenho pequeno o borraria. */
+.prism-loader-float { font-size: calc(1em * var(--regular-hold)); }
+.prism-loader-still, .prism-loader-canvas, .prism-loader-gap { position: absolute; left: -.3em; width: .6em; height: .525em; }
+.prism-loader-still, .prism-loader-canvas { top: -.345em; }
+.prism-loader-canvas { opacity: 0; }
+.is-flowing .prism-loader-canvas { opacity: 1; }
+.is-flowing .prism-loader-still { visibility: hidden; }
 .prism-loader-float { will-change: transform; animation: prism-loader-float 1.9s ease-in-out calc(var(--order) * -1.25s) infinite alternate; }
 .prism-loader-piece .is-compact { display: none; }
 .prism-loader-gap { top: -.18em; fill: #fff; opacity: 0; will-change: transform, opacity; }
@@ -158,8 +208,12 @@ onBeforeUnmount(() => { for (const animation of animations) animation.cancel() }
   .prism-loader-piece .is-regular { display: none; }
   .prism-loader-piece .is-compact { display: block; }
 }
-@keyframes prism-loader-flow { to { transform: translateX(-100%); } }
-@keyframes prism-loader-float { from { transform: translateY(-.014em) rotate(-2.5deg); } to { transform: translateY(.014em) rotate(2.5deg); } }
+@container (max-width: 640px) and (orientation: portrait) {
+  .prism-loader-assembly { --is-portrait: 1; }
+  .prism-loader-piece { transform: var(--portrait-pose); }
+  .prism-loader-float { font-size: calc(1em * var(--portrait-hold)); }
+}
+@keyframes prism-loader-float { from { transform: translateY(-.014em) rotate(-1.5deg); } to { transform: translateY(.014em) rotate(1.5deg); } }
 @media (prefers-reduced-motion: reduce) {
   .prism-loader { display: none; }
 }

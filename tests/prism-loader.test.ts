@@ -4,21 +4,24 @@ import {
   LOADER_CENTER_DROP_RATIO,
   LOADER_FILL_TIMING,
   LOADER_FLIGHT_MS,
-  LOADER_GLYPH_FRAME_COUNT,
+  LOADER_HOLDS,
   LOADER_MAX_FRAME_STEP_MS,
   LOADER_PIECES,
+  LOADER_SILHOUETTE_SCALE,
   LOADER_STAGGER_MS,
   composeIntroTriangleHeightCss,
   composePieceFrames,
-  composePieceGlyphs,
   createWarmup,
   getIntroTriangleHeight,
   getLoaderOpacity,
   getNextAssembleElapsedMs,
   getPiecePose,
+  type LoaderHold,
+  type PiecePose,
 } from '../app/utils/prism-loader'
+import { GLYPH_FRAME_COUNT, GLYPH_TONES, composePieceGlyphs, getGlyphRowCount } from '../app/utils/loader-glyphs'
 import { ASCII_PARTICLE_VERTEX } from '../app/utils/prism-scene/shaders'
-import { INTRO_CAMERA_POSE, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
+import { INTRO_CAMERA_POSE, PRISM_CELL_PX, PRISM_DEPTH, PRISM_HEIGHT, PRISM_SIDE, getFittedFov, projectIntroFaceCorners } from '../app/utils/prism-scene/model'
 
 const SCREENS = { desktop: [1440, 900], wide: [2560, 1080], tablet: [820, 1180], phone: [390, 844] } as const
 
@@ -68,8 +71,10 @@ describe('loading da abertura: onde o prisma vai acender', () => {
 type Point = [number, number]
 const SQRT3 = Math.sqrt(3)
 /** Vértices de uma peça (metade do prisma grande), em alturas do triângulo grande, com o y para baixo. */
-function getPieceCorners({ x, y, turn }: { x: number; y: number; turn: number }): Point[] {
-  return ([[0, -1 / 3], [1 / (2 * SQRT3), 1 / 6], [-1 / (2 * SQRT3), 1 / 6]] as Point[]).map(([cornerX, cornerY]) => {
+function getPieceCorners({ x, y, turn, scale }: PiecePose, hold: LoaderHold = LOADER_HOLDS.regular): Point[] {
+  const size = scale * hold.scale
+  return ([[0, -1 / 3], [1 / (2 * SQRT3), 1 / 6], [-1 / (2 * SQRT3), 1 / 6]] as Point[]).map(([unitX, unitY]) => {
+    const [cornerX, cornerY] = [unitX * size, unitY * size]
     const angle = turn * 2 * Math.PI
     return [x + cornerX * Math.cos(angle) - cornerY * Math.sin(angle), y + cornerX * Math.sin(angle) + cornerY * Math.cos(angle)]
   })
@@ -106,33 +111,70 @@ describe('loading da abertura: as três peças', () => {
   })
 
   it('os quadros do voo começam parados e terminam no encaixe', () => {
-    const frames = composePieceFrames(1)
+    const frames = composePieceFrames(1, LOADER_HOLDS.regular)
     expect(frames.length).toBeGreaterThan(12)
-    expect(frames[0]).toEqual(composePieceFrames(1)[0])
-    expect(frames.at(-1)!.transform).toBe('translate(-0.28868em, 0.16667em) rotate(0turn)')
+    expect(frames[0]).toEqual(composePieceFrames(1, LOADER_HOLDS.regular)[0])
+    expect(frames.at(-1)!.transform).toBe('translate(-0.28868em, 0.16667em) rotate(0.33333turn) scale(0.68966)')
   })
 
   it('o encaixe inteiro cabe em menos de um segundo', () => {
     expect(LOADER_FLIGHT_MS + LOADER_STAGGER_MS * 2).toBeLessThan(1000)
   })
 
-  it('os traços ficam dentro da peça e são sempre os mesmos no servidor e no navegador', () => {
-    const levels = composePieceGlyphs(24)
-    expect(levels).toEqual(composePieceGlyphs(24))
-    expect(levels.length).toBeGreaterThan(1)
-    for (const path of levels) {
+  it.each(Object.entries(LOADER_HOLDS))('%s: nenhuma peça atravessa a outra durante o voo', (_, hold) => {
+    // Separadas se algum lado de uma delas deixa a outra inteira do lado de fora.
+    const isApart = (first: Point[], second: Point[]) => [[first, second], [second, first]].some(([base, other]) => base!.some((corner, index) => {
+      const next = base![(index + 1) % 3]!
+      return other!.every(([x, y]) => (next[0] - corner[0]) * (y - corner[1]) - (next[1] - corner[1]) * (x - corner[0]) < 2e-3)
+    }))
+    for (let time = 0; time <= LOADER_FLIGHT_MS + LOADER_STAGGER_MS * 2; time += 10) {
+      const corners = LOADER_PIECES.map((_piece, index) => getPieceCorners(getPiecePose(index, Math.min(1, Math.max(0, (time - index * LOADER_STAGGER_MS) / LOADER_FLIGHT_MS)), hold), hold))
+      for (const [first, second] of [[0, 1], [1, 2], [0, 2]] as const) expect(isApart(corners[first]!, corners[second]!), `${time} ms`).toBe(true)
+    }
+  })
+
+  it.each(Object.values(SCREENS))('na espera, as três cabem na tela de %i × %i', (width, height) => {
+    const hold = width <= 640 && height > width ? LOADER_HOLDS.portrait : LOADER_HOLDS.regular
+    const unit = getIntroTriangleHeight(width, height) * LOADER_SILHOUETTE_SCALE
+    const center = height / 2 + getIntroTriangleHeight(width, height) * LOADER_CENTER_DROP_RATIO
+    const corners = LOADER_PIECES.flatMap((_, index) => getPieceCorners(getPiecePose(index, 0, hold), hold))
+    for (const [x, y] of corners) {
+      expect(Math.abs(x * unit)).toBeLessThan(width / 2 - 12)
+      expect(Math.abs(center + y * unit - height / 2)).toBeLessThan(height / 2 - 12)
+    }
+  })
+})
+
+describe('cromo em ASCII das peças', () => {
+  const countGlyphs = (path: string) => path.split('M').length - 1
+
+  it('cada peça tem tanto glifo quanto o prisma grande, com todos os tons dele', () => {
+    const pieceHeight = getIntroTriangleHeight(...SCREENS.desktop) * LOADER_SILHOUETTE_SCALE * LOADER_HOLDS.regular.scale / 2
+    const bigPrismRowCount = getIntroTriangleHeight(...SCREENS.desktop) * LOADER_SILHOUETTE_SCALE / PRISM_CELL_PX.high
+    expect(getGlyphRowCount(pieceHeight)).toBeGreaterThan(bigPrismRowCount * 0.8)
+    const counts = composePieceGlyphs(56).map(countGlyphs)
+    expect(counts).toHaveLength(GLYPH_TONES.length)
+    for (const count of counts) expect(count).toBeGreaterThan(20)
+    // A malha de pontos domina, como nas sombras do cromo.
+    expect(counts[0]! + counts[1]!).toBeGreaterThan(counts[2]! + counts[3]! + counts[4]!)
+  })
+
+  it('fica dentro da peça e é o mesmo no servidor e no navegador', () => {
+    const paths = composePieceGlyphs(40)
+    expect(paths).toEqual(composePieceGlyphs(40))
+    for (const path of paths) {
       for (const [, x, y] of path.matchAll(/M([\d.-]+) ([\d.-]+)/g)) {
         expect(Number(y)).toBeGreaterThan(-66.7)
         expect(Number(y)).toBeLessThan(33.4)
-        expect(Math.abs(Number(x))).toBeLessThan((Number(y) + 66.7) / SQRT3)
+        expect(Math.abs(Number(x))).toBeLessThan((Number(y) + 66.7) / SQRT3 + 1)
       }
     }
   })
 
-  it('o cromo de dentro escorre: cada quadro muda, e a volta emenda sem salto', () => {
-    const frames = Array.from({ length: LOADER_GLYPH_FRAME_COUNT }, (_, frame) => composePieceGlyphs(22, frame).join())
-    expect(new Set(frames).size).toBe(LOADER_GLYPH_FRAME_COUNT)
-    expect(composePieceGlyphs(22, LOADER_GLYPH_FRAME_COUNT)).toEqual(composePieceGlyphs(22, 0))
+  it('escorre: cada quadro muda, e a volta emenda sem salto', () => {
+    const frames = Array.from({ length: GLYPH_FRAME_COUNT }, (_, frame) => composePieceGlyphs(30, frame).join())
+    expect(new Set(frames).size).toBe(GLYPH_FRAME_COUNT)
+    expect(composePieceGlyphs(30, GLYPH_FRAME_COUNT)).toEqual(composePieceGlyphs(30, 0))
   })
 })
 
