@@ -260,6 +260,14 @@ void main() {
   float dy = getLuminance(texture2D(uPrism, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uPrism, homeUv - vec2(0.0, texel.y)).rgb);
   vFlow = length(vec2(dx, dy)) > 0.001 ? normalize(vec2(-dy, dx)) : vec2(0.0, 1.0);
   vEnergy = smoothstep(0.04, 0.62, vBrightness);
+  // Em volta da saída da luz e sob o leque, o reflexo se desfaz na malha de pontos e o arco-íris fica
+  // limpo. É um teto: onde o metal já está escuro nada muda, e não aparece um buraco redondo.
+  // Vem antes da tinta, que sai da energia: a malha fica no cinza frio, sem o verde das altas luzes.
+  float exitClear = (1.0 - smoothstep(0.35, 1.0, length(home - uLightClear.xy) / uLightClear.z)) * uLightClear.w;
+  float spectrumOver = sqrt(clamp(getLuminance(texture2D(uSpectrum, homeUv).rgb) * uSpectrumGain, 0.0, 1.0));
+  float lightClear = max(exitClear, smoothstep(0.06, 0.2, spectrumOver));
+  vBrightness = mix(vBrightness, min(vBrightness, 0.2), lightClear);
+  vEnergy = mix(vEnergy, min(vEnergy, 0.2), lightClear);
   vAlpha = metal.a;
   vec2 stateUv = (cellIndex + 0.5) / uGrid;
   vec4 state = (texture2D(uState, stateUv) + texture2D(uBurstState, stateUv)) * uScatterAmount;
@@ -269,14 +277,6 @@ void main() {
   vInk = mix(vec3(0.62, 0.66, 0.72), vec3(0.86, 0.97, 0.76), smoothstep(0.55, 1.0, vEnergy));
   vInk = mix(vInk, vec3(0.95, 0.96, 0.9), vScatter * 0.6);
   vLevel = (0.55 + 0.95 * vEnergy) * (1.0 + 0.45 * vScatter);
-
-  // Em volta da saída da luz e sob o leque, o reflexo se desfaz na malha de pontos e o arco-íris fica
-  // limpo. É um teto: onde o metal já está escuro nada muda, e não aparece um buraco redondo.
-  float exitClear = (1.0 - smoothstep(0.35, 1.0, length(home - uLightClear.xy) / uLightClear.z)) * uLightClear.w;
-  float spectrumOver = sqrt(clamp(getLuminance(texture2D(uSpectrum, homeUv).rgb) * uSpectrumGain, 0.0, 1.0));
-  float lightClear = max(exitClear, smoothstep(0.06, 0.2, spectrumOver));
-  vBrightness = mix(vBrightness, min(vBrightness, 0.2), lightClear);
-  vEnergy = mix(vEnergy, min(vEnergy, 0.2), lightClear);
   vLevel = mix(vLevel, min(vLevel, 0.55), lightClear);
 
   // Abertura: em cada casa, o cromo só acende depois de o símbolo do loading pousar nela, na mesma

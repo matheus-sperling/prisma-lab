@@ -71,7 +71,9 @@ describe('prisma em ASCII que o cursor sopra', () => {
   it('escurece o cromo em volta da saída da luz antes de gravar o gráfico, que fica intacto', () => {
     expect(getUniforms(ASCII_PARTICLE_VERTEX)).toEqual(expect.arrayContaining(['uLightClear', 'uSpectrum', 'uSpectrumGain']))
     const clearIndex = ASCII_PARTICLE_VERTEX.indexOf('float lightClear =')
-    expect(clearIndex).toBeGreaterThan(ASCII_PARTICLE_VERTEX.indexOf('vLevel = (0.55'))
+    // A tinta sai da energia já limitada: escolhida antes, a malha escura ficava com o verde do reflexo.
+    expect(clearIndex).toBeGreaterThan(0)
+    expect(ASCII_PARTICLE_VERTEX.indexOf('min(vEnergy, 0.2), lightClear)')).toBeLessThan(ASCII_PARTICLE_VERTEX.indexOf('vInk = mix(vec3(0.62, 0.66, 0.72)'))
     expect(clearIndex).toBeLessThan(ASCII_PARTICLE_VERTEX.indexOf('float stageStrength ='))
     // Abaixo de 0.42 o glifo é ponto (glyphCoverage): nenhum + × * do metal sobra na saída.
     const energyLimit = Number(ASCII_PARTICLE_VERTEX.match(/vEnergy = mix\(vEnergy, min\(vEnergy, ([\d.]+)\), lightClear\)/)?.[1])
