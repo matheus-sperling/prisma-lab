@@ -367,6 +367,26 @@ describe('leque iridescente do espectro', () => {
   })
 })
 
+describe('bordinha do prisma', () => {
+  it('é a mesma conta no prisma e no relevo, que some só embaixo dos traços', () => {
+    for (const source of [ASCII_PARTICLE_VERTEX, TERRAIN_GLYPH_FRAGMENT]) {
+      expect(source).toContain('float getOutlineWeight(')
+      expect(getUniforms(source)).toContain('uOutline')
+      expect(getDeclaredNames(source).filter(name => RESERVED_WORDS.includes(name))).toEqual([])
+    }
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('* (1.0 - stroke)')
+  })
+
+  it('só vence onde o reflexo é mais fraco e respeita a saída limpa da luz', () => {
+    const outlineIndex = ASCII_PARTICLE_VERTEX.indexOf('if (outline > vBrightness) {')
+    expect(outlineIndex).toBeGreaterThan(-1)
+    expect(outlineIndex).toBeLessThan(ASCII_PARTICLE_VERTEX.indexOf('vEnergy = smoothstep(0.04, 0.62, vBrightness);'))
+    expect(outlineIndex).toBeLessThan(ASCII_PARTICLE_VERTEX.indexOf('float lightClear ='))
+    // O peso do traço sobe e desce aos poucos: a silhueta líquida não faz a linha cintilar.
+    expect(ASCII_PARTICLE_VERTEX).toContain('vAlpha = outlineWeight;')
+  })
+})
+
 describe('relevo ao fundo', () => {
   it('declara os uniforms que o motor envia, sem palavras reservadas', () => {
     expect(getUniforms(TERRAIN_FIELD_FRAGMENT)).toEqual(expect.arrayContaining(['uCell', 'uResolution', 'uTime', 'uEye', 'uViewProjection', 'uClipToWorld', 'uLoopUnit']))
@@ -404,7 +424,7 @@ describe('relevo ao fundo', () => {
   })
 
   it('entra na beirada apagada do prisma, sem linha preta no contorno nem furos no meio do metal', () => {
-    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float prismClear = getPrismClear(homeUv);')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float prismClear = getPrismClear(cellIndex, homeUv);')
     // Só vale a até duas casas da silhueta: no meio, metal escuro continua escondendo o relevo.
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('if (outline > 0.02) return 0.0;')
     // Abaixo do brilho da malha de pontos do interior (cerca de 0.19).

@@ -538,6 +538,7 @@ export class PrismScene {
         uSpectrum: { value: this.spectrumTarget.texture },
         uState: { value: this.scatterTargets?.[0].texture ?? null },
         uBurstState: this.asciiParticles.uniforms.uBurstState!,
+        uOutline: this.asciiParticles.uniforms.uOutline!,
         uScatterAmount: { value: 0 },
         uFrom: uFrom!,
         uTo: uTo!,
@@ -693,6 +694,7 @@ export class PrismScene {
         uRuleSellLabel: { value: new Vector4() },
         uRuleBuyLabel: { value: new Vector4() },
         uAssemble: { value: new Vector3(100, 1, 0) },
+        uOutline: { value: 0 },
         uLightClear: { value: new Vector4(0, 0, 1, 0) },
         uSpectrum: { value: this.spectrumTarget.texture },
         uSpectrumGain: { value: SPECTRUM_GAIN },
@@ -2013,6 +2015,8 @@ export class PrismScene {
     this.placeBeamGlyphs(lightAmount)
     this.beamGlyphs.uniforms.uIntensity!.value *= 1 + getFocus(LIGHT_STOP) * BEAM_HIGHLIGHT
     this.asciiParticles.uniforms.uHighlight!.value = getFocus(PRISM_STOP)
+    // Os símbolos do loading pousam no cromo puro; a bordinha acende enquanto a câmera sai da abertura.
+    this.asciiParticles.uniforms.uOutline!.value = this.intro
     const triangleHeight = getIntroTriangleHeight(this.cssSize.x, this.cssSize.y) * pixelRatio
     this.asciiParticles.uniforms.uAssemble!.value.set(
       this.assemble < 1 ? this.assemble * LOADER_JOIN_SECONDS : 100,

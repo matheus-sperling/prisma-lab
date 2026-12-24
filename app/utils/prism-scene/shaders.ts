@@ -201,6 +201,55 @@ void main() {
 `
 
 /**
+ * Bordinha do prisma: traços quebrados na última casa da silhueta, com os sorteios dos três prismas do
+ * loading (getPieceCells em loader-glyphs.ts). O relevo usa a mesma conta para sumir só embaixo deles.
+ * Vale para casa com metal. Pede CELL_HASH e os uniforms uPrism, uCell, uResolution e uOutline.
+ */
+export const PRISM_OUTLINE = /* glsl */ `
+float getOutlineSeed(vec2 cellIndex) { return cellHash(cellIndex + 3.7); }
+// Brilho do traço sorteado para a casa; 0 nas falhas da borda.
+float getOutlineGlint(vec2 cellIndex) {
+  float seed = getOutlineSeed(cellIndex);
+  return seed > 0.8 ? 0.45 + (seed - 0.8) : seed > 0.25 ? 0.33 : 0.0;
+}
+// Menor presença do metal a esta distância (em células) nas quatro direções.
+float getNearestGap(vec2 homeUv, float reach) {
+  vec2 offset = reach * uCell / uResolution;
+  return min(
+    min(texture2D(uPrism, homeUv + vec2(offset.x, 0.0)).a, texture2D(uPrism, homeUv - vec2(offset.x, 0.0)).a),
+    min(texture2D(uPrism, homeUv + vec2(0.0, offset.y)).a, texture2D(uPrism, homeUv - vec2(0.0, offset.y)).a));
+}
+// Quanto a casa é borda (0..1). O cromo líquido mexe a silhueta o tempo todo: o peso sobe e desce aos
+// poucos e a linha passa de uma casa à vizinha sem cintilar.
+float getOutlineWeight(vec2 homeUv) {
+  float far = getNearestGap(homeUv, 1.25);
+  if (far > 0.98) return 0.0;
+  float inside = 0.5 * (texture2D(uPrism, homeUv).a + getNearestGap(homeUv, 0.3));
+  return inside * (1.0 - 0.5 * (far + getNearestGap(homeUv, 0.75))) * uOutline;
+}
+`
+
+/** Direção dos traços da bordinha (só o prisma desenha). Pede PRISM_OUTLINE. */
+const PRISM_OUTLINE_FLOW = /* glsl */ `
+vec2 getOutlineFlow(vec2 cellIndex, vec2 homeUv) {
+  // Metade segue o lado; na outra metade a direção é sorteada: a borda se quebra como metal pegando luz.
+  float seed = getOutlineSeed(cellIndex);
+  if (fract(seed * 10.0) < 0.5) {
+    float turn = floor(seed * 40.0) * 0.785398;
+    return vec2(cos(turn), sin(turn));
+  }
+  // Para que lado está o metal, numa volta mais larga que o degrau da grade.
+  vec2 inward = vec2(0.0);
+  for (int index = 0; index < 8; index++) {
+    float angle = float(index) * 0.785398;
+    vec2 direction = vec2(cos(angle), sin(angle));
+    inward += direction * step(0.5, texture2D(uPrism, homeUv + direction * 2.5 * uCell / uResolution).a);
+  }
+  return length(inward) > 0.001 ? normalize(vec2(-inward.y, inward.x)) : vec2(1.0, 0.0);
+}
+`
+
+/**
  * Prisma em ASCII como partículas: o cromo líquido é renderizado numa textura à parte (uPrism) e
  * cada célula da grade vira um glifo com casa própria. Na parada #prisma (uRulePulse.w > 0), as células
  * dentro da janela do gráfico se apagam para RULE_CHART_FRAGMENT desenhar por cima e, a cada sinal do
@@ -238,6 +287,8 @@ uniform float uSpectrumGain;
 // Janelas dos gráficos das paradas, onde nenhum glifo solto entra (ver LANDING_CLEAR).
 uniform vec4 uTestRect;
 uniform vec4 uTestMetrics;
+// Quanto a bordinha está acesa (0..1): entra depois da união dos símbolos do loading.
+uniform float uOutline;
 varying float vBrightness;
 varying float vEnergy;
 varying vec2 vFlow;
@@ -246,6 +297,8 @@ varying float vScatter;
 varying vec3 vInk;
 varying float vLevel;
 ${CELL_HASH}
+${PRISM_OUTLINE}
+${PRISM_OUTLINE_FLOW}
 ${LANDING_CLEAR}
 ${LABEL_SPARK}
 const float JOIN_SPREAD = ${glslFloat(LOADER_JOIN.spread)};
@@ -269,6 +322,17 @@ void main() {
   float dx = getLuminance(texture2D(uPrism, homeUv + vec2(texel.x, 0.0)).rgb) - getLuminance(texture2D(uPrism, homeUv - vec2(texel.x, 0.0)).rgb);
   float dy = getLuminance(texture2D(uPrism, homeUv + vec2(0.0, texel.y)).rgb) - getLuminance(texture2D(uPrism, homeUv - vec2(0.0, texel.y)).rgb);
   vFlow = length(vec2(dx, dy)) > 0.001 ? normalize(vec2(-dy, dx)) : vec2(0.0, 1.0);
+  // A bordinha só vence onde o reflexo é mais fraco: cromo aceso na beirada continua o mesmo.
+  vAlpha = metal.a;
+  float outline = getOutlineGlint(cellIndex);
+  if (outline > vBrightness) {
+    float outlineWeight = getOutlineWeight(homeUv);
+    if (outlineWeight > 0.2) {
+      vBrightness = outline;
+      vFlow = getOutlineFlow(cellIndex, homeUv);
+      vAlpha = outlineWeight;
+    }
+  }
   vEnergy = smoothstep(0.04, 0.62, vBrightness);
   // Em volta da saída da luz e sob o leque, o reflexo se desfaz na malha de pontos e o arco-íris fica
   // limpo. É um teto: onde o metal já está escuro nada muda, e não aparece um buraco redondo.
@@ -278,7 +342,6 @@ void main() {
   float lightClear = max(exitClear, smoothstep(0.06, 0.2, spectrumOver));
   vBrightness = mix(vBrightness, min(vBrightness, 0.2), lightClear);
   vEnergy = mix(vEnergy, min(vEnergy, 0.2), lightClear);
-  vAlpha = metal.a;
   vec2 stateUv = (cellIndex + 0.5) / uGrid;
   vec4 state = (texture2D(uState, stateUv) + texture2D(uBurstState, stateUv)) * uScatterAmount;
   // Quanto o glifo está fora de casa ou correndo: acende um pouco.

@@ -4,7 +4,7 @@
 // glifos somam luz; entre eles fica o preto da página, sem degradê que vire anéis em 8 bits.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 import { BEAM_ENTRY, BEAM_START, RAY_BASE_ANGLE, RAY_EXIT, RAY_SPREAD, TERRAIN } from './model'
-import { BEAM_CORE, CELL_HASH, IRIDESCENCE, NOISE, glslFloat } from './shaders'
+import { BEAM_CORE, CELL_HASH, IRIDESCENCE, NOISE, PRISM_OUTLINE, glslFloat } from './shaders'
 
 const glslVector = (values: readonly number[]) => `vec3(${values.map(glslFloat).join(', ')})`
 
@@ -162,9 +162,12 @@ uniform vec2 uTo;
 uniform vec4 uWorldSpan;
 // Luz do feixe: apagado ou fora do quadro, ele não abre espaço.
 uniform float uBeamLight;
+// Quanto a bordinha do prisma está acesa (ver PRISM_OUTLINE).
+uniform float uOutline;
 ${GLSL_GLYPH}
 ${CELL_HASH}
 ${BEAM_CORE}
+${PRISM_OUTLINE}
 // Abaixo de 0.78, glyphCoverage só desenha pontos e traços: + e * ficam para o prisma.
 const float MAX_ENERGY = 0.74;
 // 0 dentro da janela do gráfico, 1 a partir de margin células dela.
@@ -176,8 +179,9 @@ float getWindowClear(vec2 point, vec4 rect, float strength, float margin) {
 // Metal com brilho abaixo disto quase não desenha ponto; a malha do interior do prisma fica acima.
 const float DARK_METAL = 0.19;
 // Quanto o prisma deixa o relevo aparecer: nada no metal, tudo fora dele. Na beirada (até duas casas
-// da silhueta) o cromo quase preto não esconde nada, senão sobraria uma linha escura no contorno.
-float getPrismClear(vec2 homeUv) {
+// da silhueta) o cromo quase preto só esconde onde a bordinha tem um traço; no resto sobraria uma
+// linha escura no contorno.
+float getPrismClear(vec2 cellIndex, vec2 homeUv) {
   vec4 metal = texture2D(uPrism, homeUv);
   if (metal.a < 0.02) return 1.0;
   float brightness = sqrt(clamp(dot(metal.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
@@ -187,7 +191,8 @@ float getPrismClear(vec2 homeUv) {
     min(texture2D(uPrism, homeUv + vec2(reach.x, 0.0)).a, texture2D(uPrism, homeUv - vec2(reach.x, 0.0)).a),
     min(texture2D(uPrism, homeUv + vec2(0.0, reach.y)).a, texture2D(uPrism, homeUv - vec2(0.0, reach.y)).a));
   if (outline > 0.02) return 0.0;
-  return 1.0 - smoothstep(0.1, DARK_METAL, brightness);
+  float stroke = step(0.01, getOutlineGlint(cellIndex)) * getOutlineWeight(homeUv);
+  return (1.0 - smoothstep(0.1, DARK_METAL, brightness)) * (1.0 - stroke);
 }
 // Quanto o glifo desta casa saiu dela, na mesma curva de getLandingClear.
 float getAwayAmount(vec2 offset, float released) {
@@ -209,7 +214,7 @@ void main() {
   vec2 burst = texture2D(uBurstState, stateUv).xy * uScatterAmount;
   float prismAway = getAwayAmount(blown + burst, released);
   float lightAway = getAwayAmount(blown, released);
-  float prismClear = getPrismClear(homeUv);
+  float prismClear = getPrismClear(cellIndex, homeUv);
   clear *= mix(prismClear, 1.0, prismAway);
   vec3 spectrum = texture2D(uSpectrum, homeUv).rgb;
   float spectrumClear = 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));
