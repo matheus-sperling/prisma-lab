@@ -173,6 +173,22 @@ float getWindowClear(vec2 point, vec4 rect, float strength, float margin) {
   vec2 outside = max(rect.xy - point, point - rect.xy - rect.zw) / uCell;
   return 1.0 - (1.0 - smoothstep(0.0, margin, max(outside.x, outside.y))) * smoothstep(0.0, 0.4, strength);
 }
+// Metal com brilho abaixo disto quase não desenha ponto; a malha do interior do prisma fica acima.
+const float DARK_METAL = 0.19;
+// Quanto o prisma deixa o relevo aparecer: nada no metal, tudo fora dele. Na beirada (até duas casas
+// da silhueta) o cromo quase preto não esconde nada, senão sobraria uma linha escura no contorno.
+float getPrismClear(vec2 homeUv) {
+  vec4 metal = texture2D(uPrism, homeUv);
+  if (metal.a < 0.02) return 1.0;
+  float brightness = sqrt(clamp(dot(metal.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
+  if (brightness >= DARK_METAL) return 0.0;
+  vec2 reach = 2.0 * uCell / uResolution;
+  float outline = min(
+    min(texture2D(uPrism, homeUv + vec2(reach.x, 0.0)).a, texture2D(uPrism, homeUv - vec2(reach.x, 0.0)).a),
+    min(texture2D(uPrism, homeUv + vec2(0.0, reach.y)).a, texture2D(uPrism, homeUv - vec2(0.0, reach.y)).a));
+  if (outline > 0.02) return 0.0;
+  return 1.0 - smoothstep(0.1, DARK_METAL, brightness);
+}
 // Quanto o glifo desta casa saiu dela, na mesma curva de getLandingClear.
 float getAwayAmount(vec2 offset, float released) {
   return smoothstep(0.25, 1.0, length(offset) * released / uCell);
@@ -193,7 +209,7 @@ void main() {
   vec2 burst = texture2D(uBurstState, stateUv).xy * uScatterAmount;
   float prismAway = getAwayAmount(blown + burst, released);
   float lightAway = getAwayAmount(blown, released);
-  float prismClear = 1.0 - step(0.02, texture2D(uPrism, homeUv).a);
+  float prismClear = getPrismClear(homeUv);
   clear *= mix(prismClear, 1.0, prismAway);
   vec3 spectrum = texture2D(uSpectrum, homeUv).rgb;
   float spectrumClear = 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));

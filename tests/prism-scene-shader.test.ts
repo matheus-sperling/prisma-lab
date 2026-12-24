@@ -403,6 +403,16 @@ describe('relevo ao fundo', () => {
     expect(TERRAIN_GLYPH_FRAGMENT).not.toMatch(/length\(home - nearest\)/)
   })
 
+  it('entra na beirada apagada do prisma, sem linha preta no contorno nem furos no meio do metal', () => {
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float prismClear = getPrismClear(homeUv);')
+    // Só vale a até duas casas da silhueta: no meio, metal escuro continua escondendo o relevo.
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('if (outline > 0.02) return 0.0;')
+    // Abaixo do brilho da malha de pontos do interior (cerca de 0.19).
+    const limit = Number(TERRAIN_GLYPH_FRAGMENT.match(/const float DARK_METAL = ([\d.]+)/)?.[1])
+    expect(limit).toBeGreaterThan(0.1)
+    expect(limit).toBeLessThan(0.2)
+  })
+
   it('continua fora dos rótulos e dos gráficos mesmo com os símbolos soprados', () => {
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('float clear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);')
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= getWindowClear(home, uRuleRect, uRulePulse.w, 3.0) * getWindowClear(home, uTestRect, uTestMetrics.z, 3.0);')
