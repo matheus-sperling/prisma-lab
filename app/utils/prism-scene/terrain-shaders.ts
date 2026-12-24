@@ -162,6 +162,8 @@ uniform vec2 uTo;
 uniform vec4 uWorldSpan;
 // Luz do feixe: apagado ou fora do quadro, ele não abre espaço.
 uniform float uBeamLight;
+// Relógio dos candles do feixe.
+uniform float uTime;
 // Quanto a bordinha do prisma está acesa (ver PRISM_OUTLINE).
 uniform float uOutline;
 ${GLSL_GLYPH}
@@ -219,7 +221,8 @@ void main() {
   vec3 spectrum = texture2D(uSpectrum, homeUv).rgb;
   float spectrumClear = 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));
   vec2 path = uTo - uFrom;
-  // Feixe: some só a casa em que um símbolo dele acende (a conta de beamLight em BEAM_CELL_VERTEX).
+  // Feixe: a casa cede ao símbolo dele que acende ali (a conta de beamLight em BEAM_CELL_VERTEX), na
+  // medida em que ele aparece.
   float pathLength = max(length(path), 1.0);
   vec2 along = path / pathLength;
   vec2 fromStart = home - uFrom;
@@ -228,7 +231,8 @@ void main() {
   float core = getBeamCore(fromStart, along, worldDistance);
   float isLit = getBeamLit(cellIndex, core);
   float beamLight = core * isLit * getBeamFadeIn(progress, worldDistance) * step(progress, 1.0) * uBeamLight;
-  float beamClear = 1.0 - step(0.04, beamLight);
+  float pulse = getPulseShape(fract(getPulsePhase(worldDistance)));
+  float beamClear = 1.0 - getBeamCover(core, pulse) * smoothstep(0.04, 0.3, beamLight);
   clear *= mix(spectrumClear * beamClear, 1.0, lightAway);
   // Atrás do texto, que em paisagem fica à esquerda, o relevo se acalma.
   if (uResolution.x > uResolution.y) clear *= mix(0.5, 1.0, smoothstep(0.24, 0.42, homeUv.x));

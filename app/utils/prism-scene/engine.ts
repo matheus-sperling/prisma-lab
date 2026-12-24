@@ -11,16 +11,14 @@
 import type { Camera, IUniform } from 'three'
 import {
   ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, CustomBlending, DataTexture, DoubleSide, DynamicDrawUsage,
-  ExtrudeGeometry, Float32BufferAttribute, FloatType, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
+  Float32BufferAttribute, FloatType, FrontSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
   LinearFilter, LinearMipmapLinearFilter, Material, Matrix3, Matrix4, MaxEquation, Mesh, MeshBasicMaterial,
   MathUtils, MeshPhysicalMaterial, NearestFilter, NoBlending, OneFactor, OrthographicCamera, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Points, RedFormat, RGBAFormat, Scene, ShaderMaterial,
-  Shape, SRGBColorSpace, Texture, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
+  SRGBColorSpace, Texture, Uint32BufferAttribute, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
-import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PORTFOLIO } from '#shared/data/portfolio'
 import {
-  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_BEVEL, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
+  BEAM_LENGTH, BEAM_START, EXIT_FACE_V_OFFSET, PRISM_DEPTH, PRISM_FACE_CORNERS, PRISM_HEIGHT, PRISM_SIDE, QUALITY_TIERS, RAY_BASE_ANGLE,
   RAY_EXIT, RAY_LENGTH, RAY_SPREAD, STOP_ANCHORS, STOP_COUNT,
   LIQUID_AMPLITUDE, MAX_POINTER_SPEED, MAX_RAY_LABELS, POINTER_FOLLOW_RATE, POINTER_TILT, PRISM_CELL_PX,
   SCATTER_RADIUS_PX, SCATTER_RETURN_SECONDS, SCATTER_STRENGTH, SPECTRUM_GAIN,
@@ -73,6 +71,7 @@ import {
   LABEL_GLYPH_FRAGMENT, LABEL_GLYPH_VERTEX, LABEL_MASK_FRAGMENT, LABEL_MASK_VERTEX, LIGHT_VERTEX,
   SCATTER_SIMULATION_FRAGMENT, SPECTRUM_PARTICLE_FRAGMENT, SPECTRUM_PARTICLE_VERTEX, VEIL_FRAGMENT,
 } from './shaders'
+import { composePrismMesh } from './prism-mesh'
 import { TERRAIN_FIELD_FRAGMENT, TERRAIN_GLYPH_FRAGMENT } from './terrain-shaders'
 
 /** Busca do trecho de cada raio na frente da câmera, em unidades da cena a partir da saída. */
@@ -524,7 +523,7 @@ export class PrismScene {
     const field = new Mesh(this.track(new PlaneGeometry(2, 2)), this.terrainField)
     field.frustumCulled = false
     this.terrainScene.add(field)
-    const { uFrom, uTo, uWorldSpan, uIntensity } = this.beamGlyphs.uniforms
+    const { uFrom, uTo, uWorldSpan, uIntensity, uTime } = this.beamGlyphs.uniforms
     const material = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: TERRAIN_GLYPH_FRAGMENT,
@@ -544,6 +543,7 @@ export class PrismScene {
         uTo: uTo!,
         uWorldSpan: uWorldSpan!,
         uBeamLight: uIntensity!,
+        uTime: uTime!,
       },
       transparent: true,
       blending: AdditiveBlending,
@@ -614,24 +614,14 @@ export class PrismScene {
 
   /**
    * Prisma triangular de bordas arredondadas, com a malha subdividida (a superfície líquida precisa
-   * de vértices no meio das faces) e normais suaves (vértices fundidos), sem rachar nas arestas.
+   * de vértices no meio das faces) e normais suaves, sem rachar nas arestas (ver prism-mesh.ts).
    */
   private buildPrism() {
-    const shape = new Shape()
-    shape.moveTo(0, PRISM_HEIGHT * 2 / 3)
-    shape.lineTo(PRISM_SIDE / 2, -PRISM_HEIGHT / 3)
-    shape.lineTo(-PRISM_SIDE / 2, -PRISM_HEIGHT / 3)
-    shape.closePath()
-    const bevel = PRISM_BEVEL
-    const extruded = new ExtrudeGeometry(shape, { depth: PRISM_DEPTH - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 5, curveSegments: 1 })
-    extruded.translate(0, 0, -(PRISM_DEPTH - bevel * 2) / 2)
-    const tessellated = new TessellateModifier(0.075, 9).modify(extruded)
-    extruded.dispose()
-    tessellated.deleteAttribute('normal')
-    tessellated.deleteAttribute('uv')
-    const geometry = this.track(mergeVertices(tessellated, 1e-4))
-    tessellated.dispose()
-    geometry.computeVertexNormals()
+    const { positions, normals, indices } = composePrismMesh()
+    const geometry = this.track(new BufferGeometry())
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3))
+    geometry.setIndex(new Uint32BufferAttribute(indices, 1))
     const vertices = geometry.attributes.position!
     let maxEntryOffset = PRISM_HEIGHT / 3
     let maxExitOffset = PRISM_HEIGHT / 3

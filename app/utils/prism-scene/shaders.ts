@@ -956,10 +956,21 @@ void main() {
 
 /**
  * Quais casas da grade o feixe acende. O feixe e o relevo do fundo usam a mesma conta: o relevo só
- * some onde há símbolo do feixe e encosta nele, sem faixa preta em volta. Pede CELL_HASH e uCell.
+ * some onde há símbolo do feixe e encosta nele, sem faixa preta em volta. Pede CELL_HASH, uCell e uTime.
  */
 export const BEAM_CORE = /* glsl */ `
 const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
+const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
+const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
+// Cabeça do candle dentro do bloco (fração voltada para o prisma): é quando ela toca a face que o candle é engolido.
+const float PULSE_HEAD = 0.4;
+// Pulsos: blocos em unidades do mundo correndo para o prisma em velocidade constante.
+float getPulsePhase(float worldDistance) {
+  return (worldDistance - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
+}
+float getPulseShape(float inPulse) {
+  return smoothstep(0.0, 0.05, inPulse) * (1.0 - smoothstep(PULSE_HEAD - 0.05, PULSE_HEAD, inPulse));
+}
 // Distância 3D exata ao longo do feixe (interpolação perspectiva em 1/depth): constante na rolagem e no giro do cursor.
 float getBeamWorldDistance(vec4 worldSpan, float progress) {
   float amount = clamp(progress, 0.0, 1.0);
@@ -986,6 +997,11 @@ float getBeamLit(vec2 cellIndex, float core) {
 // Começo apagado do feixe, que acende aos poucos (0..1).
 float getBeamFadeIn(float progress, float worldDistance) {
   return step(0.0, progress) * smoothstep(0.0, BEAM_LENGTH_WORLD * 0.2, worldDistance);
+}
+// Quanto o símbolo aceso esconde o que está atrás: tudo na espinha e no candle; quase nada na beirada
+// entre um candle e outro, onde o ponto mal aparece e um fundo apagado viraria uma faixa preta.
+float getBeamCover(float core, float pulse) {
+  return smoothstep(0.2, 0.45, core * (0.8 * core + 0.3 * pulse));
 }
 `
 
@@ -1033,21 +1049,14 @@ varying vec3 vInk;
 ${CELL_HASH}
 ${LANDING_CLEAR}
 ${BEAM_CORE}
-const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
-const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 // Engolida do candle na silhueta: quantas casas antes da borda ele se comprime e o raio do lampejo.
 const int SWALLOW_STEPS = 3;
 const float SWALLOW_CELLS = 3.0;
 const float SWALLOW_RADIUS_CELLS = 2.5;
-// Cabeça do candle dentro do bloco (fração voltada para o prisma): é quando ela toca a face que o candle é engolido.
-const float PULSE_HEAD = 0.4;
 // Só existem candles verdes e vermelhos (nunca candle branco), meio a meio e saturados para a cor não lavar na mistura aditiva.
 // O feixe vem lotado: todo bloco é um candle curto (40% do bloco) seguido de um vão, num ritmo constante até o prisma.
 vec3 getPulseInk(float pulseSeed) {
   return pulseSeed > 0.54 ? vec3(1.0, 0.16, 0.24) : vec3(0.22, 1.0, 0.36);
-}
-float getPulseShape(float inPulse) {
-  return smoothstep(0.0, 0.05, inPulse) * (1.0 - smoothstep(PULSE_HEAD - 0.05, PULSE_HEAD, inPulse));
 }
 void main() {
   vec2 cellIndex = position.xy;
@@ -1161,11 +1170,7 @@ void main() {
     gl_PointSize = 0.0;
     return;
   }
-  // Pulsos: blocos em unidades do mundo correndo para o prisma em velocidade constante.
-  float pulsePhase = (worldDistance - uTime * BEAM_PULSE_SPEED_WORLD) / BEAM_PULSE_BLOCK_WORLD;
-  float pulseIndex = floor(pulsePhase);
-  float pulseSeed = cellHash(vec2(pulseIndex, 17.0));
-  float inPulse = fract(pulsePhase);
+  float pulseSeed = cellHash(vec2(floor(getPulsePhase(worldDistance)), 17.0));
   // Compressão: nas últimas casas antes da entrada, o candle fica mais denso e aceso, como se o
   // prisma o puxasse para dentro. Com a face aberta a entrada é o contato (uReach); de costas, a silhueta.
   float reachGap = (reachProgress - progress) * pathLength;
@@ -1181,7 +1186,7 @@ void main() {
     }
     crunch = max(crunch, clamp(1.0 - (edgeCells - 1.0) / SWALLOW_CELLS, 0.0, 1.0) * backFacing);
   }
-  float pulse = getPulseShape(inPulse);
+  float pulse = getPulseShape(fract(getPulsePhase(worldDistance)));
   vInk = getPulseInk(pulseSeed);
   vInk = mix(vec3(1.0, 0.99, 0.96), vInk, pulse);
   float flicker = 0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * seed) + seed * 40.0);

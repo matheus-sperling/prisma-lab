@@ -342,7 +342,7 @@ describe('feixe inteiro em ASCII, na grade do prisma', () => {
     // Fila sem trégua: todo bloco é candle e o ponto quente fica na cor do último engolido.
     expect(BEAM_CELL_VERTEX).not.toMatch(/step\(0\.08, (arrivedSeed|pulseSeed)\)/)
     expect(BEAM_CELL_VERTEX).toContain('step(PULSE_HEAD, blockPhase)')
-    expect(BEAM_CELL_VERTEX).toContain('float pulse = getPulseShape(inPulse)')
+    expect(BEAM_CELL_VERTEX).toContain('float pulse = getPulseShape(fract(getPulsePhase(worldDistance)))')
     expect(BEAM_CELL_VERTEX).toMatch(/impactInk = mix\(getPulseInk\(arrivedSeed\)/)
     expect(BEAM_CELL_VERTEX).not.toContain('step(0.45,')
   })
@@ -421,6 +421,15 @@ describe('relevo ao fundo', () => {
     }
     expect(getUniforms(TERRAIN_GLYPH_FRAGMENT)).toContain('uWorldSpan')
     expect(TERRAIN_GLYPH_FRAGMENT).not.toMatch(/length\(home - nearest\)/)
+  })
+
+  it('continua sob a beirada do feixe quando os pontos dela mal aparecem, e cede só ao candle que passa', () => {
+    // O mesmo relógio e a mesma forma do candle nos dois desenhos.
+    for (const source of [BEAM_CELL_VERTEX, TERRAIN_GLYPH_FRAGMENT]) {
+      expect(source).toContain('float pulse = getPulseShape(fract(getPulsePhase(worldDistance)));')
+    }
+    expect(getUniforms(TERRAIN_GLYPH_FRAGMENT)).toContain('uTime')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float beamClear = 1.0 - getBeamCover(core, pulse) * smoothstep(0.04, 0.3, beamLight);')
   })
 
   it('entra na beirada apagada do prisma, sem linha preta no contorno nem furos no meio do metal', () => {
