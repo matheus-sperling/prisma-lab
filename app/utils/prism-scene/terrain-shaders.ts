@@ -134,7 +134,9 @@ void main() {
 
 /**
  * Um glifo por célula do relevo. A célula inteira se apaga onde há metal, leque, feixe, rótulo ou
- * gráfico: o fundo nunca se mistura com o que está na frente. Mistura aditiva.
+ * gráfico: o fundo não se mistura com o que está na frente. Quando o cursor sopra os símbolos do
+ * prisma ou da luz para fora de casa, o relevo reaparece ali, em vez de um buraco preto com a forma
+ * deles, e some de novo quando eles voltam. Mistura aditiva.
  */
 export const TERRAIN_GLYPH_FRAGMENT = /* glsl */ `
 uniform sampler2D uTerrain;
@@ -145,6 +147,10 @@ uniform float uPresence;
 uniform sampler2D uPrism;
 uniform sampler2D uSpectrum;
 uniform sampler2D uLabelMask;
+// Deslocamento de cada glifo em px do buffer: sopro do cursor (todos) e explosão do sinal (só o prisma).
+uniform sampler2D uState;
+uniform sampler2D uBurstState;
+uniform float uScatterAmount;
 uniform vec4 uRuleRect;
 uniform vec4 uRulePulse;
 uniform vec4 uTestRect;
@@ -157,10 +163,15 @@ uniform float uBeamLight;
 ${GLSL_GLYPH}
 // Abaixo de 0.78, glyphCoverage só desenha pontos e traços: + e * ficam para o prisma.
 const float MAX_ENERGY = 0.74;
-float getWindowClear(vec2 point, vec4 rect, float strength) {
+// 0 dentro da janela do gráfico, 1 a partir de margin células dela.
+float getWindowClear(vec2 point, vec4 rect, float strength, float margin) {
   if (strength < 0.001 || rect.z <= 1.0 || rect.w <= 1.0) return 1.0;
   vec2 outside = max(rect.xy - point, point - rect.xy - rect.zw) / uCell;
-  return 1.0 - (1.0 - smoothstep(0.0, 3.0, max(outside.x, outside.y))) * smoothstep(0.0, 0.4, strength);
+  return 1.0 - (1.0 - smoothstep(0.0, margin, max(outside.x, outside.y))) * smoothstep(0.0, 0.4, strength);
+}
+// Quanto o glifo desta casa saiu dela, na mesma curva de getLandingClear.
+float getAwayAmount(vec2 offset, float released) {
+  return smoothstep(0.25, 1.0, length(offset) * released / uCell);
 }
 void main() {
   vec2 cellIndex = floor(gl_FragCoord.xy / uCell);
@@ -169,14 +180,23 @@ void main() {
   if (code < 0.0) discard;
   vec2 home = (cellIndex + 0.5) * uCell;
   vec2 homeUv = min(home / uResolution, vec2(1.0));
-  float clear = 1.0 - step(0.02, texture2D(uPrism, homeUv).a);
+  float clear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);
+  clear *= getWindowClear(home, uRuleRect, uRulePulse.w, 3.0) * getWindowClear(home, uTestRect, uTestMetrics.z, 3.0);
+  // Em volta dos gráficos os glifos ficam presos mesmo com o sopro (chartHold): ali ninguém saiu de casa.
+  float released = getWindowClear(home, uRuleRect, uRulePulse.w, 8.0) * getWindowClear(home, uTestRect, uTestMetrics.z, 8.0);
+  vec2 stateUv = (cellIndex + 0.5) / uGrid;
+  vec2 blown = texture2D(uState, stateUv).xy * uScatterAmount;
+  vec2 burst = texture2D(uBurstState, stateUv).xy * uScatterAmount;
+  float prismAway = getAwayAmount(blown + burst, released);
+  float lightAway = getAwayAmount(blown, released);
+  float prismClear = 1.0 - step(0.02, texture2D(uPrism, homeUv).a);
+  clear *= mix(prismClear, 1.0, prismAway);
   vec3 spectrum = texture2D(uSpectrum, homeUv).rgb;
-  clear *= 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));
-  clear *= 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);
-  clear *= getWindowClear(home, uRuleRect, uRulePulse.w) * getWindowClear(home, uTestRect, uTestMetrics.z);
+  float spectrumClear = 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));
   vec2 path = uTo - uFrom;
   vec2 nearest = uFrom + path * clamp(dot(home - uFrom, path) / max(dot(path, path), 1.0), 0.0, 1.0);
-  clear *= mix(1.0, smoothstep(1.2, 2.6, length(home - nearest) / uCell), min(uBeamLight, 1.0));
+  float beamClear = mix(1.0, smoothstep(1.2, 2.6, length(home - nearest) / uCell), min(uBeamLight, 1.0));
+  clear *= mix(spectrumClear * beamClear, 1.0, lightAway);
   // Atrás do texto, que em paisagem fica à esquerda, o relevo se acalma.
   if (uResolution.x > uResolution.y) clear *= mix(0.5, 1.0, smoothstep(0.24, 0.42, homeUv.x));
   if (clear < 0.01) discard;

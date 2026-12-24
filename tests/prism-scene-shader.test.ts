@@ -384,6 +384,20 @@ describe('relevo ao fundo', () => {
     expect(limit).toBeLessThan(0.78)
   })
 
+  it('volta a aparecer onde o cursor ou o sinal tirou os símbolos do lugar, sem deixar um buraco preto', () => {
+    expect(getUniforms(TERRAIN_GLYPH_FRAGMENT)).toEqual(expect.arrayContaining(['uState', 'uBurstState', 'uScatterAmount']))
+    // A explosão do sinal só move o prisma; o sopro do cursor move também o leque e o feixe.
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float prismAway = getAwayAmount(blown + burst, released);')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float lightAway = getAwayAmount(blown, released);')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= mix(prismClear, 1.0, prismAway);')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= mix(spectrumClear * beamClear, 1.0, lightAway);')
+  })
+
+  it('continua fora dos rótulos e dos gráficos mesmo com os símbolos soprados', () => {
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('float clear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);')
+    expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= getWindowClear(home, uRuleRect, uRulePulse.w, 3.0) * getWindowClear(home, uTestRect, uTestMetrics.z, 3.0);')
+  })
+
   it('só soma luz dentro dos glifos: entre eles fica o preto da página', () => {
     expect(TERRAIN_GLYPH_FRAGMENT).toMatch(/gl_FragColor = vec4\(ink \* coverage \* clear \* uPresence, 1\.0\);/)
   })

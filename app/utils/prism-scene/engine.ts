@@ -219,7 +219,7 @@ export class PrismScene {
   private terrainTarget = new WebGLRenderTarget(1, 1, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false })
   private terrainField!: ShaderMaterial
   private terrainGlyphs!: Mesh<PlaneGeometry, ShaderMaterial>
-  /** Camadas que compartilham a grade de glifos e o sopro do cursor (prisma, leque, feixe e etiquetas). */
+  /** Camadas que compartilham a grade de glifos e o sopro do cursor (prisma, leque, feixe, etiquetas e relevo). */
   private glyphMaterials: ShaderMaterial[] = []
   /** Simulação do sopro: dois alvos (um texel por célula) que se alternam a cada quadro. */
   private scatterTargets: [WebGLRenderTarget, WebGLRenderTarget] | undefined
@@ -536,6 +536,9 @@ export class PrismScene {
         uPresence: { value: 0 },
         uPrism: { value: this.prismTarget.texture },
         uSpectrum: { value: this.spectrumTarget.texture },
+        uState: { value: this.scatterTargets?.[0].texture ?? null },
+        uBurstState: this.asciiParticles.uniforms.uBurstState!,
+        uScatterAmount: { value: 0 },
         uFrom: uFrom!,
         uTo: uTo!,
         uBeamLight: uIntensity!,
@@ -546,6 +549,8 @@ export class PrismScene {
       depthTest: false,
     }))
     this.shareChartWindows(material)
+    // Grade, célula e sopro chegam junto com os das outras camadas.
+    this.glyphMaterials.push(material)
     this.terrainGlyphs = new Mesh(this.track(new PlaneGeometry(2, 2)), material)
     this.terrainGlyphs.frustumCulled = false
     this.terrainGlyphs.renderOrder = TERRAIN_RENDER_ORDER
@@ -557,15 +562,11 @@ export class PrismScene {
     this.terrainGlyphs.visible = presence > 0.001
     if (!this.terrainGlyphs.visible) return
     const field = this.terrainField.uniforms
-    const glyphs = this.terrainGlyphs.material.uniforms
     const { columns, rows } = this.scatterGrid
     if (this.terrainTarget.width !== columns || this.terrainTarget.height !== rows) this.terrainTarget.setSize(columns, rows)
-    for (const uniforms of [field, glyphs]) {
-      uniforms.uCell!.value = cell
-      uniforms.uResolution!.value.copy(this.drawingSize)
-    }
-    glyphs.uGrid!.value.set(columns, rows)
-    glyphs.uPresence!.value = presence
+    field.uCell!.value = cell
+    field.uResolution!.value.copy(this.drawingSize)
+    this.terrainGlyphs.material.uniforms.uPresence!.value = presence
     field.uTime!.value = time
     field.uEye!.value.copy(this.camera.position)
     const viewProjection = field.uViewProjection!.value as Matrix4
