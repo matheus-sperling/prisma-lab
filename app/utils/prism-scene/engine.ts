@@ -524,7 +524,7 @@ export class PrismScene {
     const field = new Mesh(this.track(new PlaneGeometry(2, 2)), this.terrainField)
     field.frustumCulled = false
     this.terrainScene.add(field)
-    const { uFrom, uTo, uIntensity } = this.beamGlyphs.uniforms
+    const { uFrom, uTo, uWorldSpan, uIntensity } = this.beamGlyphs.uniforms
     const material = this.track(new ShaderMaterial({
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: TERRAIN_GLYPH_FRAGMENT,
@@ -541,6 +541,7 @@ export class PrismScene {
         uScatterAmount: { value: 0 },
         uFrom: uFrom!,
         uTo: uTo!,
+        uWorldSpan: uWorldSpan!,
         uBeamLight: uIntensity!,
       },
       transparent: true,

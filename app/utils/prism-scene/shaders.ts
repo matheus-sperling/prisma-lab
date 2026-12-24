@@ -892,6 +892,41 @@ void main() {
 `
 
 /**
+ * Quais casas da grade o feixe acende. O feixe e o relevo do fundo usam a mesma conta: o relevo só
+ * some onde há símbolo do feixe e encosta nele, sem faixa preta em volta. Pede CELL_HASH e uCell.
+ */
+export const BEAM_CORE = /* glsl */ `
+const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
+// Distância 3D exata ao longo do feixe (interpolação perspectiva em 1/depth): constante na rolagem e no giro do cursor.
+float getBeamWorldDistance(vec4 worldSpan, float progress) {
+  float amount = clamp(progress, 0.0, 1.0);
+  return mix(worldSpan.x, worldSpan.y, amount) / max(mix(worldSpan.z, worldSpan.w, amount), 0.000001);
+}
+// Quanto a casa se afasta da reta, em células, na coluna dela (ou na linha, se o feixe for mais de pé).
+float getBeamLineOffset(vec2 fromStart, vec2 along) {
+  bool isFlat = abs(along.x) >= abs(along.y);
+  vec2 major = isFlat ? along : along.yx;
+  vec2 homeMajor = isFlat ? fromStart : fromStart.yx;
+  return (homeMajor.y - homeMajor.x * major.y / major.x) / uCell;
+}
+// Espinha: uma casa por coluna (ou linha), a mais próxima do eixo, como uma reta de Bresenham. Ela é
+// contínua desde o começo; o halo em volta engrossa perto do prisma.
+float getBeamCore(vec2 fromStart, vec2 along, float worldDistance) {
+  float aside = dot(fromStart, vec2(-along.y, along.x));
+  float width = uCell * mix(0.35, 1.3, clamp(worldDistance / BEAM_LENGTH_WORLD, 0.0, 1.0));
+  return max(step(abs(getBeamLineOffset(fromStart, along)), 0.5), exp(-aside * aside / (width * width)));
+}
+// Faixa cheia no eixo; nas bordas, cada casa acende ou não pelo sorteio: a luz se desfaz em grãos.
+float getBeamLit(vec2 cellIndex, float core) {
+  return step(cellHash(cellIndex), core * 1.25);
+}
+// Começo apagado do feixe, que acende aos poucos (0..1).
+float getBeamFadeIn(float progress, float worldDistance) {
+  return step(0.0, progress) * smoothstep(0.0, BEAM_LENGTH_WORLD * 0.2, worldDistance);
+}
+`
+
+/**
  * Feixe de luz em ASCII, na mesma grade e no mesmo tamanho dos glifos do prisma e do leque: uma faixa
  * de uma a duas células do começo (uFrom) à face do prisma (uTo), em px do buffer (y para cima).
  * Os dados de mercado correm por ela em coordenadas 3D do mundo ancoradas no contato (uWorldSpan),
@@ -934,7 +969,7 @@ varying float vScatter;
 varying vec3 vInk;
 ${CELL_HASH}
 ${LANDING_CLEAR}
-const float BEAM_LENGTH_WORLD = ${glslFloat(BEAM_LENGTH)};
+${BEAM_CORE}
 const float BEAM_PULSE_BLOCK_WORLD = ${glslFloat(BEAM_PULSE_BLOCK)};
 const float BEAM_PULSE_SPEED_WORLD = ${glslFloat(BEAM_PULSE_SPEED)};
 // Engolida do candle na silhueta: quantas casas antes da borda ele se comprime e o raio do lampejo.
@@ -960,29 +995,21 @@ void main() {
   vec2 fromStart = home - uFrom;
   float progress = dot(fromStart, along) / pathLength;
   float aside = abs(dot(fromStart, vec2(-along.y, along.x)));
-  float clampedProgress = clamp(progress, 0.0, 1.0);
-  // Distância 3D exata ao longo do feixe (interpolação perspectiva em 1/depth): constante na rolagem e no giro do cursor.
-  float worldDistance = mix(uWorldSpan.x, uWorldSpan.y, clampedProgress) / max(mix(uWorldSpan.z, uWorldSpan.w, clampedProgress), 0.000001);
-  // Espinha: uma casa por coluna (ou linha, se o feixe for mais de pé), a mais próxima do eixo, como
-  // uma reta de Bresenham. Ela é contínua desde o começo; o halo em volta engrossa perto do prisma.
+  float worldDistance = getBeamWorldDistance(uWorldSpan, progress);
   bool isFlat = abs(along.x) >= abs(along.y);
-  vec2 major = isFlat ? along : along.yx;
-  vec2 homeMajor = isFlat ? fromStart : fromStart.yx;
-  float slope = abs(major.y / major.x);
-  float lineOffset = (homeMajor.y - homeMajor.x * major.y / major.x) / uCell;
+  float slope = isFlat ? abs(along.y / along.x) : abs(along.x / along.y);
+  float lineOffset = getBeamLineOffset(fromStart, along);
   float spine = step(abs(lineOffset), 0.5);
   // Degrau: a reta sai desta casa para a vizinha de cima ou de baixo; nas demais ela segue reta.
   bool isStair = abs(lineOffset) + slope * 0.5 > 0.5;
-  float width = uCell * mix(0.35, 1.3, clamp(worldDistance / BEAM_LENGTH_WORLD, 0.0, 1.0));
-  float core = max(spine, exp(-aside * aside / (width * width)));
+  float core = getBeamCore(fromStart, along, worldDistance);
   float seed = cellHash(cellIndex);
-  // Faixa cheia no eixo; nas bordas, cada casa acende ou não pelo sorteio: a luz se desfaz em grãos.
-  float isLit = step(seed, core * 1.25);
+  float isLit = getBeamLit(cellIndex, core);
   float reachProgress = dot(uReach - uFrom, along) / pathLength;
   float isOverFace = uBeamOverFace * step(progress, reachProgress);
   float hasPrism = 1.0 - step(texture2D(uPrism, home / uResolution).a, 0.02);
   float isOutside = max(1.0 - hasPrism, isOverFace);
-  float ends = step(0.0, progress) * smoothstep(0.0, BEAM_LENGTH_WORLD * 0.2, worldDistance) * mix(step(progress, 1.0), step(progress, reachProgress), uBeamOverFace);
+  float ends = getBeamFadeIn(progress, worldDistance) * mix(step(progress, 1.0), step(progress, reachProgress), uBeamOverFace);
   float beamLight = core * isLit * isOutside * ends * uIntensity;
   // Impacto: só acende quando a face de entrada está visível na câmera, projetado em perspectiva 3D
   // no plano real da face (uClipToFace) e recortado aos limites dela e à máscara do vidro.

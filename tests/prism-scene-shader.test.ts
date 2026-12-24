@@ -393,6 +393,16 @@ describe('relevo ao fundo', () => {
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= mix(spectrumClear * beamClear, 1.0, lightAway);')
   })
 
+  it('encosta no feixe: só some nas casas em que um símbolo dele acende, sem faixa preta em volta', () => {
+    // A mesma conta decide quais casas do feixe acendem e quais o relevo libera.
+    for (const source of [BEAM_CELL_VERTEX, TERRAIN_GLYPH_FRAGMENT]) {
+      expect(source).toContain('float getBeamCore(vec2 fromStart, vec2 along, float worldDistance)')
+      expect(source).toContain('float isLit = getBeamLit(cellIndex, core);')
+    }
+    expect(getUniforms(TERRAIN_GLYPH_FRAGMENT)).toContain('uWorldSpan')
+    expect(TERRAIN_GLYPH_FRAGMENT).not.toMatch(/length\(home - nearest\)/)
+  })
+
   it('continua fora dos rótulos e dos gráficos mesmo com os símbolos soprados', () => {
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('float clear = 1.0 - clamp(texture2D(uLabelMask, homeUv).r, 0.0, 1.0);')
     expect(TERRAIN_GLYPH_FRAGMENT).toContain('clear *= getWindowClear(home, uRuleRect, uRulePulse.w, 3.0) * getWindowClear(home, uTestRect, uTestMetrics.z, 3.0);')

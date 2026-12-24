@@ -4,7 +4,7 @@
 // glifos somam luz; entre eles fica o preto da página, sem degradê que vire anéis em 8 bits.
 import { GLSL_GLYPH } from '../candle-fabric/shader'
 import { BEAM_ENTRY, BEAM_START, RAY_BASE_ANGLE, RAY_EXIT, RAY_SPREAD, TERRAIN } from './model'
-import { IRIDESCENCE, NOISE, glslFloat } from './shaders'
+import { BEAM_CORE, CELL_HASH, IRIDESCENCE, NOISE, glslFloat } from './shaders'
 
 const glslVector = (values: readonly number[]) => `vec3(${values.map(glslFloat).join(', ')})`
 
@@ -158,9 +158,13 @@ uniform vec4 uTestMetrics;
 // Começo e fim do feixe na tela, em px do buffer.
 uniform vec2 uFrom;
 uniform vec2 uTo;
+// Distância 3D ao longo do feixe (ver BEAM_CORE).
+uniform vec4 uWorldSpan;
 // Luz do feixe: apagado ou fora do quadro, ele não abre espaço.
 uniform float uBeamLight;
 ${GLSL_GLYPH}
+${CELL_HASH}
+${BEAM_CORE}
 // Abaixo de 0.78, glyphCoverage só desenha pontos e traços: + e * ficam para o prisma.
 const float MAX_ENERGY = 0.74;
 // 0 dentro da janela do gráfico, 1 a partir de margin células dela.
@@ -194,8 +198,16 @@ void main() {
   vec3 spectrum = texture2D(uSpectrum, homeUv).rgb;
   float spectrumClear = 1.0 - smoothstep(0.004, 0.03, max(spectrum.r, max(spectrum.g, spectrum.b)));
   vec2 path = uTo - uFrom;
-  vec2 nearest = uFrom + path * clamp(dot(home - uFrom, path) / max(dot(path, path), 1.0), 0.0, 1.0);
-  float beamClear = mix(1.0, smoothstep(1.2, 2.6, length(home - nearest) / uCell), min(uBeamLight, 1.0));
+  // Feixe: some só a casa em que um símbolo dele acende (a conta de beamLight em BEAM_CELL_VERTEX).
+  float pathLength = max(length(path), 1.0);
+  vec2 along = path / pathLength;
+  vec2 fromStart = home - uFrom;
+  float progress = dot(fromStart, along) / pathLength;
+  float worldDistance = getBeamWorldDistance(uWorldSpan, progress);
+  float core = getBeamCore(fromStart, along, worldDistance);
+  float isLit = getBeamLit(cellIndex, core);
+  float beamLight = core * isLit * getBeamFadeIn(progress, worldDistance) * step(progress, 1.0) * uBeamLight;
+  float beamClear = 1.0 - step(0.04, beamLight);
   clear *= mix(spectrumClear * beamClear, 1.0, lightAway);
   // Atrás do texto, que em paisagem fica à esquerda, o relevo se acalma.
   if (uResolution.x > uResolution.y) clear *= mix(0.5, 1.0, smoothstep(0.24, 0.42, homeUv.x));
