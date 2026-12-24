@@ -78,7 +78,7 @@ O administrador ou o orientador pode copiar os valores em **Configurações → 
 
 ## Controles e metodologia
 
-- Carteira fixa conforme a aba **Seleção final**, com origem em `shared/dados/carteira.ts`.
+- Carteira fixa conforme a aba **Seleção final**, com origem em `shared/data/portfolio.ts`.
 - Os ícones locais da carteira vêm do [catálogo de ativos da Binance](https://www.binance.com/en/markets/overview) e a marca de entrada segue as [diretrizes do Google](https://developers.google.com/identity/branding-guidelines).
 - Backtests começam após a seleção (03/10/2026), duram até 180 dias e registram hash dos dados.
 - Cada estratégia tem versões imutáveis; cada experimento fixa uma versão.
